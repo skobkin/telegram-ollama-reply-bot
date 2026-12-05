@@ -109,6 +109,29 @@ local System One traffic local, add its host to `NO_PROXY` (loopback targets are
 direct). The startup `network routing snapshot` log line reports the effective proxy policy
 per endpoint, with the System One URL credential-redacted.
 
+### Telegram connection recovery
+
+A proxy can stop forwarding data without closing the connection. To recover from that, every
+update poll has a 30-second client-side deadline, and the Telegram HTTP/2 connection is
+health-checked with pings, which drops a silent one in about 25 seconds. Neither limits the
+other connections, and there is nothing to configure.
+
+An outage shows up in the log once, and so does its end:
+
+- `telegram connection is dead, reconnecting` — `reason` is `http2_ping_timeout`, `poll_timeout`
+  or `transport_error`.
+- `telegram polling is failing, retrying` — Telegram answered with an error (`error_code` when
+  it sent one).
+- `telegram polling recovered` — with `outage_duration`, `consecutive_failures` and
+  `backlog_updates`, the number of waiting updates the first successful poll brought.
+
+During an outage, each retry also logs the underlying error from the Telegram library. Once the
+network is back, polling can take about 40 seconds to resume.
+
+Telegram keeps updates the bot has not received for up to 24 hours, so messages sent during a
+shorter outage are delivered after recovery. If polling stops altogether while the bot is
+running, the process exits with an error so that the container runtime can restart it.
+
 ### Prompt and persona management
 
 Prompt templates, response language, character name, interactivity mode, whitelist rules, and per-chat
