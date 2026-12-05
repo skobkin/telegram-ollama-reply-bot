@@ -365,7 +365,10 @@ func Run(ctx context.Context) (runErr error) {
 	telegramAPI, err := tg.NewBot(cfg.Bot.Telegram.Token, tg.WithLogger(bot.NewLogger(
 		logManager.Logger("telegram/bot").With("source", "telego"),
 		cfg.Bot.Telegram.Token,
-	)), tg.WithHTTPClient(httpclient.New()))
+	)), tg.WithAPICaller(transport.NewPollingCaller(
+		httpclient.New(),
+		bot.PollRequestTimeout,
+	)))
 	if err != nil {
 		logger.Error("telegram api initialization failed", "error", err)
 		sentry.CaptureException(err)

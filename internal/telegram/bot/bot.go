@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
@@ -37,6 +38,11 @@ const TelegramCharLimit = 4000
 // required when update params are non-nil (telego's default applies only to
 // nil params).
 const longPollingTimeoutSeconds = 8
+
+// PollRequestTimeout is the client-side deadline of one getUpdates request.
+// longPollingTimeoutSeconds is enforced by Telegram and bounds nothing when
+// the connection goes silent; this one must stay comfortably above it.
+const PollRequestTimeout = (longPollingTimeoutSeconds + 22) * time.Second
 
 // ImageRecognitionSettings carries the image-recognition switch and the
 // client-side download/processing bound into the bot.
