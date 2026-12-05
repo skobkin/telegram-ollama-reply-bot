@@ -43,8 +43,8 @@ func h2BehindSocks(t *testing.T, proxy *socksProxy) (*http.Client, string) {
 func TestBlackholedHTTP2ConnectionIsDroppedAndRedialed(t *testing.T) {
 	proxy := newSocksProxy(t)
 	client, base := h2BehindSocks(t, proxy)
-	withHTTP2HealthCheck(client, testPingTimeout, testPingTimeout)
-	caller := NewPollingCaller(client, testWait)
+	withHTTP2HealthCheck(client, testPingTimeout, testPingTimeout, quietHealth())
+	caller := NewPollingCaller(client, testWait, quietHealth())
 	ctx := context.Background()
 
 	if _, err := callWithin(ctx, t, caller, methodURL(base, "getUpdates")); err != nil {
@@ -69,14 +69,15 @@ func TestBlackholedHTTP2ConnectionIsDroppedAndRedialed(t *testing.T) {
 }
 
 func TestTelegramHTTPClientEnablesHealthCheck(t *testing.T) {
-	transport, ok := NewHTTPClient().Transport.(*http.Transport)
+	transport, ok := NewHTTPClient(quietHealth()).Transport.(*http.Transport)
 	if !ok {
-		t.Fatalf("transport = %T", NewHTTPClient().Transport)
+		t.Fatalf("transport = %T", NewHTTPClient(quietHealth()).Transport)
 	}
 	if transport.Proxy == nil || !transport.ForceAttemptHTTP2 {
 		t.Fatal("the environment proxy policy and HTTP/2 must be kept")
 	}
-	if transport.HTTP2 == nil || transport.HTTP2.SendPingTimeout <= 0 || transport.HTTP2.PingTimeout <= 0 {
+	if transport.HTTP2 == nil || transport.HTTP2.SendPingTimeout <= 0 || transport.HTTP2.PingTimeout <= 0 ||
+		transport.HTTP2.CountError == nil {
 		t.Fatalf("HTTP2 = %+v, want a ping health check", transport.HTTP2)
 	}
 }

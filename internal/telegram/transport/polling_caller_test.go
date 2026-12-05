@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -30,6 +31,10 @@ func methodURL(base, method string) string {
 
 func jsonRequest() *ta.RequestData {
 	return &ta.RequestData{ContentType: ta.ContentTypeJSON, BodyRaw: []byte(`{}`)}
+}
+
+func quietHealth() *PollingHealth {
+	return NewPollingHealth(slog.New(slog.DiscardHandler), testPollTimeout)
 }
 
 // stallingServer serves handler, which may block on the returned channel; it
@@ -75,7 +80,7 @@ func TestPollTimesOutWhenResponseHeadersNeverArrive(t *testing.T) {
 	server := stallingServer(t, func(_ http.ResponseWriter, _ *http.Request, release <-chan struct{}) {
 		<-release
 	})
-	caller := NewPollingCaller(server.Client(), testPollTimeout)
+	caller := NewPollingCaller(server.Client(), testPollTimeout, quietHealth())
 
 	_, err := callWithin(context.Background(), t, caller, methodURL(server.URL, "getUpdates"))
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -93,7 +98,7 @@ func TestPollTimesOutWhenResponseBodyStalls(t *testing.T) {
 		w.(http.Flusher).Flush()
 		<-release
 	})
-	caller := NewPollingCaller(server.Client(), testPollTimeout)
+	caller := NewPollingCaller(server.Client(), testPollTimeout, quietHealth())
 
 	_, err := callWithin(context.Background(), t, caller, methodURL(server.URL, "getUpdates"))
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -107,7 +112,7 @@ func TestPollTimesOutWhenSocksHandshakeStalls(t *testing.T) {
 
 	transport := &http.Transport{Proxy: http.ProxyURL(proxy.url())}
 	t.Cleanup(transport.CloseIdleConnections)
-	caller := NewPollingCaller(&http.Client{Transport: transport}, testPollTimeout)
+	caller := NewPollingCaller(&http.Client{Transport: transport}, testPollTimeout, quietHealth())
 
 	_, err := callWithin(context.Background(), t, caller, methodURL("http://telegram.invalid", "getUpdates"))
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -128,7 +133,7 @@ func TestNonPollingMethodHasNoPollDeadline(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
 	}))
 	t.Cleanup(server.Close)
-	caller := NewPollingCaller(server.Client(), testPollTimeout)
+	caller := NewPollingCaller(server.Client(), testPollTimeout, quietHealth())
 
 	response, err := callWithin(context.Background(), t, caller, methodURL(server.URL, "sendMessage"))
 	if err != nil || !response.Ok {
@@ -143,12 +148,14 @@ func TestPollKeepsParentCancellation(t *testing.T) {
 		cancel()
 		<-release
 	})
-	caller := NewPollingCaller(server.Client(), testWait)
+	health, logs, _ := newTestHealth(testWait)
+	caller := NewPollingCaller(server.Client(), testWait, health)
 
 	_, err := callWithin(ctx, t, caller, methodURL(server.URL, "getUpdates"))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want cancellation", err)
 	}
+	expectRecords(t, logs)
 }
 
 // updatesStub is a Bot API getUpdates endpoint: its first poll returns one
@@ -197,10 +204,13 @@ func TestStalledPollingResumesAndDeliversMissedUpdates(t *testing.T) {
 	stub := &updatesStub{}
 	server := stallingServer(t, stub.handle)
 
+	health, logs, _ := newTestHealth(testPollTimeout)
+	health.now = time.Now
+
 	api, err := tg.NewBot(testToken,
 		tg.WithAPIServer(server.URL),
 		tg.WithDiscardLogger(),
-		tg.WithAPICaller(NewPollingCaller(server.Client(), testPollTimeout)),
+		tg.WithAPICaller(NewPollingCaller(server.Client(), testPollTimeout, health)),
 	)
 	if err != nil {
 		t.Fatalf("create bot api: %v", err)
@@ -244,4 +254,9 @@ func TestStalledPollingResumesAndDeliversMissedUpdates(t *testing.T) {
 	cancel()
 	for range updates { //nolint:revive // drain until the polling goroutine exits
 	}
+
+	expectRecords(t, logs,
+		map[string]any{"msg": deadMessage, "reason": "poll_timeout"},
+		map[string]any{"msg": recoveredMessage, "backlog_updates": float64(3)},
+	)
 }

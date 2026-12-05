@@ -230,6 +230,9 @@ func verifySearcherAuth(ctx context.Context, searcher search.Searcher, logger *s
 	return nil
 }
 
+// pollingMonitorInterval is how often a stuck Telegram poll is looked for.
+const pollingMonitorInterval = time.Minute
+
 // verifyTelegramIdentity resolves the bot's own identity, logging the
 // outcome. A failed GetMe is sanitized before it is logged or returned:
 // telego's transport errors embed the token-bearing API URL, and the telego
@@ -362,12 +365,14 @@ func Run(ctx context.Context) (runErr error) {
 	// Telegram identity is resolved before any wiring that needs it: the bot
 	// handle is baked into the prompt renderer below, and bot.Run performs its
 	// own (idempotent) GetMe later.
+	pollingHealth := transport.NewPollingHealth(logManager.Logger("telegram/transport"), bot.PollRequestTimeout)
 	telegramAPI, err := tg.NewBot(cfg.Bot.Telegram.Token, tg.WithLogger(bot.NewLogger(
 		logManager.Logger("telegram/bot").With("source", "telego"),
 		cfg.Bot.Telegram.Token,
 	)), tg.WithAPICaller(transport.NewPollingCaller(
-		transport.NewHTTPClient(),
+		transport.NewHTTPClient(pollingHealth),
 		bot.PollRequestTimeout,
+		pollingHealth,
 	)))
 	if err != nil {
 		logger.Error("telegram api initialization failed", "error", err)
@@ -791,6 +796,8 @@ func Run(ctx context.Context) (runErr error) {
 	// send cannot be interrupted itself, and would hold the handler join for
 	// the whole re-creation send timeout.
 	stopMenuRecreate := adminAdapter.StartWatching(ctx, dispatcher)
+
+	go pollingHealth.Monitor(ctx, pollingMonitorInterval)
 
 	runErr = botService.Run()
 	// Proactive participation drains first: its tasks run full generation

@@ -2,6 +2,10 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -25,12 +29,19 @@ type pollingCaller struct {
 	client  *http.Client
 	next    ta.Caller
 	timeout time.Duration
+	health  *PollingHealth
 }
 
 // NewPollingCaller calls the Bot API through client, bounding each poll with
-// timeout. The timeout must exceed the long-polling timeout sent to Telegram.
-func NewPollingCaller(client *http.Client, timeout time.Duration) ta.Caller {
-	return &pollingCaller{client: client, next: ta.HTTPCaller{Client: client}, timeout: timeout}
+// timeout and reporting its outcome to health. The timeout must exceed the
+// long-polling timeout sent to Telegram.
+func NewPollingCaller(client *http.Client, timeout time.Duration, health *PollingHealth) ta.Caller {
+	return &pollingCaller{
+		client:  client,
+		next:    ta.HTTPCaller{Client: client},
+		timeout: timeout,
+		health:  health,
+	}
 }
 
 // Call implements telegoapi.Caller. An expired deadline surfaces as
@@ -44,15 +55,53 @@ func (c *pollingCaller) Call(parent context.Context, url string, data *ta.Reques
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 
+	c.health.pollStarted()
 	response, err := c.next.Call(ctx, url, data)
-	if err != nil && parent.Err() == nil {
+	switch {
+	case parent.Err() != nil:
+		c.health.pollAbandoned()
+	case err != nil:
+		c.health.pollFailed(failureReason(err), 0)
 		// Make the retry start clean. net/http keeps dialing after the
 		// request that asked for the connection gave up, and a SOCKS5
 		// handshake has no deadline of its own: without this, every retry
 		// against a wedged proxy would leak a connection. This also drops a
 		// pooled connection that has nothing else running on it.
 		c.client.CloseIdleConnections()
+	case !response.Ok:
+		errorCode := 0
+		if response.Error != nil {
+			errorCode = response.ErrorCode
+		}
+		c.health.pollFailed(reasonAPIError, errorCode)
+	default:
+		c.health.pollSucceeded(countUpdates(response.Result))
 	}
 
 	return response, err
+}
+
+// failureReason tells a connection that did not deliver a response apart from
+// a response that could not be used.
+func failureReason(err error) string {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return reasonPollTimeout
+	case errors.As(err, &netErr), errors.Is(err, io.ErrUnexpectedEOF):
+		return reasonTransportError
+	default:
+		return reasonAPIError
+	}
+}
+
+// countUpdates returns how many updates a getUpdates result holds. telego
+// decodes the result itself and reports what is wrong with it.
+func countUpdates(result []byte) int {
+	var updates []json.RawMessage
+	if err := json.Unmarshal(result, &updates); err != nil {
+		return 0
+	}
+
+	return len(updates)
 }

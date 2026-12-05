@@ -21,17 +21,18 @@ const (
 // api.telegram.org speaks HTTP/2, so every call shares one connection. If it
 // silently stops forwarding data, cancelling a request does not close it, and
 // net/http sends no pings unless asked to: the connection would keep being
-// reused. The health check drops it, failing whatever waits on it.
-func NewHTTPClient() *http.Client {
+// reused. The health check drops it, failing whatever waits on it, and tells
+// health.
+func NewHTTPClient(health *PollingHealth) *http.Client {
 	client := httpclient.New()
-	withHTTP2HealthCheck(client, sendPingTimeout, pingTimeout)
+	withHTTP2HealthCheck(client, sendPingTimeout, pingTimeout, health)
 
 	return client
 }
 
 // withHTTP2HealthCheck enables ping-based health checks on a client whose
 // transport is an *http.Transport.
-func withHTTP2HealthCheck(client *http.Client, sendPing, ping time.Duration) {
+func withHTTP2HealthCheck(client *http.Client, sendPing, ping time.Duration, health *PollingHealth) {
 	transport := client.Transport.(*http.Transport)
 
 	config := http.HTTP2Config{}
@@ -40,5 +41,6 @@ func withHTTP2HealthCheck(client *http.Client, sendPing, ping time.Duration) {
 	}
 	config.SendPingTimeout = sendPing
 	config.PingTimeout = ping
+	config.CountError = health.http2Error
 	transport.HTTP2 = &config
 }
