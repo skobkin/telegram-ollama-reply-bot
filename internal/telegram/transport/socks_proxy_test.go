@@ -77,6 +77,21 @@ func (p *socksProxy) blackhole() {
 	}
 }
 
+// restore lets new connections work again. Connections killed by blackhole
+// stay dead, so only a client that redials recovers.
+func (p *socksProxy) restore() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down = false
+}
+
+func (p *socksProxy) connectionCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.accepted
+}
+
 func (p *socksProxy) close() {
 	_ = p.listener.Close()
 

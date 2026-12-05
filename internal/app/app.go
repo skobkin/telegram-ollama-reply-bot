@@ -366,7 +366,7 @@ func Run(ctx context.Context) (runErr error) {
 		logManager.Logger("telegram/bot").With("source", "telego"),
 		cfg.Bot.Telegram.Token,
 	)), tg.WithAPICaller(transport.NewPollingCaller(
-		httpclient.New(),
+		transport.NewHTTPClient(),
 		bot.PollRequestTimeout,
 	)))
 	if err != nil {
