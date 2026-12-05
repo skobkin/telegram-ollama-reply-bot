@@ -30,6 +30,7 @@ var (
 	ErrUpdatesChannel = errors.New("cannot get updates channel")
 	ErrHandlerInit    = errors.New("cannot initialize handler")
 	ErrHandlerStart   = errors.New("cannot start bot handler")
+	ErrPollingStopped = errors.New("update polling stopped unexpectedly")
 )
 
 const TelegramCharLimit = 4000
@@ -304,6 +305,16 @@ func (b *Bot) Run() error {
 		sentry.CaptureException(err)
 
 		return ErrHandlerStart
+	}
+
+	// Start also returns cleanly when the updates channel closes. Only the
+	// application's own shutdown makes that expected; anything else leaves a
+	// bot that no longer receives messages, so fail and let it be restarted.
+	if b.ctx.Err() == nil {
+		logger.Error("update polling stopped unexpectedly")
+		sentry.CaptureException(ErrPollingStopped)
+
+		return ErrPollingStopped
 	}
 
 	return nil
