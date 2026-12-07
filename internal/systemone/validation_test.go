@@ -44,8 +44,8 @@ func TestScoreIsComputedFromTheDistribution(t *testing.T) {
 	}{
 		{
 			name: "discrete median differs from the expected level", levels: 4,
-			answer: `{"type":"score","score":2,"probabilities":{"0":0.1,"1":0.2,"2":0.3,"3":0.4}}`,
-			want:   2.0,
+			answer: `{"type":"score","score":3,"probabilities":{"0":0.1,"1":0.1,"2":0.2,"3":0.6}}`,
+			want:   2.3,
 		},
 		{
 			name: "discrete median differs from both mean and argmax", levels: 4,
@@ -139,7 +139,9 @@ func TestScoreIgnoresTheReportedReadout(t *testing.T) {
 	}
 }
 
-func TestScoreStillRequiresAValidReportedScore(t *testing.T) {
+// TestScoreAnswerStaysStrict pins that ignoring the reported readout relaxed
+// nothing else: both the score field and the distribution are still validated.
+func TestScoreAnswerStaysStrict(t *testing.T) {
 	const probabilities = `"probabilities":{"0":0.1,"1":0.2,"2":0.3,"3":0.4}`
 
 	cases := map[string]string{
