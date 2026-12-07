@@ -1269,6 +1269,10 @@ func (c *Controller) handleModelList(ctx context.Context, s *Session) error {
 	}
 
 	sort.Strings(models)
+	// Reordering happens before caching: picks carry an index into this list.
+	if s.Screen.Field == systemOneModelField {
+		models = orderSystemOneModels(models)
+	}
 	s.Screen.Models = models
 	s.Screen.Page = 1
 	s.Screen.Notice = ""

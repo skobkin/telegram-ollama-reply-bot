@@ -2,6 +2,7 @@ package adminui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -580,6 +581,9 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 				rows = append(rows, ButtonRow{b.btn("📋 Backend models", VerbModelList, code)})
 			} else {
 				text.WriteString("\nBackend-served models (availability, not capability — manual entry always works):\n")
+				if data.Spec.Name == systemOneModelField && slices.ContainsFunc(data.Models, isRecommendedSystemOneModel) {
+					text.WriteString(recommendedNote)
+				}
 				rows = append(rows, b.modelPickerRows(code, data.Models, data.ModelPage)...)
 			}
 		}
@@ -620,9 +624,9 @@ func (b screenBuilder) modelPickerRows(code string, models []string, page int) [
 
 	rows := make([]ButtonRow, 0, 5)
 	for i := start; i < end; i += 2 {
-		row := ButtonRow{b.btn(truncateRunes(models[i], 24), VerbModelPick, code, strconv.Itoa(i))}
+		row := ButtonRow{b.btn(modelButtonLabel(code, models[i]), VerbModelPick, code, strconv.Itoa(i))}
 		if i+1 < end {
-			row = append(row, b.btn(truncateRunes(models[i+1], 24), VerbModelPick, code, strconv.Itoa(i+1)))
+			row = append(row, b.btn(modelButtonLabel(code, models[i+1]), VerbModelPick, code, strconv.Itoa(i+1)))
 		}
 		rows = append(rows, row)
 	}
