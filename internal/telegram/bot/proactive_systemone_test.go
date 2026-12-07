@@ -11,6 +11,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
+	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/systemone"
 )
 
@@ -75,13 +76,32 @@ func newRealSystemOneProactiveBot(t *testing.T, response string) (*proactiveTest
 	return p, hits
 }
 
+// awaitParticipation blocks until every submitted proactive task has returned,
+// including any action turn it ran. It cancels nothing: cancelling could
+// suppress the very side effect a test asserts to be absent. Submit registers
+// the task before deliver returns, so there is nothing left to race with.
+func awaitParticipation(t *testing.T, p *proactiveTestBot) {
+	t.Helper()
+
+	done := make(chan struct{})
+	go func() {
+		p.bot.participation.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("proactive task did not finish")
+	}
+}
+
 func TestProactiveD1ResponseReacts(t *testing.T) {
 	p, _ := newRealSystemOneProactiveBot(t, syntheticD1Response)
 
 	p.deliver(t, proactiveGroupUpdate("great news everyone"))
 
-	waitFor(t, func() bool { return p.api.callCount("setMessageReaction") >= 1 })
-	time.Sleep(150 * time.Millisecond)
+	awaitParticipation(t, p)
 
 	if requests := p.apiRequests(); len(requests) != 1 || requests[0] != "setMessageReaction" {
 		t.Fatalf("react decision must issue exactly one setMessageReaction, got %v", requests)
@@ -93,13 +113,19 @@ func TestProactiveMalformedD1ResponseHasNoSideEffect(t *testing.T) {
 
 	p.deliver(t, proactiveGroupUpdate("great news everyone"))
 
-	waitFor(t, func() bool { return hits.Load() >= 1 })
-	time.Sleep(150 * time.Millisecond)
+	awaitParticipation(t, p)
 
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected one decision request, got %d", got)
+	}
 	if requests := p.apiRequests(); len(requests) != 0 {
 		t.Fatalf("malformed answer must make no Telegram calls, got %v", requests)
 	}
 	if got := p.llm.buildCount(); got != 0 {
 		t.Fatalf("malformed answer must not run a turn, got %d builds", got)
+	}
+	outcomes := p.bot.stats.InteractionSnapshot(statistics.GlobalScope(), statistics.InteractionFilters{}).Decision.Totals.Outcomes
+	if !outcomeCounted(outcomes, statistics.OutcomeInvalidResponse) {
+		t.Fatalf("expected one invalid-response outcome, got %+v", outcomes)
 	}
 }
