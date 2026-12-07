@@ -39,7 +39,7 @@ func TestSystemOnePickerRecommendsD1TwoB(t *testing.T) {
 	toFieldEditor(t, c, session, "so")
 	built := tap(t, c, session, VerbModelList, "so").Render.Built
 
-	want := []string{"⭐ LiquidAI/d1-2B-GGUF:Q8…", "⭐ d1-2b", "alpha", "d1-omni-600m", "zeta"}
+	want := []string{"⭐ LiquidAI/d1-2B-GGUF:Q8_0", "⭐ d1-2b", "alpha", "d1-omni-600m", "zeta"}
 	if got := pickerLabels(built); !slices.Equal(got, want) {
 		t.Fatalf("labels = %q, want %q", got, want)
 	}
@@ -197,6 +197,18 @@ func TestSystemOneManualEntryBesideRecommendation(t *testing.T) {
 		t.Fatalf("handle reply: %v", err)
 	}
 	store.assertCalls(t, "SetGlobalField:systemone_model=my-own-Decision-Model")
+}
+
+// TestRecommendedMarkKeepsQuantizationsApart pins that marking an entry does
+// not shorten its ID further than an unmarked one.
+func TestRecommendedMarkKeepsQuantizationsApart(t *testing.T) {
+	code, _ := FieldCode(systemOneModelField)
+
+	short := modelButtonLabel(code, "LiquidAI/d1-2B-GGUF:Q4_0")
+	long := modelButtonLabel(code, "LiquidAI/d1-2B-GGUF:Q4_K_M")
+	if short == long {
+		t.Fatalf("two quantizations share the label %q", short)
+	}
 }
 
 func TestIsRecommendedSystemOneModel(t *testing.T) {

@@ -47,11 +47,14 @@ func orderSystemOneModels(models []string) []string {
 	return ordered
 }
 
-// modelButtonLabel is the display label of one picker entry.
+// modelButtonLabel is the display label of one picker entry. The mark is added
+// on top of the ID's usual budget: taking it out of the budget would cut the
+// quantization suffix that tells recommended entries apart.
 func modelButtonLabel(code, id string) string {
+	label := truncateRunes(id, 24)
 	if systemOneCode, _ := FieldCode(systemOneModelField); code == systemOneCode && isRecommendedSystemOneModel(id) {
-		return recommendedMark + truncateRunes(id, 22)
+		return recommendedMark + label
 	}
 
-	return truncateRunes(id, 24)
+	return label
 }
