@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -15,10 +16,9 @@ const (
 	// distributionSumTolerance bounds how far a probability distribution may
 	// drift from summing to exactly 1.
 	distributionSumTolerance = 1e-3
-	// scoreConsistencyTolerance bounds the absolute gap between a reported
-	// score and Σ(i·p_i) computed from its own distribution: up to 10 level
-	// terms, each rounded at serialization precision.
-	scoreConsistencyTolerance = 0.01
+	// meanRoundingEpsilon bounds how far float rounding alone may push a
+	// computed ordinal mean past the ends of its scale.
+	meanRoundingEpsilon = 1e-9
 	// tiedMaxEpsilon accepts any tied maximum as the reported choice: the
 	// backend picks the argmax before serialization, so rounding can tip a
 	// tie by the last emitted digit.
@@ -26,10 +26,17 @@ const (
 )
 
 // Answer is one validated answer keyed by question name inside the map
-// Evaluate returns. Required fields are guaranteed present and in range;
-// Confidence is optional on the wire and zero when absent (the policy
-// consumes distributions, never confidence). Only the fields matching Type
-// are meaningful.
+// Evaluate returns. Required fields are guaranteed present and in range. Only
+// the fields matching Type are meaningful.
+//
+// Score is application-owned: the probability-weighted mean level in [0,N-1],
+// Σ(i·p_i)/Σp_i, computed from the validated distribution. It is not the
+// backend's reported score, whose readout strategy (median level, expected
+// level, ...) differs between backends and models. Probabilities keeps the
+// validated values as received; dividing by their sum compensates for the
+// permitted distribution-sum rounding error.
+//
+// Confidence is optional metadata, zero when absent. No decision consumes it.
 type Answer struct {
 	Type          string
 	Noul          float64
@@ -160,21 +167,21 @@ func (w *wireAnswer) validate(question Question) (Answer, error) {
 			return Answer{}, malformed("is missing its score")
 		}
 		levels := question.ScoreLevels()
+		// The reported score is validated as protocol shape and then
+		// discarded: see Answer.Score. NaN fails both comparisons, so
+		// finiteness is checked first.
+		if math.IsNaN(*w.Score) || math.IsInf(*w.Score, 0) || *w.Score < 0 || *w.Score > float64(len(levels)-1) {
+			return Answer{}, malformed("has an out-of-range score")
+		}
 		probs, err := w.validatedDistribution(levelKeys(len(levels)), "score levels")
 		if err != nil {
 			return Answer{}, err
 		}
-		expected := weightedLevelMean(probs)
-		if math.Abs(*w.Score-expected) > scoreConsistencyTolerance {
-			return Answer{}, malformed("reports a score inconsistent with its distribution")
+		mean, err := weightedLevelMean(probs, len(levels))
+		if err != nil {
+			return Answer{}, err
 		}
-		// NaN fails both comparisons below, so finiteness is checked first:
-		// the raw score must lie inside [0, len-1] (the normalization the
-		// consumers perform keeps it inside [0,1] by construction).
-		if math.IsNaN(*w.Score) || math.IsInf(*w.Score, 0) || *w.Score < 0 || *w.Score > float64(len(levels)-1) {
-			return Answer{}, malformed("has an out-of-range score")
-		}
-		answer.Score = *w.Score
+		answer.Score = mean
 		answer.Probabilities = probs
 		if w.Legend != nil && len(w.Legend) != len(levels) {
 			return Answer{}, malformed("has a legend that does not match the level count")
@@ -204,8 +211,11 @@ func (w *wireAnswer) validatedDistribution(expectedKeys []string, what string) (
 		return nil, malformed(fmt.Sprintf("distribution has %d entries, expected %d %s", len(w.Probabilities), len(expectedKeys), what))
 	}
 
+	// Keys are visited in sorted order so that float addition, and with it a
+	// verdict at the tolerance boundary, does not depend on map iteration.
 	probs := make(map[string]float64, len(w.Probabilities))
-	for _, key := range expectedKeys {
+	sum := 0.0
+	for _, key := range slices.Sorted(slices.Values(expectedKeys)) {
 		value, ok := w.Probabilities[key]
 		if !ok || value == nil {
 			return nil, malformed(fmt.Sprintf("distribution is missing an entry for %s", what))
@@ -214,12 +224,9 @@ func (w *wireAnswer) validatedDistribution(expectedKeys []string, what string) (
 			return nil, malformed(fmt.Sprintf("distribution has an out-of-range entry for %s", what))
 		}
 		probs[key] = *value
+		sum += *value
 	}
 
-	sum := 0.0
-	for _, p := range probs {
-		sum += p
-	}
 	if math.Abs(sum-1) > distributionSumTolerance {
 		return nil, malformed("distribution does not sum to one")
 	}
@@ -238,19 +245,27 @@ func levelKeys(n int) []string {
 	return keys
 }
 
-// weightedLevelMean computes Σ(i·p_i): the probability-weighted mean level
-// the score field is expected to report.
-func weightedLevelMean(probs map[string]float64) float64 {
-	mean := 0.0
-	for key, p := range probs {
-		level, err := strconv.Atoi(key)
-		if err != nil {
-			continue
-		}
-		mean += float64(level) * p
+// weightedLevelMean computes the probability-weighted mean level
+// Σ(i·p_i)/Σp_i in ascending level order. The distribution must already have
+// passed validatedDistribution. The division is intentional: the sum may
+// differ from 1 by distributionSumTolerance, and the uncorrected Σ(i·p_i)
+// could then exceed the highest level. Only float rounding at the ends of the
+// scale is clamped; a mean further outside it is rejected.
+func weightedLevelMean(probs map[string]float64, levels int) (float64, error) {
+	weighted, total := 0.0, 0.0
+	for i, key := range levelKeys(levels) {
+		weighted += float64(i) * probs[key]
+		total += probs[key]
 	}
 
-	return mean
+	mean := weighted / total
+	highest := float64(levels - 1)
+	// Written as a negation so that NaN (a zero total) is rejected too.
+	if !(mean >= -meanRoundingEpsilon && mean <= highest+meanRoundingEpsilon) {
+		return 0, fmt.Errorf("%w: an answer has a distribution with an out-of-range mean", ErrMalformed)
+	}
+
+	return min(max(mean, 0), highest), nil
 }
 
 func maxProbability(probs map[string]float64) float64 {

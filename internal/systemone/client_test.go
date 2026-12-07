@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -56,7 +57,7 @@ func referenceQuestionNames() []string {
 }
 
 // referenceResponse is a valid success body for referenceQuestions, with
-// distributions that sum to 1 and a score consistent with Σ(i·p_i).
+// distributions that sum to 1 and an expected-mean score readout.
 const referenceResponse = `{
   "model": "laya",
   "answers": {
@@ -112,7 +113,7 @@ func TestEvaluateMixedBatch(t *testing.T) {
 		t.Fatalf("unexpected choice answer: %+v", answers["route"])
 	}
 	// Fractional scores stay fractional: no rounding or quantization.
-	if answers["relevance"].Score != 2.0858 {
+	if math.Abs(answers["relevance"].Score-2.0858) > scoreEpsilon {
 		t.Fatalf("unexpected score answer: %+v", answers["relevance"])
 	}
 	if len(answers["relevance"].Legend) != 4 {
@@ -187,21 +188,20 @@ func malformedFixtures() map[string]string {
 	noul := `{"type":"noul","noul":0.6328}`
 
 	return map[string]string{
-		"unexpected answer id":                 `{"model":"laya","answers":{"angry":` + noul + `,"route":` + choice + `,"extra":` + noul + `}}`,
-		"missing answer":                       `{"model":"laya","answers":{"angry":` + noul + `}}`,
-		"wrong answer type":                    `{"model":"laya","answers":{"angry":{"type":"choice","choice":"yes","probabilities":{"yes":1.0}},"relevance":{"type":"noul","noul":0.5},"route":` + choice + `}}`,
-		"out of range noul":                    `{"model":"laya","answers":{"angry":{"type":"noul","noul":1.5},"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
-		"negative noul":                        `{"model":"laya","answers":{"angry":{"type":"noul","noul":-0.1},"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
-		"short distribution":                   `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":1.0,"probabilities":{"0":0.5,"1":0.5}},"route":` + choice + `}}`,
-		"extra distribution key":               `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064,"4":0.0}},"route":` + choice + `}}`,
-		"distribution sums off":                `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":1.0,"probabilities":{"0":0.4,"1":0.5,"2":0.05,"3":0.03}},"route":` + choice + `}}`,
-		"choice is not the maximum":            `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":{"type":"choice","choice":"shipping","probabilities":{"billing":0.9998,"shipping":0.0001,"technical":0.0001}}}}`,
-		"choice outside distribution":          `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":{"type":"choice","choice":"unknown","probabilities":{"billing":0.9998,"shipping":0.0001,"technical":0.0001}}}}`,
-		"score inconsistent with distribution": `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.5,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
-		"score out of range":                   `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":4.0,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
-		"legend level mismatch":                `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"legend":{"0":"a","1":"b"},"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
-		"out of range float encoding":          `{"model":"laya","answers":{"angry":{"type":"noul","noul":1e400},"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
-		"not json":                             `{"model":`,
+		"unexpected answer id":        `{"model":"laya","answers":{"angry":` + noul + `,"route":` + choice + `,"extra":` + noul + `}}`,
+		"missing answer":              `{"model":"laya","answers":{"angry":` + noul + `}}`,
+		"wrong answer type":           `{"model":"laya","answers":{"angry":{"type":"choice","choice":"yes","probabilities":{"yes":1.0}},"relevance":{"type":"noul","noul":0.5},"route":` + choice + `}}`,
+		"out of range noul":           `{"model":"laya","answers":{"angry":{"type":"noul","noul":1.5},"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
+		"negative noul":               `{"model":"laya","answers":{"angry":{"type":"noul","noul":-0.1},"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
+		"short distribution":          `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":1.0,"probabilities":{"0":0.5,"1":0.5}},"route":` + choice + `}}`,
+		"extra distribution key":      `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064,"4":0.0}},"route":` + choice + `}}`,
+		"distribution sums off":       `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":1.0,"probabilities":{"0":0.4,"1":0.5,"2":0.05,"3":0.03}},"route":` + choice + `}}`,
+		"choice is not the maximum":   `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":{"type":"choice","choice":"shipping","probabilities":{"billing":0.9998,"shipping":0.0001,"technical":0.0001}}}}`,
+		"choice outside distribution": `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":{"type":"choice","choice":"unknown","probabilities":{"billing":0.9998,"shipping":0.0001,"technical":0.0001}}}}`,
+		"score out of range":          `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":4.0,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
+		"legend level mismatch":       `{"model":"laya","answers":{"angry":` + noul + `,"relevance":{"type":"score","score":2.0858,"legend":{"0":"a","1":"b"},"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
+		"out of range float encoding": `{"model":"laya","answers":{"angry":{"type":"noul","noul":1e400},"relevance":{"type":"score","score":2.0858,"probabilities":{"0":0.0023,"1":0.116,"2":0.6753,"3":0.2064}},"route":` + choice + `}}`,
+		"not json":                    `{"model":`,
 	}
 }
 
@@ -290,9 +290,7 @@ func TestEvaluateValidationErrorsNeverNameQuestions(t *testing.T) {
 
 func TestEvaluateAcceptsTiedMaximaAndRoundingTolerances(t *testing.T) {
 	// Two of the three options tie at 0.5; either reported choice is valid.
-	// The score drifts from Σ(i·p_i) by 0.004, inside the accumulated-rounding
-	// tolerance. Confidence and legend are absent: optional fields stay
-	// optional.
+	// Confidence and legend are absent: optional fields stay optional.
 	response := `{"model":"laya","answers":{
 		"route":{"type":"choice","choice":"billing","probabilities":{"billing":0.5,"shipping":0.5,"technical":0.0}},
 		"relevance":{"type":"score","score":1.504,"probabilities":{"0":0.0,"1":0.5,"2":0.5,"3":0.0}},
@@ -313,6 +311,11 @@ func TestEvaluateAcceptsTiedMaximaAndRoundingTolerances(t *testing.T) {
 	}
 	if answers["angry"].Noul != 0.0 {
 		t.Fatalf("a legitimate zero answer must pass, got %+v", answers["angry"])
+	}
+	// The reported 1.504 is only validated; the score comes from the
+	// distribution. Absent confidence reads as zero.
+	if got := answers["relevance"]; got.Score != 1.5 || got.Confidence != 0 {
+		t.Fatalf("unexpected score answer: %+v", got)
 	}
 }
 

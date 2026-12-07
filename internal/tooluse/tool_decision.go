@@ -197,7 +197,9 @@ type decisionAssessQuestionArgs struct {
 // ordered by the input question order for determinism. Value and Score are
 // pointers so a legitimate zero answer serializes: omitempty on a float
 // would withhold a 0 answer entirely, and the generation model must always
-// see the actual number.
+// see the actual number. Score is the expected ordinal level in [0,N-1] the
+// System One client computes from the distribution: not normalized to [0,1]
+// and not the backend's reported readout.
 type decisionAnswerReport struct {
 	ID            string             `json:"id"`
 	Type          string             `json:"type"`

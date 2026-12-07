@@ -77,8 +77,9 @@ func Choice(instructions string, criteria map[string]any) Question {
 }
 
 // Score builds an ordinal question over ordered level descriptions (lowest
-// level first). The answer is a probability-weighted mean of level numbers,
-// so fractional scores are normal.
+// level first). Answer.Score is the probability-weighted mean level the
+// client computes from the answer's distribution, so fractional scores are
+// normal; the score a backend reports on the wire may use another readout.
 func Score(instructions string, levels []string) Question {
 	return Question{Type: TypeScore, Instructions: instructions, Criteria: levels}
 }

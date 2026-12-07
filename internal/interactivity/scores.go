@@ -11,10 +11,11 @@ import (
 // decision, all finite within [0,1]. They are suitability signals, not
 // calibrated probabilities of user approval.
 type DecisionScores struct {
-	// Relevance is the normalized ordinal interest score: the raw System
-	// One score (a probability-weighted level mean over four levels) divided
-	// by the maximum level, unrounded — the levels are criteria anchors,
-	// not the output grid.
+	// Relevance is the normalized ordinal interest score: the client's
+	// probability-weighted level mean over four levels ([0,3], computed from
+	// the distribution rather than read from the backend) divided once by the
+	// maximum level, unrounded — the levels are criteria anchors, not the
+	// output grid.
 	Relevance float64
 	// Intrusion is the probability that an unsolicited intervention would
 	// interrupt, intrude, or be socially inappropriate.
@@ -39,8 +40,9 @@ var relevanceScoreLevels = []string{
 	"Highly relevant",
 }
 
-// relevanceMaxLevel is the highest raw score the relevance question can
-// produce; the normalized value is raw / relevanceMaxLevel.
+// relevanceMaxLevel is the highest ordinal score the relevance question can
+// produce; the normalized value is Answer.Score / relevanceMaxLevel. Noul
+// answers are already in [0,1] and map directly.
 const relevanceMaxLevel = 3.0
 
 // validScore reports whether a normalized score is usable evidence.
