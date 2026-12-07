@@ -25,7 +25,7 @@ A `score` answer is an ordinal question over `N` levels (2–10). Backends and m
 - The probability distribution is validated strictly and completely (exactly the keys `0`…`N-1`, every value finite in `[0,1]`, sum within `1e-3` of 1).
 - The application computes its own score from the validated distribution, in ascending level order: `sum(i * p[i]) / sum(p[i])`. The division compensates for the permitted sum-rounding error; without it a distribution summing slightly above 1 could produce a score above `N-1`. The reported probabilities themselves are kept unchanged.
 - This score is ordinal, in `[0, N-1]`. Normalizing to `[0,1]` is the consumer's decision (participation relevance divides by 3; `decision_assess` does not normalize).
-- `confidence` is optional metadata. Absence and zero are both valid, and no decision uses it: it is neither a gate nor a multiplier nor a calibrated probability.
+- `confidence` is optional metadata. Absence and zero are both valid, and no decision uses its value: it is neither a threshold nor a multiplier nor a calibrated probability. When present it must still be finite and in `[0,1]`, otherwise the response is rejected as malformed.
 - The response's top-level `model` field may differ from the requested ID (llama.cpp can report a GGUF path). The requested ID stays authoritative for settings and statistics.
 
 ## 4. Admin UI and persistence
@@ -34,7 +34,7 @@ Add a separate System One selector in global model settings and in per-chat mode
 
 ### Recommended model
 
-The System One picker lists a recognized D1 2B first and marks it with ⭐. Recognized IDs are the `d1-2b` alias and LiquidAI's `d1-2B` repository name, optionally with `-GGUF`, a quantization and `.gguf` suffix; other publishers' names, Omni variants and partial matches are not recognized. The reasons and limits of the recommendation are in `interactive_participation.md` §4.
+The System One picker lists a recognized D1 2B first and marks it with ⭐. Recognized IDs are the `d1-2b` alias and LiquidAI's `d1-2B` repository name, optionally with `-GGUF`, a quantization and `.gguf` suffix; other publishers' names, Omni variants and partial matches are not recognized. Every recognized quantization is marked, although only Q8_0 was tested. The reasons and limits of the recommendation are in `interactive_participation.md` §4.
 
 The recommendation is presentation only. It stores model IDs exactly as discovered, selects and persists nothing, does not change an existing global choice, a per-chat override or inheritance, does not change what "unset" means, and activates neither decision tools nor proactive participation. Manual ID entry stays available, and the other model pickers are unaffected.
 
