@@ -445,6 +445,15 @@ Proactive evaluation serializes per chat (at most one decision or action in flig
 never wait behind it. Decision requests contain the persona prompt, bounded recent history, and the evaluated
 message; nothing content-bearing is logged.
 
+**Choosing a decision model.** For proactive participation D1 2B is recommended, and the System One model picker
+lists it first with a ⭐ when it recognizes it (for example under the alias `d1-2b`). This is based on testing
+LiquidAI D1 2B Q8_0 on one CPU-only llama-swap deployment, in Russian and English. D1 Omni 600M stays selectable
+but was significantly worse at nuanced social decisions there. The mark selects and enables nothing.
+
+For ordered-score questions the bot computes its own probability-weighted mean level from the backend's
+distribution, because backends read distributions differently (D1 reports the median by default). Confidence values
+are not used for decisions. Profile thresholds will be calibrated once real usage statistics are available.
+
 ### Interaction statistics
 
 The bot aggregates how proactive participation performs: eligible messages, decision outcomes

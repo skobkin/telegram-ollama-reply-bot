@@ -17,9 +17,26 @@ Extend, do not replace, the existing #128 runtime model selection design. The no
 
 Define an application-owned small interface accepting typed choice/noul/score requests and returning validated typed answers. Actual wire names/types must match the target `/v1/systemone` contract, not illustrative examples from planning. Prefer an existing maintained native Go SDK if its local endpoint, cancellation, timeout, response validation, and multi-question support are compatible. Otherwise use a minimal `net/http` adapter. Keep SDK wire types out of business logic. Use caller context, bounded request time and response size; avoid retries that can exceed the time budget. Reject missing, malformed, non-finite or out-of-range answers. Never log HTTP bodies or raw backend error bodies.
 
+### Score answers
+
+A `score` answer is an ordinal question over `N` levels (2–10). Backends and models read their distribution differently: LiquidAI's LFM3 D1 models report the median level by default, while older models and other backends may report the expected level. All are legitimate, so the client does not depend on the readout and never parses responses by model name.
+
+- The wire `score` stays required, numeric, finite and inside `[0, N-1]`. Its value is not otherwise used.
+- The probability distribution is validated strictly and completely (exactly the keys `0`…`N-1`, every value finite in `[0,1]`, sum within `1e-3` of 1).
+- The application computes its own score from the validated distribution, in ascending level order: `sum(i * p[i]) / sum(p[i])`. The division compensates for the permitted sum-rounding error; without it a distribution summing slightly above 1 could produce a score above `N-1`. The reported probabilities themselves are kept unchanged.
+- This score is ordinal, in `[0, N-1]`. Normalizing to `[0,1]` is the consumer's decision (participation relevance divides by 3; `decision_assess` does not normalize).
+- `confidence` is optional metadata. Absence and zero are both valid, and no decision uses it: it is neither a gate nor a multiplier nor a calibrated probability.
+- The response's top-level `model` field may differ from the requested ID (llama.cpp can report a GGUF path). The requested ID stays authoritative for settings and statistics.
+
 ## 4. Admin UI and persistence
 
 Add a separate System One selector in global model settings and in per-chat model settings, showing inherited/effective values. Reuse existing auth and callback protections. Changes persist and apply without process restart. Add migration/config docs and default values; existing installations continue to work without the new settings.
+
+### Recommended model
+
+The System One picker lists a recognized D1 2B first and marks it with ⭐. Recognized IDs are the `d1-2b` alias and LiquidAI's `d1-2B` repository name, optionally with `-GGUF`, a quantization and `.gguf` suffix; other publishers' names, Omni variants and partial matches are not recognized. The reasons and limits of the recommendation are in `interactive_participation.md` §4.
+
+The recommendation is presentation only. It stores model IDs exactly as discovered, selects and persists nothing, does not change an existing global choice, a per-chat override or inheritance, does not change what "unset" means, and activates neither decision tools nor proactive participation. Manual ID entry stays available, and the other model pickers are unaffected.
 
 ## 5. Tests
 

@@ -46,15 +46,21 @@ Use one logical System One request with independent assessments (adapter may exe
 
 | ID | Type | Meaning | Normalized value |
 |---|---|---|---|
-| relevance | score | Relevance to character's interests or role, from irrelevant / slightly relevant / relevant / highly relevant | Expected ordinal value using levels 0, 1/3, 2/3, 1 |
+| relevance | score | Relevance to character's interests or role, from irrelevant / slightly relevant / relevant / highly relevant | Expected ordinal level (0–3) computed from the distribution, divided by 3 |
 | intrusion | noul | Would unsolicited intervention interrupt, intrude, or be socially inappropriate? | Probability of yes |
 | contribution | noul | Could the character add meaningful conversational value? | Probability of yes |
 | react_suitable | noul | Would an emoji reaction be natural and appropriate on this message, even without a text response? | Probability of yes |
 | reply_suitable | noul | Would an unsolicited full conversational reply be natural and appropriate now? | Probability of yes |
 
-Use probability distributions or the documented API's normalized scores, not confidence margins as probabilities. Define conversion using the actual backend response schema. Missing required values, invalid ranges, NaN/Inf, invalid distributions or timeout result in Ignore, with operational error handling below. Preserve language of input; do not require an English-only persona. Do not ask the model to decide activity frequency or bypass application limits.
+Relevance comes from the client's distribution-derived score, never from the score a backend reports (see `system_one_runtime_selection.md`, "Score answers"). `noul` values are used directly. `confidence` is not used for decisions. Missing required values, invalid ranges, NaN/Inf, invalid distributions or timeout result in Ignore, with operational error handling below. Preserve language of input; do not require an English-only persona. Do not ask the model to decide activity frequency or bypass application limits.
 
 The two independent action suitability questions replace a forced mutually-exclusive `choice` over actions in the baseline algorithm: a message can warrant both, one, or neither. This avoids treating a forbidden reply as evidence that a reaction is appropriate. A later experimental action-choice signal is possible but is not required in MVP.
+
+### Model recommendation
+
+D1 2B (LiquidAI, Q8_0) is recommended for proactive participation. This rests on testing one deployment — llama-swap v280 with llama.cpp, CPU only, 8 threads of a Ryzen 9 7900X — where it handled participation decisions suitably in Russian and English, and a warm instance evaluated the five-question batch in about 1.3–1.6 s. D1 Omni 600M (Q8_0) stays selectable and may suit simpler classification, but in the same testing was significantly worse at nuanced social decisions and is not recommended for them. These observations say nothing about other D1-family models or quantizations.
+
+Profile thresholds are not recalibrated for D1: calibration is deferred until interaction statistics from real use are available.
 
 ## 5. Deterministic policy
 

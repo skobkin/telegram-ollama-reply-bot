@@ -2,6 +2,18 @@
 
 ## 0.30.0 (unreleased) — changes since 0.29.1
 
+### System One score answers and D1 compatibility
+
+No configuration, ENV or database change is needed, and no statistics are reset.
+
+- **Fixed**: score answers whose reported score differed from the expected level of their distribution by more than
+  0.01 were rejected as malformed. LiquidAI D1 models report the median level by default, so they were affected
+  whenever median and mean differed: a proactive decision then ended in Ignore, and `decision_assess` returned an error.
+- **Behavior change**: the bot now computes score values from the probability distribution. `decision_assess` `score`
+  can differ slightly from what a backend reports, including backends that already report the expected level.
+- **Admin UI**: the System One model picker lists a recognized D1 2B first with a ⭐. Existing selections are kept,
+  nothing is selected or enabled automatically, and the default interaction profile is still Non-Interactive.
+
 ### Per-chat web search permission and Tools submenu (#151)
 
 Administrators can now allow or forbid external web search per chat. No configuration or ENV change is needed.

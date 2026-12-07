@@ -23,6 +23,8 @@ Prefer compact JSON schemas; no unrestricted raw HTTP, URL, API key, model overr
 {"state":"A short excerpt provided by the caller.","questions":[{"id":"relevance","type":"noul","instructions":"Is the excerpt relevant to the current topic?"}]}
 ```
 
+A `score` in a `decision_assess` result is the expected ordinal level in `[0, N-1]`, computed by the client from the distribution and rounded to 4 decimals. It is not normalized to `[0,1]` and may differ from the score the backend reports (see `system_one_runtime_selection.md`, "Score answers"). `probabilities` are the validated values, rounded the same way. `decision_choose` remains single-select: the reported choice must be a maximum of its distribution.
+
 Return documented semantic answers, not invented explanations. Validate criteria uniqueness, cardinality, length, supported types, result IDs and finite ranges. Do not present model confidence as ground truth. Set finite per-call and per-turn budgets using existing mechanism; a small bounded batch is sufficient. Prevent recursion: the decision client cannot call the generation model or these tools.
 
 ## 3. Configuration and privacy
