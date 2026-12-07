@@ -8,7 +8,8 @@ No configuration, ENV or database change is needed, and no statistics are reset.
 
 - **Fixed**: score answers whose reported score differed from the expected level of their distribution by more than
   0.01 were rejected as malformed. LiquidAI D1 models report the median level by default, so they were affected
-  whenever median and mean differed: a proactive decision then ended in Ignore, and `decision_assess` returned an error.
+  whenever median and mean differed by more than that: a proactive decision then ended in Ignore, and
+  `decision_assess` returned an error.
 - **Behavior change**: the bot now computes score values from the probability distribution. `decision_assess` `score`
   can differ slightly from what a backend reports, including backends that already report the expected level.
 - **Admin UI**: the System One model picker lists a recognized D1 2B first with a ⭐. Existing selections are kept,
