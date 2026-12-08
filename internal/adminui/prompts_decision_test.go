@@ -168,3 +168,19 @@ func TestChatDecisionInstructionsUseTheChatScope(t *testing.T) {
 		"SetChatField:"+chat+":decision_instructions=chat rules",
 		"ClearChatField:"+chat+":decision_instructions")
 }
+
+func TestSavedDecisionInstructionsAreNotCalledATemplate(t *testing.T) {
+	c, _ := newTestController(t)
+	session := mustOpen(t, c)
+	openInstructions(t, c, session)
+	tap(t, c, session, VerbPromptText, "di")
+
+	outcome := replyText(t, c, 60, "будь краток")
+
+	if outcome.Render == nil || !strings.Contains(outcome.Render.Built.Text, "Instructions saved.") {
+		t.Fatalf("saved notice: %+v", outcome.Render)
+	}
+	if !strings.Contains(outcome.Render.Built.Text, "Active body: 11 chars") {
+		t.Fatalf("the body length must count characters: %q", outcome.Render.Built.Text)
+	}
+}

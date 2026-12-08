@@ -245,7 +245,7 @@ func (b screenBuilder) promptDetail(data PromptDetailData) *Screen {
 	}
 	fmt.Fprintf(&text, "📝 Prompt: %s — %s\n\n", promptFeatureLabel(data.Feature), scope)
 	fmt.Fprintf(&text, "Effective source: %s\n", promptSourceLabel(data.ActiveSource))
-	fmt.Fprintf(&text, "Active body: %d chars\n", len(data.ActiveBody))
+	fmt.Fprintf(&text, "Active body: %d chars\n", utf8.RuneCountInString(data.ActiveBody))
 	if data.ChatScope != 0 && data.Status.HasChatStored {
 		text.WriteString("Chat override stored.\n")
 	}

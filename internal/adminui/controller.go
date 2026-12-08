@@ -482,6 +482,11 @@ func (c *Controller) Cancel(ctx context.Context, adminID int64) (Outcome, error)
 			effects.deletes = append(effects.deletes, s.Pending.PromptMsgID)
 		}
 		s.dropPending()
+		// A confirmation screen without its confirmation has no working
+		// buttons: leave it, as the Cancel button does.
+		if s.Screen.Kind == ScreenConfirm {
+			s.PopScreen()
+		}
 		s.Confirm = nil
 		s.setNotice(NoticeInfo, "Cancelled.")
 		s.MarkRerender()
@@ -863,7 +868,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err := c.service.ClearChatOverride(ctx, scope, name, adminID); err != nil {
 			return err
 		}
-		s.setNotice(NoticeSuccess, "Override cleared — using the global value.")
+		s.setNotice(NoticeSuccess, "Using the global value.")
 		s.MarkRerender()
 
 		return nil
@@ -1767,11 +1772,11 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 		// Prompt bodies are stored verbatim: trimming is validation only
 		// (whitespace-only means empty — the service rejects it below).
 		if strings.TrimSpace(in.Text) == "" {
-			return invalid(errors.New("the template must not be empty"))
+			return invalid(errors.New("the text must not be empty"))
 		}
 		body := string(promptContent(p.Feature, []byte(in.Text)))
 		if limit := promptBodyLimit(p.Feature); len(body) > limit {
-			return invalid(fmt.Errorf("the template exceeds %d bytes", limit))
+			return invalid(fmt.Errorf("the text exceeds %d bytes", limit))
 		}
 		if err := c.validatePrompt(p.Feature, body); err != nil {
 			return invalid(err)
@@ -1780,7 +1785,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 			return err
 		}
 		s.dropPending()
-		s.setNotice(NoticeSuccess, "Template saved.")
+		s.setNotice(NoticeSuccess, promptSavedNotice(p.Feature))
 		s.MarkRerender()
 		deletePromptAndReply()
 
@@ -1809,7 +1814,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 			return err
 		}
 		s.dropPending()
-		s.setNotice(NoticeSuccess, "Template saved.")
+		s.setNotice(NoticeSuccess, promptSavedNotice(p.Feature))
 		s.MarkRerender()
 		deletePromptAndReply()
 

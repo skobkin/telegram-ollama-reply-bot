@@ -324,7 +324,8 @@ func (a *Adapter) isActiveMenu(adminID int64, msgID int) bool {
 // the menu is then replaced with a line without buttons.
 func (a *Adapter) removeMenu(ctx context.Context, adminID int64, msgID int) {
 	err := a.api.DeleteMessage(ctx, &t.DeleteMessageParams{ChatID: tu.ID(adminID), MessageID: msgID})
-	if err == nil {
+	// An already deleted menu (a second Close tap) needs no replacement.
+	if err == nil || isMessageGone(err) {
 		return
 	}
 	a.logger.Debug("admin ui menu delete failed", "admin_id", adminID, "message_id", msgID,

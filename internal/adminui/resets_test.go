@@ -110,3 +110,21 @@ func TestResetsWithNothingToRemoveSaySo(t *testing.T) {
 	}
 	store.assertCalls(t)
 }
+
+func TestCancelCommandLeavesTheConfirmationScreen(t *testing.T) {
+	c, store := newTestController(t)
+	seedOverrides(store)
+	session := mustOpen(t, c)
+	openChatHub(t, c, session)
+	tap(t, c, session, VerbResetAll)
+
+	outcome, err := c.Cancel(context.Background(), testAdminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenHub {
+		t.Fatalf("/cancel must return to the hub: %+v", outcome.Render)
+	}
+	store.assertCalls(t)
+}

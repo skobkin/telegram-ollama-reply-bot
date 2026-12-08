@@ -76,8 +76,8 @@ button also says where the value comes from: `Language: English · global ›` o
 Effective: English (inherited from global)
 [● Use global (English)]      chat only
 [○ …] one option per row      enums and on/off
-[✏️ Enter value…]             text; model fields say "Enter model ID…"
 [📋 Backend models]           model fields with discovery
+[✏️ Enter value…]             text; model fields say "Enter model ID…"
 [↺ Reset to default (…)]      global clearable fields with a stored value
 ```
 

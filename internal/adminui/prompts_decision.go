@@ -91,6 +91,14 @@ func promptContent(feature adminconfig.PromptFeature, body []byte) []byte {
 	return bytes.TrimSpace(body)
 }
 
+func promptSavedNotice(feature adminconfig.PromptFeature) string {
+	if feature == decisionInstructions {
+		return "Instructions saved."
+	}
+
+	return "Template saved."
+}
+
 func promptBodyLimit(feature adminconfig.PromptFeature) int {
 	if feature != decisionInstructions {
 		return PromptBodyLimit

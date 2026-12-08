@@ -238,3 +238,17 @@ func TestCloseDuringRecreationLeavesNoMenu(t *testing.T) {
 		return slices.Contains(deleted, menu) && slices.Contains(deleted, int(h.api.lastSendMessageID()))
 	})
 }
+
+func TestCloseDoesNotReplaceAnAlreadyDeletedMenu(t *testing.T) {
+	h := newHarness(t)
+	h.open(t)
+	h.api.mu.Lock()
+	h.api.failMethods["deleteMessage"] = errors.New("Bad Request: message to delete not found")
+	h.api.mu.Unlock()
+
+	h.tap(t, core.VerbClose)
+
+	if got := h.api.callCount("editMessageText"); got != 0 {
+		t.Fatalf("a deleted menu must not be edited, got %d edits", got)
+	}
+}
