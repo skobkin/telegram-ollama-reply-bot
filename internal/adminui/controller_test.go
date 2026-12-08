@@ -218,6 +218,15 @@ func (s *recordingStore) ClearChatField(_ context.Context, chatID int64, field s
 
 		return nil
 	}
+	if field == adminconfig.ClearAllExceptInstructions {
+		for name := range s.chatRows[chatID] {
+			if name != "decision_instructions" {
+				delete(s.chatRows[chatID], name)
+			}
+		}
+
+		return nil
+	}
 
 	if row := s.chatRows[chatID]; row != nil {
 		delete(row, field)
@@ -252,6 +261,9 @@ func (s *recordingStore) SetPromptTemplate(_ context.Context, feature adminconfi
 }
 
 func (s *recordingStore) ClearPromptTemplate(_ context.Context, feature adminconfig.PromptFeature, chatID int64) error {
+	if err := s.takeFailure("ClearPromptTemplate"); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.record("ClearPromptTemplate:" + strconv.FormatInt(chatID, 10) + ":" + string(feature))
@@ -1665,7 +1677,7 @@ func TestChatSharedExpiredPendingBranch(t *testing.T) {
 // TestResetAllOverridesIsAtomic pins the confirm execution for
 // chat_overrides_reset: exactly one "all" store operation, and the whole
 // override row disappears.
-func TestResetAllOverridesIsAtomic(t *testing.T) {
+func TestResetSettingsIsOneStoreCall(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
 
@@ -1686,20 +1698,16 @@ func TestResetAllOverridesIsAtomic(t *testing.T) {
 	}
 
 	done := tap(t, c, c.manager.Session(testAdminID), VerbConfirmYes)
-	if !strings.Contains(done.Render.Built.Text, "All overrides cleared") {
+	if !strings.Contains(done.Render.Built.Text, "Setting overrides cleared") {
 		t.Fatalf("reset must confirm success: %q", done.Render.Built.Text)
 	}
-	store.assertCalls(t, "ClearChatField:-100200300400:all")
-
-	if _, found, err := store.GetChatSettings(context.Background(), testGroupID); err != nil || found {
-		t.Fatalf("reset-all must delete the override row: found=%v err=%v", found, err)
-	}
+	store.assertCalls(t, "ClearChatField:-100200300400:all_except_instructions")
 }
 
 // TestResetAllOverridesFailureLeavesChatIntact verifies a transient store
 // failure cannot partially reset the chat: the atomic operation fails as a
 // whole, the failure is surfaced, and both overrides survive.
-func TestResetAllOverridesFailureLeavesChatIntact(t *testing.T) {
+func TestResetSettingsFailureLeavesChatIntact(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
 

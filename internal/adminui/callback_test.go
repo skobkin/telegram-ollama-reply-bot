@@ -72,6 +72,11 @@ func TestCallbackWorstCaseFitsLimit(t *testing.T) {
 		t.Fatalf("worst case model pick too long: %q (%d bytes)", worstPick, len(worstPick))
 	}
 
+	worstReset := EncodeAction(VerbResetAll, 4294967295)
+	if len(worstReset) > MaxCallbackBytes {
+		t.Fatalf("worst case reset callback too long: %q (%d bytes)", worstReset, len(worstReset))
+	}
+
 	worstClose := EncodeAction(VerbClose, 4294967295)
 	if len(worstClose) > MaxCallbackBytes {
 		t.Fatalf("worst case close callback too long: %q (%d bytes)", worstClose, len(worstClose))

@@ -1097,19 +1097,10 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		return nil
 
 	case VerbResetChat:
-		scope := scopeFromScreen(s)
-		if scope == 0 {
-			return errInvalidArg
-		}
-		description := fmt.Sprintf("Reset ALL settings overrides for chat %d?\n\nThe chat will use global values for every field. Chat prompt templates are not affected.", scope)
-		if entry, found := c.catalogEntry(ctx, scope); found {
-			description = fmt.Sprintf("Reset ALL settings overrides for %s?\n\nThe chat will use global values for every field. Chat prompt templates are not affected.", truncateRunes(ChatEntryName(entry), 40))
-		}
-		s.PushScreen(confirmState(description, true, scope, ""))
-		s.Confirm = &PendingConfirm{Kind: ConfirmChatOverrides, ChatID: scope}
-		s.MarkRerender()
+		return c.beginChatReset(ctx, s, false)
 
-		return nil
+	case VerbResetAll:
+		return c.beginChatReset(ctx, s, true)
 
 	case VerbBack:
 		previous := s.Screen
@@ -1541,6 +1532,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 	}
 
 	var notice string
+	kind := NoticeSuccess
 	var afterPop func()
 	switch confirm.Kind {
 	case ConfirmStickerRemove:
@@ -1566,11 +1558,17 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 			return err
 		}
 		notice = "Removed from allowlist."
-	case ConfirmChatOverrides:
-		if err := c.service.ClearAllChatOverrides(ctx, confirm.ChatID, adminID); err != nil {
+	case ConfirmChatSettings:
+		if err := c.service.ClearChatSettingsKeepingInstructions(ctx, confirm.ChatID, adminID); err != nil {
 			return err
 		}
-		notice = "All overrides cleared — using global values."
+		notice = "Setting overrides cleared — using global values. Prompts kept."
+	case ConfirmChatEverything:
+		var err error
+		kind, notice, err = c.resetChatEverything(ctx, confirm.ChatID, adminID)
+		if err != nil {
+			return err
+		}
 	case ConfirmChatPrompt:
 		if confirm.Feature == decisionInstructions {
 			if err := c.service.ClearChatOverride(ctx, confirm.ChatID, string(decisionInstructions), adminID); err != nil {
@@ -1634,7 +1632,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 	if afterPop != nil {
 		afterPop()
 	}
-	s.setNotice(NoticeSuccess, notice)
+	s.setNotice(kind, notice)
 	s.MarkRerender()
 
 	return nil

@@ -46,7 +46,8 @@ const (
 	VerbAllowAdd   = "aw"    // args: <chat_id> → allowlist add
 	VerbAllowRem   = "ar"    // args: <chat_id> → allowlist remove (confirm)
 	VerbAccessPol  = "ap"    // args: <allowlist|allow_all> → switch policy (confirm)
-	VerbResetChat  = "rov"   // → reset ALL chat overrides (confirm)
+	VerbResetChat  = "rov"   // → reset chat settings, keeping prompts (confirm)
+	VerbResetAll   = "rall"  // → reset chat settings and prompts (confirm)
 	VerbBack       = "back"  // pop the navigation stack
 	VerbClose      = "close" // end the session and delete the menu
 	VerbConfirmYes = "ok"    // confirm the pending confirmation
@@ -93,7 +94,7 @@ var knownVerbs = map[string]bool{
 	VerbClear: true, VerbPrompts: true, VerbPromptFeat: true, VerbPromptView: true,
 	VerbPromptDL: true, VerbPromptBL: true, VerbPromptText: true, VerbPromptUp: true,
 	VerbPromptRstC: true, VerbPromptRstG: true, VerbAccess: true, VerbAllowAdd: true,
-	VerbAllowRem: true, VerbAccessPol: true, VerbResetChat: true, VerbBack: true, VerbClose: true,
+	VerbAllowRem: true, VerbAccessPol: true, VerbResetChat: true, VerbResetAll: true, VerbBack: true, VerbClose: true,
 	VerbConfirmYes: true, VerbConfirmNo: true, VerbStats: true,
 	VerbModelList: true, VerbModelPage: true,
 	VerbModelPick: true, VerbClearGlobal: true,

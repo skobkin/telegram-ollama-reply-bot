@@ -185,12 +185,13 @@ func (p *Pending) Expired(now time.Time) bool {
 type ConfirmKind string
 
 const (
-	ConfirmPolicySwitch  ConfirmKind = "policy_switch"
-	ConfirmAllowlistDrop ConfirmKind = "allowlist_remove"
-	ConfirmChatOverrides ConfirmKind = "chat_overrides_reset"
-	ConfirmChatPrompt    ConfirmKind = "chat_prompt_reset"
-	ConfirmGlobalPrompt  ConfirmKind = "global_prompt_restore"
-	ConfirmGlobalProfile ConfirmKind = "global_profile_change"
+	ConfirmPolicySwitch   ConfirmKind = "policy_switch"
+	ConfirmAllowlistDrop  ConfirmKind = "allowlist_remove"
+	ConfirmChatSettings   ConfirmKind = "chat_settings_reset"
+	ConfirmChatEverything ConfirmKind = "chat_full_reset"
+	ConfirmChatPrompt     ConfirmKind = "chat_prompt_reset"
+	ConfirmGlobalPrompt   ConfirmKind = "global_prompt_restore"
+	ConfirmGlobalProfile  ConfirmKind = "global_profile_change"
 	// ConfirmStatsInteraction and ConfirmStatsGeneral gate the statistics
 	// resets. Both are GLOBAL: a filtered view still resets the whole
 	// dataset, and the confirm descriptions say so explicitly.

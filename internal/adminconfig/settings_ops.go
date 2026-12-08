@@ -68,6 +68,17 @@ func (s *Service) ClearChatOverride(ctx context.Context, chatID int64, field str
 	return s.store.ClearChatField(ctx, chatID, field, actorID)
 }
 
+// ClearAllExceptInstructions is the ClearChatField pseudo-field that removes
+// every override but the decision instructions.
+const ClearAllExceptInstructions = "all_except_instructions"
+
+// ClearChatSettingsKeepingInstructions removes every chat settings override
+// except the decision instructions, which the admin menu treats as a prompt.
+// Like ClearAllChatOverrides it is one atomic store operation.
+func (s *Service) ClearChatSettingsKeepingInstructions(ctx context.Context, chatID int64, actorID int64) error {
+	return s.store.ClearChatField(ctx, chatID, ClearAllExceptInstructions, actorID)
+}
+
 // ClearAllChatOverrides removes every chat settings override for a chat in a
 // single atomic store operation (fields only — prompt templates have their
 // own reset operations). The store implementation is one SQL DELETE, so a

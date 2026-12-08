@@ -187,7 +187,8 @@ func (b screenBuilder) hub(data HubData) *Screen {
 		}
 		rows = append(rows,
 			ButtonRow{b.btn(label, verb, strconv.FormatInt(data.ChatID, 10))},
-			ButtonRow{b.danger("↺ Reset overrides", VerbResetChat)},
+			ButtonRow{b.danger("↺ Reset settings (keep prompts)", VerbResetChat)},
+			ButtonRow{b.danger("↺ Reset ALL", VerbResetAll)},
 		)
 	}
 	rows = append(rows, b.footerRow())

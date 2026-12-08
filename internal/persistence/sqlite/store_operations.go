@@ -189,6 +189,24 @@ func (s *Store) ClearChatField(ctx context.Context, chatID int64, field string, 
 		return nil
 	}
 
+	if field == adminconfig.ClearAllExceptInstructions {
+		// Each column goes back to its chatFieldClearValue.
+		_, err := s.db.ExecContext(ctx, `
+UPDATE chat_settings SET
+	character_name = '', language = '', gender = '', interactivity_mode = '',
+	auto_summary_enabled = NULL, preview_mode = '', keep_tool_history = NULL,
+	web_search_enabled = NULL, image_generation_enabled = NULL,
+	chat_model = '', systemone_model = '', interaction_profile = '',
+	updated_at = CURRENT_TIMESTAMP, updated_by = ?
+WHERE chat_id = ?
+`, actorID, chatID)
+		if err != nil {
+			return fmt.Errorf("clear chat settings keeping instructions: %w", err)
+		}
+
+		return nil
+	}
+
 	column, value, err := chatFieldClearValue(field)
 	if err != nil {
 		return err

@@ -97,11 +97,11 @@ func TestBothScopesShareOneHubLayout(t *testing.T) {
 	tap(t, c, session, VerbHome)
 	chat := openChatHub(t, c, session)
 	got := labels(chat)
-	if len(got) != 6 || !slices.Equal(got[:3], want[:3]) || got[5] != want[3] {
+	if len(got) != 7 || !slices.Equal(got[:3], want[:3]) || got[6] != want[3] {
 		t.Fatalf("chat hub rows: %q", got)
 	}
-	if !strings.Contains(got[3], "allowlist") || !strings.Contains(got[4], "Reset") {
-		t.Fatalf("chat actions: %q", got[3:5])
+	if !strings.Contains(got[3], "allowlist") || !strings.Contains(got[4], "Reset") || !strings.Contains(got[5], "Reset ALL") {
+		t.Fatalf("chat actions: %q", got[3:6])
 	}
 	for _, text := range []string{"Access: ", "Overrides: none — everything is inherited."} {
 		if !strings.Contains(chat.Text, text) {
