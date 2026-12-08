@@ -104,39 +104,6 @@ func TestShouldProcessChatMessageDisabledByDefault(t *testing.T) {
 	}
 }
 
-func TestShouldProcessChatMessageUsesCharacterNameTrigger(t *testing.T) {
-	b := &Bot{
-		cfg: config.BotConfig{AdminIDs: []int64{1}},
-		admin: adminconfig.NewService(&adminStoreStub{
-			GlobalSettings: adminconfig.GlobalSettings{
-				CharacterName:            "bot",
-				Language:                 "Russian",
-				Gender:                   "neutral",
-				DefaultInteractivityMode: adminconfig.InteractivityMentionsOnly,
-			},
-			chatFound: true,
-			chatSettings: adminconfig.ChatSettings{
-				CharacterName: "kitsune",
-			},
-		}, nil, nil),
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-
-	message := tg.Message{
-		Text: "hey kitsune",
-		Chat: tg.Chat{ID: 100, Type: tg.ChatTypeSupergroup},
-		From: &tg.User{ID: 2},
-	}
-
-	resolved, ok := b.resolveChatConfig(context.Background(), message)
-	if !ok {
-		t.Fatalf("expected chat config to resolve")
-	}
-	if !b.shouldProcessChatMessage(resolved, message) {
-		t.Fatalf("expected character name soft trigger to allow processing")
-	}
-}
-
 func TestAdminControlsDisabledTextIncludesUserID(t *testing.T) {
 	t.Parallel()
 

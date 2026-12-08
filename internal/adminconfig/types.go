@@ -11,11 +11,12 @@ const (
 	// InteractivityDisabled means the bot ignores ordinary chat messages in that chat.
 	// It still answers explicit admin DM commands and other dedicated command handlers.
 	InteractivityDisabled InteractivityMode = "disabled"
-	// InteractivityMentionsOnly means the bot answers only when directly mentioned
-	// or when a configured soft trigger such as the character name is used.
+	// InteractivityMentionsOnly means the bot directly answers mentions and
+	// private chats only. Replies to its messages in groups are left to
+	// proactive participation, like any other message.
 	InteractivityMentionsOnly InteractivityMode = "mentions_only"
-	// InteractivityMentionsReplies means the bot answers on mentions, replies to its
-	// own messages, private chats, and configured soft triggers.
+	// InteractivityMentionsReplies means the bot directly answers mentions,
+	// replies to its own messages and private chats.
 	InteractivityMentionsReplies InteractivityMode = "mentions_or_replies"
 )
 

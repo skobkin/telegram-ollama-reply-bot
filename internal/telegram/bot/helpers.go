@@ -419,34 +419,20 @@ func (b *Bot) resolveChatConfig(ctx context.Context, message t.Message) (adminco
 	return resolved, true
 }
 
+// shouldProcessChatMessage reports whether the chat's mode answers the message
+// directly. The character name is deliberately not a trigger: a message that
+// only calls the bot by name is left to the proactive decision engine.
 func (b *Bot) shouldProcessChatMessage(resolved adminconfig.ResolvedChatConfig, message t.Message) bool {
 	switch resolved.InteractivityMode {
 	case adminconfig.InteractivityMentionsOnly:
-		return b.isMentionOfMe(message) || b.hasSoftTrigger(message, resolved)
+		return b.isMentionOfMe(message) || b.isPrivateWithMe(message)
 	case adminconfig.InteractivityMentionsReplies:
-		return b.isMentionOfMe(message) || b.isReplyToMe(message) || b.isPrivateWithMe(message) || b.hasSoftTrigger(message, resolved)
+		return b.isMentionOfMe(message) || b.isReplyToMe(message) || b.isPrivateWithMe(message)
 	case adminconfig.InteractivityDisabled:
 		return b.isAdminDM(&message)
 	default:
 		return false
 	}
-}
-
-func (b *Bot) hasSoftTrigger(message t.Message, resolved adminconfig.ResolvedChatConfig) bool {
-	text := strings.ToLower(message.Text)
-	if text == "" {
-		text = strings.ToLower(message.Caption)
-	}
-	if text == "" {
-		return false
-	}
-
-	candidate := strings.TrimSpace(strings.ToLower(resolved.CharacterName))
-	if candidate != "" && strings.Contains(text, candidate) {
-		return true
-	}
-
-	return false
 }
 
 // errFileMetadata names Telegram getFile (metadata request) failures. Raw

@@ -551,8 +551,15 @@ func TestProactiveEligibilityMatrix(t *testing.T) {
 			update: func() tg.Update { return proactiveGroupUpdate("anyone up?") },
 		},
 		{
-			name:      "soft trigger mentions_only is engine eligible",
+			name:      "group message with the character name mentions_only is left to the engine",
 			mode:      adminconfig.InteractivityMentionsOnly,
+			character: "Aurora",
+			update:    func() tg.Update { return proactiveGroupUpdate("hey aurora, nice weather") },
+			engine:    true,
+		},
+		{
+			name:      "group message with the character name mentions_or_replies is left to the engine",
+			mode:      adminconfig.InteractivityMentionsReplies,
 			character: "Aurora",
 			update:    func() tg.Update { return proactiveGroupUpdate("hey aurora, nice weather") },
 			engine:    true,
@@ -587,16 +594,17 @@ func TestProactiveEligibilityMatrix(t *testing.T) {
 			explicit: true,
 		},
 		{
-			name:      "reply to bot with character name mentions_only is explicit",
+			name:      "reply to bot with character name mentions_only is left to the engine",
 			mode:      adminconfig.InteractivityMentionsOnly,
 			character: "Aurora",
 			update:    func() tg.Update { return proactiveReplyUpdate("aurora, thanks") },
-			explicit:  true,
+			engine:    true,
 		},
 		{
-			name:   "private non-admin mentions_only stays dropped",
-			mode:   adminconfig.InteractivityMentionsOnly,
-			update: func() tg.Update { return pipelinePrivateUpdate(21, "hello") },
+			name:     "private non-admin mentions_only is explicit",
+			mode:     adminconfig.InteractivityMentionsOnly,
+			update:   func() tg.Update { return pipelinePrivateUpdate(21, "hello") },
+			explicit: true,
 		},
 		{
 			name:     "private non-admin mentions_or_replies is explicit",
@@ -611,9 +619,10 @@ func TestProactiveEligibilityMatrix(t *testing.T) {
 			explicit: true,
 		},
 		{
-			name:   "private admin mentions_only stays dropped",
-			mode:   adminconfig.InteractivityMentionsOnly,
-			update: func() tg.Update { return pipelinePrivateUpdate(7, "hello") },
+			name:     "private admin mentions_only is explicit",
+			mode:     adminconfig.InteractivityMentionsOnly,
+			update:   func() tg.Update { return pipelinePrivateUpdate(7, "hello") },
+			explicit: true,
 		},
 		{
 			name:   "bot-authored message is never evaluated",
