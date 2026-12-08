@@ -33,8 +33,8 @@ var (
 	ErrNotFound = errors.New("system one endpoint or model was not found")
 )
 
-// Wire endpoints. The configured base URL may or may not already include the
-// versionPath segment; see versionedBase.
+// Wire endpoints as served from a bare server address; see apiBase for base
+// URLs that carry their own path.
 const (
 	versionPath     = "/v1"
 	evaluatePath    = versionPath + "/systemone"
@@ -46,8 +46,8 @@ const (
 // instead of importing internal/config so the package stays free of
 // application configuration types; internal/app copies the values over.
 type Config struct {
-	// BaseURL is the decision API base including /v1, like the other
-	// OpenAI-style endpoints; the server root without it is accepted too.
+	// BaseURL is the decision API base, used as given like the other
+	// OpenAI-style endpoints; /v1 is added only to a URL without a path.
 	// Empty means unconfigured: the client constructs fine but refuses every
 	// call with ErrNotConfigured.
 	BaseURL string
@@ -117,7 +117,7 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 		return http.ErrUseLastResponse
 	}
 
-	base := versionedBase(parsed)
+	base := apiBase(parsed)
 
 	return &Client{
 		endpoint:  base.JoinPath("systemone"),
@@ -130,14 +130,15 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 	}, nil
 }
 
-// versionedBase returns the base URL ending in the version segment, adding it
-// only when the operator left it out.
-func versionedBase(base *url.URL) *url.URL {
-	if strings.HasSuffix(strings.TrimRight(base.EscapedPath(), "/"), versionPath) {
-		return base
+// apiBase returns the URL the resource names are appended to. A configured
+// path is the operator's choice and stays untouched, because providers do not
+// all version their APIs as /v1; only a bare server address gets it added.
+func apiBase(base *url.URL) *url.URL {
+	if strings.Trim(base.EscapedPath(), "/") == "" {
+		return base.JoinPath(versionPath)
 	}
 
-	return base.JoinPath(versionPath)
+	return base
 }
 
 // Configured reports whether the client has a decision backend. The engine

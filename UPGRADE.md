@@ -4,10 +4,12 @@
 
 ### `SYSTEMONE__BASE_URL` takes `/v1`, like the LLM backend URL
 
-No change is required: a server root such as `http://llama-swap:8080` keeps working.
+A bare server address such as `http://llama-swap:8080` keeps working and needs no change.
 
 - The documented form is now `http://llama-swap:8080/v1`. Before this release that form produced requests to
   `/v1/v1/systemone`, which failed with HTTP 404.
+- **Action needed** only if your URL has a path but no version segment, such as `http://host/gateway` for a server
+  mounted under a prefix: add `/v1` (`http://host/gateway/v1`). A URL with a path is now used as given.
 - The decision tools now report HTTP 401, 403 and 404 as permanent, not retryable, failures.
 
 ### The model decides more freely when to use tools

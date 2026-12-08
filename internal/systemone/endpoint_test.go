@@ -7,21 +7,21 @@ import (
 	"testing"
 )
 
-// The documented base URL form matches the other OpenAI-style sections and
-// includes /v1; the server root, the only form accepted before, keeps working.
-func TestClientResolvesEndpointsFromEitherBaseURLForm(t *testing.T) {
+// A base URL with a path is used as given, like the LLM backend URL. Only a
+// bare server address, the form documented before, gets /v1 added.
+func TestClientResolvesEndpointsFromBaseURL(t *testing.T) {
 	cases := []struct {
 		name   string
 		suffix string
 		prefix string
 	}{
-		{name: "server root", suffix: "", prefix: "/v1"},
-		{name: "server root with slash", suffix: "/", prefix: "/v1"},
+		{name: "bare address", suffix: "", prefix: "/v1"},
+		{name: "bare address with slash", suffix: "/", prefix: "/v1"},
 		{name: "versioned", suffix: "/v1", prefix: "/v1"},
 		{name: "versioned with slash", suffix: "/v1/", prefix: "/v1"},
-		{name: "mounted root", suffix: "/gateway", prefix: "/gateway/v1"},
+		{name: "path without version", suffix: "/gateway", prefix: "/gateway"},
 		{name: "mounted versioned", suffix: "/gateway/v1", prefix: "/gateway/v1"},
-		{name: "segment merely ending in v1", suffix: "/apiv1", prefix: "/apiv1/v1"},
+		{name: "other version segment", suffix: "/api/paas/v4", prefix: "/api/paas/v4"},
 	}
 
 	for _, tc := range cases {
