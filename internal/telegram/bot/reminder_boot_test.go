@@ -121,7 +121,7 @@ func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
 	// identity (verified at startup) is seeded, the recorder is attached, and
 	// only then does Run resolve the identity itself.
 	go func() { _ = service.Run(ctx) }()
-	bot.SetIdentity(&tg.User{ID: 999, IsBot: true, FirstName: "TestBot", Username: "testbot"})
+	bot.SetIdentity(&tg.BotFullInfo{ID: 999, IsBot: true, FirstName: "TestBot", Username: "testbot"})
 	service.AttachDeliveryRecorder(bot)
 
 	runDone := make(chan error, 1)

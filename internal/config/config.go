@@ -153,6 +153,9 @@ func (c AutoSummaryConfig) Validate() error {
 // TelegramConfig contains configuration for the Telegram bot transport.
 type TelegramConfig struct {
 	Token string `koanf:"token"`
+	// ReadAllGroupMessages turns the bot's privacy mode off at startup. False
+	// leaves the setting as it is.
+	ReadAllGroupMessages bool `koanf:"read_all_group_messages"`
 }
 
 // PersistenceConfig contains durable storage configuration.

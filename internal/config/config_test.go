@@ -1802,3 +1802,24 @@ func TestImageGenerationDisabledIgnoresUnusedEndpointSettings(t *testing.T) {
 		t.Fatal("expected image generation to stay disabled without a backend")
 	}
 }
+
+func TestLoadTelegramReadAllGroupMessages(t *testing.T) {
+	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Bot.Telegram.ReadAllGroupMessages {
+		t.Fatal("the bot must not change Telegram settings by default")
+	}
+
+	t.Setenv("BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES", "true")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.Bot.Telegram.ReadAllGroupMessages {
+		t.Fatal("expected the setting to be enabled")
+	}
+}

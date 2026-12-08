@@ -27,6 +27,7 @@ import (
 
 var (
 	ErrGetMe          = errors.New("cannot retrieve api user")
+	errBotSettings    = errors.New("telegram bot settings request failed")
 	ErrUpdatesChannel = errors.New("cannot get updates channel")
 	ErrHandlerInit    = errors.New("cannot initialize handler")
 	ErrHandlerStart   = errors.New("cannot start bot handler")
@@ -187,7 +188,7 @@ func (b *Bot) SetAdminUI(ui AdminUI) {
 // from the identity verified at startup before any history recorder is
 // attached, and Run refreshes it after its own GetMe: a reminder delivered
 // while Run is still starting must stamp the real bot name, not an empty one.
-func (b *Bot) SetIdentity(user *t.User) {
+func (b *Bot) SetIdentity(user *t.BotFullInfo) {
 	b.meMu.Lock()
 	defer b.meMu.Unlock()
 
@@ -243,13 +244,13 @@ func (b *Bot) Run() error {
 		return ErrGetMe
 	}
 
+	b.enforceBotSettings(b.ctx, botUser)
 	b.SetIdentity(botUser)
 
 	logger.Info("telegram api connected",
 		"id", b.me.ID,
 		"username", b.me.Username,
 		"first_name", b.me.FirstName,
-		"last_name", b.me.LastName,
 		"is_bot", b.me.IsBot,
 		"can_join_groups", b.me.CanJoinGroups,
 		"can_read_all_group_messages", b.me.CanReadAllGroupMessages,
@@ -259,6 +260,7 @@ func (b *Bot) Run() error {
 		Message:  "Bot ID: " + strconv.FormatInt(botUser.ID, 10),
 		Level:    sentry.LevelInfo,
 	})
+	b.warnAboutPrivacyMode(b.ctx)
 
 	// The update set is enumerated explicitly: with no allowed_updates list
 	// Telegram uses its default set, which excludes message_reaction. Only

@@ -111,18 +111,7 @@ func (b *Bot) RequireDecisionModelForParticipation() {
 // explicit turn, never an engine candidate), bot senders are never
 // evaluated, and the feature must be wired.
 func (b *Bot) shouldEvaluateParticipation(resolved adminconfig.ResolvedChatConfig, message t.Message) bool {
-	if b.decisions == nil {
-		return false
-	}
-	if b.participationNeedsModel && resolved.SystemOneModel == "" {
-		return false
-	}
-	// Only the interactive modes enable proactive participation. This
-	// excludes disabled outright (the admin-DM explicit exception lives in
-	// the explicit gate, never here) and any unknown mode value: an
-	// unrecognized configuration must not silently open the engine.
-	if resolved.InteractivityMode != adminconfig.InteractivityMentionsOnly &&
-		resolved.InteractivityMode != adminconfig.InteractivityMentionsReplies {
+	if !b.participationEnabled(resolved) {
 		return false
 	}
 	if message.From != nil && message.From.IsBot {
@@ -133,6 +122,23 @@ func (b *Bot) shouldEvaluateParticipation(resolved adminconfig.ResolvedChatConfi
 	}
 
 	return true
+}
+
+// participationEnabled is the part of the gate that depends on the wiring and
+// the chat's configuration only.
+func (b *Bot) participationEnabled(resolved adminconfig.ResolvedChatConfig) bool {
+	if b.decisions == nil {
+		return false
+	}
+	if b.participationNeedsModel && resolved.SystemOneModel == "" {
+		return false
+	}
+	// Only the interactive modes enable proactive participation. This
+	// excludes disabled outright (the admin-DM explicit exception lives in
+	// the explicit gate, never here) and any unknown mode value: an
+	// unrecognized configuration must not silently open the engine.
+	return resolved.InteractivityMode == adminconfig.InteractivityMentionsOnly ||
+		resolved.InteractivityMode == adminconfig.InteractivityMentionsReplies
 }
 
 // evaluateProactiveParticipation queues the decision task for the message's

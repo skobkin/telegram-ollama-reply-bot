@@ -55,7 +55,7 @@ func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text
 // that Telegram confirmed; it implements tooluse.OutgoingRecorder.
 func (b *Bot) RecordBotMessage(ctx context.Context, scope state.ConversationScope, msg state.Message) {
 	me := b.identity()
-	botName := strings.TrimSpace(me.FirstName + " " + me.LastName)
+	botName := strings.TrimSpace(me.FirstName)
 	if botName == "" {
 		botName = me.Username
 	}

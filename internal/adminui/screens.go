@@ -87,6 +87,8 @@ type DashboardData struct {
 	Uptime      time.Duration
 	// Stickers shows the sticker catalog entry (a catalog is wired).
 	Stickers bool
+	// PrivacyModeBlocked warns that participation cannot see group messages.
+	PrivacyModeBlocked bool
 }
 
 func (b screenBuilder) dashboard(data DashboardData) *Screen {
@@ -94,6 +96,10 @@ func (b screenBuilder) dashboard(data DashboardData) *Screen {
 	text.WriteString("🛠 Admin\n\n")
 	fmt.Fprintf(&text, "Access policy: %s — %d allowlisted chat(s)\n", data.Summary.Policy, data.Summary.AllowlistCount)
 	fmt.Fprintf(&text, "Uptime: %s\n", formatDuration(data.Uptime))
+	if data.PrivacyModeBlocked {
+		text.WriteString("\n⚠️ Privacy mode is on: proactive participation sees all messages only in groups " +
+			"where the bot is an admin. Disable it in @BotFather or set BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES=true.\n")
+	}
 
 	rows := make([]ButtonRow, 0, 5)
 	if len(data.RecentChats) > 0 {

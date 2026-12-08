@@ -255,7 +255,7 @@ const pollingMonitorInterval = time.Minute
 // telego's transport errors embed the token-bearing API URL, and the telego
 // logger's redaction does not cover this path. The caller may report the
 // returned error to Sentry and to the startup failure as-is.
-func verifyTelegramIdentity(ctx context.Context, api *tg.Bot, logger *slog.Logger) (*tg.User, error) {
+func verifyTelegramIdentity(ctx context.Context, api *tg.Bot, logger *slog.Logger) (*tg.BotFullInfo, error) {
 	botUser, err := api.GetMe(ctx)
 	if err != nil {
 		sanitized := safeerr.WrapTransport(ErrTelegramConnect, err)
@@ -272,12 +272,12 @@ func verifyTelegramIdentity(ctx context.Context, api *tg.Bot, logger *slog.Logge
 // botIdentityFromUser converts the verified startup identity into the
 // tool runtime's actor identity, with the same display-name derivation the
 // bot package uses for its own stored replies.
-func botIdentityFromUser(botUser *tg.User) tooluse.BotIdentity {
+func botIdentityFromUser(botUser *tg.BotFullInfo) tooluse.BotIdentity {
 	if botUser == nil {
 		return tooluse.BotIdentity{}
 	}
 
-	name := strings.TrimSpace(botUser.FirstName + " " + botUser.LastName)
+	name := strings.TrimSpace(botUser.FirstName)
 	if name == "" {
 		name = botUser.Username
 	}
@@ -763,6 +763,7 @@ func Run(ctx context.Context) (runErr error) {
 		))
 	}
 	controllerOpts = append(controllerOpts, core.WithEnvModelDefaults(envModelDefaults(cfg.LLM)))
+	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
 	if cfg.LLM.ImageRecognitionEnabled && cfg.LLM.ImageRecognition.Recognizer == config.ImageRecognizerMiniMaxVLM {

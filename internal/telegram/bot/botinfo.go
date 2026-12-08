@@ -6,14 +6,13 @@ type botInfo struct {
 	ID                      int64
 	Username                string
 	FirstName               string
-	LastName                string
 	IsBot                   bool
 	CanJoinGroups           bool
 	CanReadAllGroupMessages bool
 	SupportsInlineQueries   bool
 }
 
-func botInfoFromUser(user *t.User) botInfo {
+func botInfoFromUser(user *t.BotFullInfo) botInfo {
 	if user == nil {
 		return botInfo{}
 	}
@@ -22,7 +21,6 @@ func botInfoFromUser(user *t.User) botInfo {
 		ID:                      user.ID,
 		Username:                user.Username,
 		FirstName:               user.FirstName,
-		LastName:                user.LastName,
 		IsBot:                   user.IsBot,
 		CanJoinGroups:           user.CanJoinGroups,
 		CanReadAllGroupMessages: user.CanReadAllGroupMessages,

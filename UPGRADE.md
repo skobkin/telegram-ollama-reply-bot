@@ -2,6 +2,30 @@
 
 ## 0.34.0 — changes since 0.33.3
 
+### Triggers, reminders and privacy mode
+
+No database or configuration change is needed.
+
+- **Behavior change**: the character name no longer turns a message into an explicit trigger. This only affected
+  interactivity mode `mentions_only`: a reply to the bot that contains the name is now left to proactive participation,
+  like any other reply.
+- **Behavior change**: in `mentions_only`, every private message is now answered, not only those that mention the bot
+  or contain its name.
+- **Behavior change**: a reminder can only be removed from the chat it belongs to, and proactive replies cannot remove
+  reminders at all.
+- **Behavior change**: anonymous group admins and channel senders can no longer create or remove reminders. Reminders
+  they created earlier are delivered as before, and a bot admin can remove them.
+- **New**: the log and the admin dashboard warn when Telegram privacy mode is on while proactive participation is
+  configured. Optionally set `BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES=true` to have the bot turn privacy mode off.
+
+### Fetching, errors and downloads
+
+- **Behavior change**: failed chat and summarize requests are logged and reported to Sentry as HTTP status, error type
+  and error code only. Set `LOG__LEVEL=debug` to see the provider's full error.
+- **Behavior change**: URL fetching also refuses the reserved, benchmarking, IETF-assignment, IPv4-compatible, Teredo
+  and local NAT64 ranges, and checks NAT64 and 6to4 addresses by the IPv4 address inside them.
+- Telegram file downloads no longer hang on a proxy connection that silently stopped forwarding.
+
 ### Model capabilities and the main LLM backend as a default
 
 No database change is needed, and no stored model selection is changed.

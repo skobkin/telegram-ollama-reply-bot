@@ -34,6 +34,7 @@ The bot can be configured using the following environment variables:
 | Variable                                            | Description                                                                                                       | Required | Default                  |
 |-----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|----------|--------------------------|
 | `BOT__TELEGRAM__TOKEN`                              | Telegram Bot API token                                                                                            | Yes      | -                        |
+| `BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES`            | When `true`, turns the bot's Telegram privacy mode off at startup, so it receives all group messages. `false` leaves the setting as it is; it does not turn privacy mode back on.| No       | `false`                  |
 | `LLM__BACKENDS__OPENAI_COMPAT__BASE_URL`            | Base URL for OpenAI-compatible backend                                                                            | No       | empty                    |
 | `LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN`           | API token for OpenAI-compatible backend                                                                           | No       | empty                    |
 | `LLM__FEATURES__CHAT__MODEL`                        | Model name for normal chat requests                                                                               | Yes      | -                        |
@@ -161,7 +162,7 @@ The bot supports the following commands:
 
 You can also interact with the bot by:
 - Mentioning it in a message
-- Replying to its messages
+- Replying to its messages (interactivity mode `mentions_or_replies`)
 - Sending direct messages in private chat when interactivity is enabled for that chat
 - Sending images (the bot will describe what it sees in the image)
 
@@ -267,6 +268,10 @@ Reminder behavior in the first implementation slice:
 - calendar-based reminders require an IANA timezone such as `Europe/Moscow`
 - reminders survive restarts and are delivered back into the original chat topic when `topic_id` is present
 - after downtime, recurring reminders emit only the latest missed occurrence and then continue on schedule
+- a reminder can be removed by its creator or a bot admin, only from the chat it belongs to and only when asked
+  directly: proactive replies cannot remove reminders
+- messages sent anonymously or on behalf of a channel identify no user, so they can neither create nor remove
+  reminders
 
 `/summarize` still uses the direct extractor-plus-summary workflow and does not depend on the tool loop.
 
@@ -444,7 +449,14 @@ the admin UI (`🧠 Interactivity` or `🤖 Models` section). Profiles range fro
 nothing proactive ever happens) through reactions-only presets to talk-enabled ones with different thresholds.
 Proactive evaluation serializes per chat (at most one decision or action in flight per chat); explicit triggers
 never wait behind it. Decision requests contain the persona prompt, bounded recent history, and the evaluated
-message; nothing content-bearing is logged.
+message; nothing content-bearing is logged. Calling the bot by its character name is not an explicit trigger: such a
+message is evaluated like any other.
+
+**Telegram privacy mode.** With BotFather privacy mode enabled, the bot receives ordinary group messages only in
+groups where it is an administrator, so participation has nothing to evaluate elsewhere. The bot warns about this in
+the log at startup and on the `/admin` dashboard. Disable privacy mode in @BotFather, or set
+`BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES=true` to let the bot do it. Groups the bot had already joined may need it to
+be removed and added again.
 
 **Choosing a decision model.** For proactive participation D1 2B is recommended, and the System One model picker
 lists it first with a ⭐ when it recognizes it (for example under the alias `d1-2b`). This is based on testing

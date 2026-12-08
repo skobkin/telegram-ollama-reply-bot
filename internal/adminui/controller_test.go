@@ -2025,3 +2025,17 @@ func TestStringInputPromptBoundsCurrentValue(t *testing.T) {
 		t.Fatalf("short values must render whole and unannotated: %q", short)
 	}
 }
+
+func TestDashboardWarnsAboutPrivacyMode(t *testing.T) {
+	for _, blocked := range []bool{true, false} {
+		c, _ := newTestController(t, WithPrivacyModeCheck(func(context.Context) bool { return blocked }))
+
+		outcome, err := c.OpenDashboard(context.Background(), testAdminID)
+		if err != nil {
+			t.Fatalf("open dashboard: %v", err)
+		}
+		if got := strings.Contains(outcome.Render.Built.Text, "Privacy mode is on"); got != blocked {
+			t.Fatalf("blocked=%v: dashboard = %q", blocked, outcome.Render.Built.Text)
+		}
+	}
+}

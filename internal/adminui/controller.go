@@ -272,6 +272,10 @@ type ControllerOptions struct {
 	// Stickers manages the sticker catalog. Nil hides the Stickers entry
 	// and makes every sticker verb inert.
 	Stickers StickerAdmin
+	// PrivacyModeBlocks reports whether Telegram's privacy mode keeps the
+	// configured proactive participation from seeing group messages. Nil
+	// never warns.
+	PrivacyModeBlocks func(context.Context) bool
 }
 
 // ControllerOption mutates ControllerOptions at wiring time.
@@ -309,6 +313,13 @@ func WithEnvModelDefaults(defaults map[string]string) ControllerOption {
 func WithStatsReport(render StatsReportRenderer) ControllerOption {
 	return func(o *ControllerOptions) {
 		o.StatsReport = render
+	}
+}
+
+// WithPrivacyModeCheck wires the dashboard's privacy mode warning.
+func WithPrivacyModeCheck(blocks func(context.Context) bool) ControllerOption {
+	return func(o *ControllerOptions) {
+		o.PrivacyModeBlocks = blocks
 	}
 }
 
@@ -1934,7 +1945,13 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 		if err != nil {
 			return nil, err
 		}
-		screen = b.dashboard(DashboardData{Summary: summary, RecentChats: recent, Uptime: c.manager.Now().Sub(c.started), Stickers: c.opts.Stickers != nil})
+		screen = b.dashboard(DashboardData{
+			Summary:            summary,
+			RecentChats:        recent,
+			Uptime:             c.manager.Now().Sub(c.started),
+			Stickers:           c.opts.Stickers != nil,
+			PrivacyModeBlocked: c.opts.PrivacyModeBlocks != nil && c.opts.PrivacyModeBlocks(ctx),
+		})
 
 	case ScreenCatalog:
 		page, err := c.service.QueryChats(ctx, adminconfig.ChatQuery{Filter: state.Filter, Search: state.Search, Page: state.Page})

@@ -18,7 +18,7 @@ func TestRecordBotMessageUsesIdentitySeededBeforeRun(t *testing.T) {
 	p.bot.me = botInfo{} // Run has not resolved the identity yet
 	scope := state.ConversationScope{ChatID: attachmentChatID}
 
-	p.bot.SetIdentity(&tg.User{ID: 999, FirstName: "Kitsu", LastName: "Bot", Username: "kitsubot", IsBot: true})
+	p.bot.SetIdentity(&tg.BotFullInfo{ID: 999, FirstName: "Kitsu Bot", Username: "kitsubot", IsBot: true})
 	p.bot.RecordBotMessage(context.Background(), scope, state.Message{Text: "Reminder: water plants", MessageID: 31})
 
 	messages := p.store.Snapshot(scope).Messages
@@ -37,7 +37,7 @@ func TestRecordBotMessageUsesIdentitySeededBeforeRun(t *testing.T) {
 func TestRecordBotMessageIdentityIsSafeAgainstConcurrentRefresh(t *testing.T) {
 	p := newAttachmentTestBot(t)
 	scope := state.ConversationScope{ChatID: attachmentChatID}
-	user := &tg.User{ID: 999, FirstName: "TestBot", Username: "testbot", IsBot: true}
+	user := &tg.BotFullInfo{ID: 999, FirstName: "TestBot", Username: "testbot", IsBot: true}
 	p.bot.SetIdentity(user)
 
 	const rounds = 50
