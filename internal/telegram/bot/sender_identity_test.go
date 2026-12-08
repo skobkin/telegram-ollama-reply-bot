@@ -9,6 +9,20 @@ import (
 	tg "github.com/mymmrac/telego"
 )
 
+func TestMentionOfMeIgnoresUsernameCase(t *testing.T) {
+	t.Parallel()
+
+	b := &Bot{me: botInfo{ID: 999, Username: "TestBot"}}
+	message := tg.Message{
+		Text:     "@testbot hi",
+		Entities: []tg.MessageEntity{{Type: tg.EntityTypeMention, Offset: 0, Length: 8}},
+	}
+
+	if !b.isMentionOfMe(message) {
+		t.Fatal("a mention in another letter case must count")
+	}
+}
+
 // Anonymous group admins and channel senders arrive under shared placeholder
 // users, so their messages must not carry a personal identity.
 func TestMessageDataMarksSharedSenders(t *testing.T) {

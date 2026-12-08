@@ -237,7 +237,8 @@ func (b *Bot) isMentionOfMe(message t.Message) bool {
 				return true
 			}
 		case t.EntityTypeMention:
-			if entityText(textToCheck, e) == "@"+b.me.Username {
+			// Telegram usernames are case-insensitive.
+			if strings.EqualFold(entityText(textToCheck, e), "@"+b.me.Username) {
 				return true
 			}
 		}
