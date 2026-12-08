@@ -101,8 +101,9 @@ func messageMentionsURL(msg state.Message, canonical string) bool {
 	return msg.ReplyTo != nil && !msg.ReplyTo.IsMe && textMentionsURL(msg.ReplyTo.Text, canonical)
 }
 
-// linkPunctuation is what may surround a link in prose.
-const linkPunctuation = `"'()[]{}<>.,;:!?` + "«»“”‘’…"
+// linkPunctuation is what may surround a link in prose, Markdown marks and
+// CJK punctuation included.
+const linkPunctuation = `"'()[]{}<>.,;:!?*` + "`" + "«»“”‘’…–—" + "。、，．！？：；（）【】「」『』《》"
 
 // maxLinkTail bounds how many trailing punctuation characters may belong to a
 // URL, which also bounds the work a message full of punctuation can cause.

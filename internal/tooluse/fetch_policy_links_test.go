@@ -30,6 +30,19 @@ func TestKnownOnlyOpensWhatListRecentLinksOffers(t *testing.T) {
 	}
 }
 
+func TestTextMentionsURLSeesThroughSurroundingMarks(t *testing.T) {
+	t.Parallel()
+
+	const link = "https://example.com/a"
+	for _, text := range []string{
+		"`" + link + "`", "*" + link + "*", link + "。", "（" + link + "）", "「" + link + "」", "—" + link, link + "—",
+	} {
+		if !textMentionsURL(text, link) {
+			t.Errorf("%q: link not found", text)
+		}
+	}
+}
+
 // Only a few trailing characters can belong to the URL, however long the run of
 // punctuation after it is; the bare link must still be found.
 func TestTextMentionsURLBoundsTrailingPunctuation(t *testing.T) {
