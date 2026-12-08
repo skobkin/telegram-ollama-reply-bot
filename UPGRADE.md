@@ -27,7 +27,7 @@ No configuration, ENV or database change is needed.
 - Polls, quizzes, dice, and adding or removing reminders still require a user request.
 - **Custom chat prompts** need no change: the new guidance arrives through `{{.ToolPolicy}}`.
 
-## 0.30.0 (unreleased) — changes since 0.29.1
+## 0.30.0 (2026-11-15) — changes since 0.29.1
 
 ### System One score answers and D1 compatibility
 
