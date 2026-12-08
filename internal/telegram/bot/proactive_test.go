@@ -742,6 +742,35 @@ func TestProactiveNoOpIsFree(t *testing.T) {
 	}
 }
 
+// TestProactiveRequiredDecisionModel pins the inherited-backend gate: without
+// a decision model a message never enters the proactive pipeline, and with
+// one it does.
+func TestProactiveRequiredDecisionModel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		model string
+		want  bool
+	}{
+		"no model": {model: "", want: false},
+		"model":    {model: "decision-model", want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProactiveTestBot(t, nil)
+			p.wireFakeEngine(t)
+			p.bot.RequireDecisionModelForParticipation()
+
+			resolved := adminconfig.ResolvedChatConfig{
+				InteractivityMode: adminconfig.InteractivityMentionsReplies,
+				SystemOneModel:    tc.model,
+			}
+			message := *proactiveGroupUpdate("idle chatter").Message
+
+			if got := p.bot.shouldEvaluateParticipation(resolved, message); got != tc.want {
+				t.Fatalf("eligible = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestProactiveNoOpSkipsImageHydration pins the NoOp contract on photo
 // messages: target hydration runs vision inference and Telegram file
 // downloads, which an opted-out (Non-Interactive) chat must never pay for

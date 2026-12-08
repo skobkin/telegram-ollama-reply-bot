@@ -784,6 +784,11 @@ func Run(ctx context.Context) (runErr error) {
 			cfg.SystemOne.InputBudgetBytes,
 			envChatRouteModel(cfg.LLM),
 		)
+		// The main connector serves decisions by default; until a model is
+		// selected such a deployment must behave as one without them.
+		if cfg.SystemOne.BaseURL == "" {
+			botService.RequireDecisionModelForParticipation()
+		}
 	}
 
 	attachImageTools(tools, botService, cfg.LLM.ImageRecognitionEnabled)

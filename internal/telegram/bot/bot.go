@@ -107,6 +107,9 @@ type Bot struct {
 	// participation serializes proactive decision tasks per chat and tracks
 	// their lifecycle; set together with decisions.
 	participation *participationRunner
+	// participationNeedsModel keeps messages of a scope without a decision
+	// model out of the proactive pipeline altogether.
+	participationNeedsModel bool
 	// chatRouteModel is the environment chat route model: the effective
 	// generation model statistics record when a chat's model override is
 	// empty. It is wired unconditionally (SetChatRouteModel) so explicit

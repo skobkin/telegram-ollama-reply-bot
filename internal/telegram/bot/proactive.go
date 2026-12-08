@@ -94,6 +94,14 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 	return runner.Close
 }
 
+// RequireDecisionModelForParticipation makes a scope without a decision model
+// ineligible: nothing is queued, counted, or logged for it. It is meant for a
+// decision backend nobody configured explicitly (the main LLM connector),
+// where such a scope never asked for participation. Call it before Run.
+func (b *Bot) RequireDecisionModelForParticipation() {
+	b.participationNeedsModel = true
+}
+
 // shouldEvaluateParticipation is the proactive eligibility gate applied to
 // every message that did not produce an explicit turn. Private chats are
 // excluded by design: private messages are inherently addressed to the bot,
@@ -104,6 +112,9 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 // evaluated, and the feature must be wired.
 func (b *Bot) shouldEvaluateParticipation(resolved adminconfig.ResolvedChatConfig, message t.Message) bool {
 	if b.decisions == nil {
+		return false
+	}
+	if b.participationNeedsModel && resolved.SystemOneModel == "" {
 		return false
 	}
 	// Only the interactive modes enable proactive participation. This
