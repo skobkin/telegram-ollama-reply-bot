@@ -279,7 +279,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 // host present). Policy checks live in checkHopURL; resolved addresses are
 // validated separately at dial time.
 func validateURLShape(rawURL string) (*url.URL, error) {
-	parsed, err := url.ParseRequestURI(rawURL)
+	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("%w: url does not parse", ErrUnsupported)
 	}

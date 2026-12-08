@@ -10,8 +10,8 @@ import (
 func TestExtractHTTPURLsKeepsFragments(t *testing.T) {
 	t.Parallel()
 
-	got := ExtractHTTPURLs("see https://example.com/doc#part and https://example.com/a?x=1#y")
-	want := []string{"https://example.com/doc#part", "https://example.com/a?x=1#y"}
+	got := ExtractHTTPURLs("see https://example.com/doc#part and https://example.com/a?x=1#y or https://example.org#top")
+	want := []string{"https://example.com/doc#part", "https://example.com/a?x=1#y", "https://example.org#top"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("urls = %q, want %q", got, want)
 	}

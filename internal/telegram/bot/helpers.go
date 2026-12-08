@@ -292,7 +292,7 @@ func (b *Bot) isPrivateWithMe(message t.Message) bool {
 }
 
 func isValidAndAllowedURL(text string) bool {
-	u, err := url.ParseRequestURI(text)
+	u, err := url.Parse(text)
 	if err != nil {
 		sentry.CaptureException(err)
 

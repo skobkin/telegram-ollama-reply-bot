@@ -454,7 +454,7 @@ func (r *Registry) Register(d Definition) {
 }
 
 func isValidToolURL(raw string) bool {
-	parsed, err := url.ParseRequestURI(raw)
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return false
 	}

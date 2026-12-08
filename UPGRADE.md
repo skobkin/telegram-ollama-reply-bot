@@ -12,7 +12,8 @@ The database is migrated automatically (schema v17). No configuration change is 
 - **To keep the previous behavior**: set `URL fetching` to `Any URL` in the `🛠 Tools` section of the admin UI, globally
   or for single chats. `Off` withholds the tool from the model.
 - `/summarize` and the auto-summarizer are not affected.
-- Links with a `#fragment` are now read correctly from chat messages, also by the auto-summarizer.
+- Links with a `#fragment` are now read correctly from chat messages, also by the auto-summarizer. A fragment right
+  after the host name (`https://example.com#part`) no longer gets the link ignored or rejected, `/summarize` included.
 - **Downgrade**: an older version ignores the new columns and fetches any URL again.
 
 ## 0.34.0 — changes since 0.33.3
