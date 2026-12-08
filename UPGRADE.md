@@ -1,5 +1,20 @@
 # Upgrade Notes
 
+## 0.35.0 — changes since 0.34.0
+
+### URL fetching policy (#213)
+
+The database is migrated automatically (schema v17). No configuration change is needed.
+
+- **Behavior change**: the model may now open only URLs it did not write: links from chat members' messages and URLs
+  returned by web search. It can no longer open a URL from memory, follow a link found inside a fetched page, or open
+  a link that has left the in-memory history. `README.md` ("URL fetch policy") lists the trusted sources and limits.
+- **To keep the previous behavior**: set `URL fetching` to `Any URL` in the `🛠 Tools` section of the admin UI, globally
+  or for single chats. `Off` withholds the tool from the model.
+- `/summarize` and the auto-summarizer are not affected.
+- Links with a `#fragment` are now read correctly from chat messages, also by the auto-summarizer.
+- **Downgrade**: an older version ignores the new columns and fetches any URL again.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

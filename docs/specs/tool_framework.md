@@ -11,6 +11,17 @@ The captured configuration also carries the per-chat web search permission
 (`TurnConfig.WebSearchEnabled`, #151): `search_web`'s `Resolve` hook fails closed
 on it, so a disabled chat neither advertises nor dispatches the tool, and the
 value stays fixed for the whole run.
+
+The URL fetch policy (`TurnConfig.URLFetchPolicy`, #213) is captured the same way;
+an unset value means `known_only`. `fetch_url_content`'s `Resolve` hook hides the
+tool under `off` and describes the restriction under `known_only`, and the handler
+enforces it (`internal/tooluse/fetch_policy.go`): a URL must appear in a message not
+written by the bot (history, the triggering message, what either replies to) or
+among the conversation's remembered search result URLs. Both sides are compared in
+one canonical form, which is also what gets requested. A refusal is a
+non-retryable `url_not_permitted` tool error. Do not add a trusted source whose
+text the model, a fetched page or an MCP server can write.
+
 Dispatch requires membership in that iteration's advertised set and a fresh local
 availability check. Earlier calls in a sequential batch may make later calls
 unavailable. External availability refreshes happen before generation, not during
