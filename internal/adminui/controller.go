@@ -718,7 +718,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 	switch action.Verb {
 	case VerbHome:
 		if s.Screen.Kind == ScreenDashboard {
-			return rerenderInPlace(s)
+			return clearNotice(s)
 		}
 		s.PushScreen(ScreenState{Kind: ScreenDashboard})
 		s.MarkRerender()
@@ -1081,7 +1081,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 
 	case VerbStats:
 		if s.Screen.Kind == ScreenStatistics {
-			return rerenderInPlace(s)
+			return redraw(s)
 		}
 		s.PushScreen(ScreenState{Kind: ScreenStatistics})
 		s.MarkRerender()
@@ -1097,7 +1097,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		}
 		switch s.Screen.Kind {
 		case ScreenToolStats:
-			return rerenderInPlace(s)
+			return redraw(s)
 		case ScreenStatistics:
 			// The tool screen inherits the chat scope of the statistics screen.
 			s.PushScreen(ScreenState{Kind: ScreenToolStats, ChatID: s.Screen.ChatID})
@@ -1774,20 +1774,6 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 
 		return nil
 
-	case PendingManualChatID:
-		if in.Document != nil {
-			return invalid(errors.New("send the numeric chat ID as text"))
-		}
-		chatID, err := strconv.ParseInt(strings.TrimSpace(in.Text), 10, 64)
-		if err != nil {
-			return invalid(errors.New("send a numeric chat ID (group chats are negative)"))
-		}
-		beginChatCompletion(p, chatID)
-		deletePromptAndReply()
-		fx.verify = &VerifyChat{ChatID: chatID}
-
-		return nil
-
 	case PendingChatPicker:
 		// The picker helper message also accepts a numeric reply as the
 		// manual chat-ID fallback. The reply keyboard dies with the selection.
@@ -1813,7 +1799,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 }
 
 // beginChatCompletion moves a pending input into the "awaiting GetChat
-// completion" state shared by the picker and manual-ID flows: no further
+// completion" state shared by the picker button and a typed chat ID: no further
 // replies or chat_shared events match it, CompleteChatAdd expects exactly
 // this state.
 func beginChatCompletion(p *Pending, chatID int64) {
@@ -1844,8 +1830,6 @@ func (c *Controller) retryPrompt(ctx context.Context, p *Pending, warning error)
 		text = stickerUploadPrompt()
 	case PendingStickerZipRef:
 		text, placeholder = stickerZipRefPrompt(), "Sticker set name or link"
-	case PendingManualChatID:
-		text, placeholder = manualChatIDPrompt(), "Chat ID"
 	case PendingChatPicker:
 		text = pickerPromptText()
 	}
@@ -2314,14 +2298,20 @@ func confirmState(description string, danger bool, chatID int64, feature adminco
 	return ScreenState{Kind: ScreenConfirm, ChatID: chatID, Feature: feature, Detail: description, Danger: danger}
 }
 
-// rerenderInPlace refreshes the current screen, skipping the render entirely
-// when the state is already clean and unchanged: a byte-identical re-render
-// is a pure no-op (no API call, no sequence bump — Telegram would reject the
-// identical edit anyway).
-func rerenderInPlace(s *Session) error {
+// clearNotice re-renders only when there is a notice to drop; an unchanged
+// screen costs no API call and no sequence bump.
+func clearNotice(s *Session) error {
 	if s.Screen.Notice == "" {
 		return nil
 	}
+
+	return redraw(s)
+}
+
+// redraw refreshes the current screen from fresh data. It always re-renders:
+// the data may have changed since the last render (statistics counters), and
+// the bumped sequence keeps Telegram from rejecting the edit as unchanged.
+func redraw(s *Session) error {
 	s.Screen.Notice = ""
 	s.MarkRerender()
 
@@ -2720,12 +2710,6 @@ func promptTextInputPrompt(feature adminconfig.PromptFeature, scopeChatID int64)
 func promptUploadPrompt(feature adminconfig.PromptFeature, scopeChatID int64) string {
 	return AdminInputMarker + " — " + promptFeatureLabel(feature) + " template upload (" + promptScopeLabel(scopeChatID) + ")\n\n" +
 		"Reply to this message with a .txt or .md document (UTF-8, at most 32 KiB)."
-}
-
-func manualChatIDPrompt() string {
-	return AdminInputMarker + " — Add chat by ID\n\n" +
-		"Send the numeric chat ID as a reply (group chats are negative, e.g. -1001234567890). " +
-		"The bot will verify the chat via GetChat; unreachable chats are added as unverified."
 }
 
 func pickerPromptText() string {

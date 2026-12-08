@@ -120,8 +120,6 @@ const (
 	PendingPromptText PendingKind = "prompt_text"
 	// PendingDocumentUpload awaits a prompt body as a document reply.
 	PendingDocumentUpload PendingKind = "prompt_document"
-	// PendingManualChatID awaits a numeric chat ID (ForceReply).
-	PendingManualChatID PendingKind = "manual_chat_id"
 	// PendingChatPicker awaits a KeyboardButtonRequestChat response.
 	PendingChatPicker PendingKind = "chat_picker"
 	// PendingStickerSetRef awaits a sticker set name or link to export.

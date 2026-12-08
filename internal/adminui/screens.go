@@ -151,13 +151,13 @@ func (b screenBuilder) catalog(data CatalogData) *Screen {
 
 	nav := ButtonRow{}
 	if data.Page.Page > 1 {
-		nav = append(nav, b.btn("< Prev", VerbCatalog, strconv.Itoa(data.Page.Page-1)))
+		nav = append(nav, b.btn("‹ Prev", VerbCatalog, strconv.Itoa(data.Page.Page-1)))
 	}
 	nav = append(nav, b.btn(filterToggleLabel(data.Filter, adminconfig.ChatFilterAll), VerbCatalog, string(adminconfig.ChatFilterAll)))
 	nav = append(nav, b.btn(filterToggleLabel(data.Filter, adminconfig.ChatFilterGroups), VerbCatalog, string(adminconfig.ChatFilterGroups)))
 	nav = append(nav, b.btn(filterToggleLabel(data.Filter, adminconfig.ChatFilterPrivate), VerbCatalog, string(adminconfig.ChatFilterPrivate)))
 	if data.Page.Page < data.Page.Pages {
-		nav = append(nav, b.btn("Next >", VerbCatalog, strconv.Itoa(data.Page.Page+1)))
+		nav = append(nav, b.btn("Next ›", VerbCatalog, strconv.Itoa(data.Page.Page+1)))
 	}
 	rows = append(rows, nav)
 
@@ -581,13 +581,20 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 				rows = append(rows, ButtonRow{b.btn("📋 Backend models", VerbModelList, code)})
 			} else {
 				text.WriteString("\nBackend-served models (filtered by what the backend advertises — manual entry always works):\n")
+				if pages := modelPickerPages(data.Models); pages > 1 {
+					fmt.Fprintf(&text, "page %d/%d\n", min(max(data.ModelPage, 1), pages), pages)
+				}
 				if data.Spec.Name == systemOneModelField && slices.ContainsFunc(data.Models, isRecommendedSystemOneModel) {
 					text.WriteString(recommendedNote)
 				}
 				rows = append(rows, b.modelPickerRows(code, data.Models, data.ModelPage)...)
 			}
 		}
-		rows = append(rows, ButtonRow{b.btn("✏️ Enter model ID…", VerbString, code)})
+		input := "✏️ Enter value…"
+		if isClearableModelField(data.Spec.Name) {
+			input = "✏️ Enter model ID…"
+		}
+		rows = append(rows, ButtonRow{b.btn(input, VerbString, code)})
 		// Chat-scope string overrides inherit by clearing the override row —
 		// empty input is a rejected value, so the button is the only way
 		// back to the global value.
@@ -634,11 +641,10 @@ func (b screenBuilder) modelPickerRows(code string, models []string, page int) [
 	if pages > 1 {
 		nav := ButtonRow{}
 		if page > 1 {
-			nav = append(nav, b.btn("< Prev", VerbModelPage, strconv.Itoa(page-1)))
+			nav = append(nav, b.btn("‹ Prev", VerbModelPage, strconv.Itoa(page-1)))
 		}
-		nav = append(nav, b.btn(fmt.Sprintf("%d/%d", page, pages), VerbModelPage, strconv.Itoa(page)))
 		if page < pages {
-			nav = append(nav, b.btn("Next >", VerbModelPage, strconv.Itoa(page+1)))
+			nav = append(nav, b.btn("Next ›", VerbModelPage, strconv.Itoa(page+1)))
 		}
 		rows = append(rows, nav)
 	}
@@ -994,10 +1000,10 @@ func (b screenBuilder) access(data AccessData) *Screen {
 	if data.Pages > 1 {
 		nav := ButtonRow{}
 		if data.Page > 1 {
-			nav = append(nav, b.btn("< Prev", VerbAccess, strconv.Itoa(data.Page-1)))
+			nav = append(nav, b.btn("‹ Prev", VerbAccess, strconv.Itoa(data.Page-1)))
 		}
 		if data.Page < data.Pages {
-			nav = append(nav, b.btn("Next >", VerbAccess, strconv.Itoa(data.Page+1)))
+			nav = append(nav, b.btn("Next ›", VerbAccess, strconv.Itoa(data.Page+1)))
 		}
 		rows = append(rows, nav)
 	}
@@ -1181,10 +1187,10 @@ func (b screenBuilder) statsScope(data StatsScopeData) *Screen {
 	if data.Pages > 1 {
 		nav := ButtonRow{}
 		if data.Page > 1 {
-			nav = append(nav, b.btn("< Prev", VerbStatsScope, strconv.Itoa(data.Page-1)))
+			nav = append(nav, b.btn("‹ Prev", VerbStatsScope, strconv.Itoa(data.Page-1)))
 		}
 		if data.Page < data.Pages {
-			nav = append(nav, b.btn("Next >", VerbStatsScope, strconv.Itoa(data.Page+1)))
+			nav = append(nav, b.btn("Next ›", VerbStatsScope, strconv.Itoa(data.Page+1)))
 		}
 		rows = append(rows, nav)
 	}

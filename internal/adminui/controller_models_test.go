@@ -233,8 +233,8 @@ func TestModelPickerPagination(t *testing.T) {
 
 	outcome := tap(t, c, session, VerbModelPage, "2")
 	labels := screenButtons(outcome.Render.Built)
-	if !strings.Contains(labels, "2/3") {
-		t.Fatalf("expected a 3-page pager, got %q", labels)
+	if !strings.Contains(outcome.Render.Built.Text, "page 2/3") {
+		t.Fatalf("expected a 3-page pager, got %q", outcome.Render.Built.Text)
 	}
 	// sorted list is model-00..model-19; page 2 shows model-08..model-15
 	for _, want := range []string{"model-08", "model-15"} {

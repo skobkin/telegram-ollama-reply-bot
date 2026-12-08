@@ -25,7 +25,7 @@ const CallbackPrefix = "a:"
 // time, so stale button presses are detectable.
 const (
 	VerbHome       = "home" // → dashboard
-	VerbCatalog    = "cat"  // args: <page> | <all|gr|pr> filter | s (open search prompt)
+	VerbCatalog    = "cat"  // args: <page> | <all|groups|private> filter | s (search) | a (add chat)
 	VerbChat       = "chat" // args: <chat_id> → chat card
 	VerbGlobalSet  = "gs"   // → global settings screen
 	VerbChatSet    = "cs"   // → chat settings screen (target chat in state)
@@ -42,7 +42,7 @@ const (
 	VerbPromptUp   = "pu"   // args: <feat> → upload document
 	VerbPromptRstC = "prc"  // args: <feat> → reset chat prompt (confirm)
 	VerbPromptRstG = "pbg"  // args: <feat> → restore builtin global (confirm)
-	VerbAccess     = "ac"   // → access screen
+	VerbAccess     = "ac"   // [args: <page>] → access screen
 	VerbAllowAdd   = "aw"   // args: <chat_id> → allowlist add
 	VerbAllowRem   = "ar"   // args: <chat_id> → allowlist remove (confirm)
 	VerbAccessPol  = "ap"   // args: <allowlist|allow_all> → switch policy (confirm)
