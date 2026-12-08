@@ -223,20 +223,6 @@ func InteractivityModeLabel(mode InteractivityMode) string {
 	}
 }
 
-// ModeShortLabel returns a compact label for inline buttons on the chat card.
-func ModeShortLabel(mode InteractivityMode) string {
-	switch mode {
-	case InteractivityDisabled:
-		return "Disabled"
-	case InteractivityMentionsOnly:
-		return "Mentions"
-	case InteractivityMentionsReplies:
-		return "Mentions/Replies"
-	default:
-		return string(mode)
-	}
-}
-
 // PreviewModeLabel returns the full human-readable label of a preview mode,
 // used in screen text.
 func PreviewModeLabel(mode PreviewMode) string {

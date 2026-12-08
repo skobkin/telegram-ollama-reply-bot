@@ -73,7 +73,7 @@ func TestWebSearchFieldSpecs(t *testing.T) {
 	}
 }
 
-// The chat card must show whether web search is inherited or overridden, and
+// The chat view must show whether web search is inherited or overridden, and
 // the global value it would inherit.
 func TestEffectiveChatConfigWebSearchSource(t *testing.T) {
 	t.Parallel()

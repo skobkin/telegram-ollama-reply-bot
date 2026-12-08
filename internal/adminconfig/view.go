@@ -26,13 +26,6 @@ type EffectiveField struct {
 	Overridden  bool
 }
 
-// EffectiveGlobalConfig is the global settings screen model: raw settings
-// plus the specs describing each editable field.
-type EffectiveGlobalConfig struct {
-	Settings GlobalSettings
-	Fields   []FieldSpec
-}
-
 // EffectiveChatConfig is the per-chat settings model with per-field sources.
 type EffectiveChatConfig struct {
 	ChatID      int64
@@ -40,17 +33,7 @@ type EffectiveChatConfig struct {
 	Allowlisted bool
 }
 
-// EffectiveGlobalConfig loads global settings together with the field specs.
-func (s *Service) EffectiveGlobalConfig(ctx context.Context) (EffectiveGlobalConfig, error) {
-	settings, err := s.store.GetGlobalSettings(ctx)
-	if err != nil {
-		return EffectiveGlobalConfig{}, err
-	}
-
-	return EffectiveGlobalConfig{Settings: settings, Fields: GlobalFieldSpecs()}, nil
-}
-
-// EffectiveChatConfig loads the chat card model: every chat field with its
+// EffectiveChatConfig loads the per-chat view: every chat field with its
 // effective value, its source (inherited vs override), and the global value
 // it would inherit. Chats without a settings row report every field as
 // inherited.

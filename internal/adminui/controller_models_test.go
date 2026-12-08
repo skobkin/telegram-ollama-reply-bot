@@ -32,13 +32,13 @@ func newDiscoveringController(t *testing.T, chat, image, systemOne ModelDiscover
 	return newTestController(t, WithModelDiscovery(chat, image, systemOne))
 }
 
-// toGlobalSettings navigates an open dashboard to the global settings screen.
+// toGlobalSettings navigates an open dashboard to the global settings hub.
 func toGlobalSettings(t *testing.T, c *Controller, session *Session) {
 	t.Helper()
 
 	outcome := tap(t, c, session, VerbGlobalSet)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenGlobalSet {
-		t.Fatalf("global settings tap must render the screen: %+v", outcome.Render)
+	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenHub {
+		t.Fatalf("global settings tap must render the hub: %+v", outcome.Render)
 	}
 }
 
@@ -262,12 +262,7 @@ func TestChatScopeModelPicker(t *testing.T) {
 
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	outcome := tap(t, c, session, VerbChatSet)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenChatSet {
-		t.Fatalf("chat settings tap must render: %+v", outcome.Render)
-	}
-
-	outcome = tap(t, c, session, VerbField, "so")
+	outcome := tap(t, c, session, VerbField, "so")
 	if outcome.Render.Screen.Kind != ScreenFieldEditor {
 		t.Fatalf("field tap must open the editor: %+v", outcome.Render)
 	}
@@ -335,16 +330,9 @@ func TestGlobalProfileChangeRequiresConfirmation(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
 
-	toGlobalSettings(t, c, session)
-	outcome := tap(t, c, session, VerbInteractivity)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("interactivity tap must open the submenu: %+v", outcome.Render)
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "Non-interactive") {
-		t.Fatalf("submenu must show the effective profile: %q", outcome.Render.Built.Text)
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "(unconfigured") {
-		t.Fatalf("unset decision model must read as unconfigured: %q", outcome.Render.Built.Text)
+	outcome := toFieldEditor(t, c, session, "ip")
+	if !strings.Contains(outcome.Render.Built.Text, "Effective: Non-interactive") {
+		t.Fatalf("editor must show the effective profile: %q", outcome.Render.Built.Text)
 	}
 
 	// Enabling a talk profile goes through confirmation; no write yet.
@@ -369,7 +357,7 @@ func TestGlobalProfileChangeRequiresConfirmation(t *testing.T) {
 	tap(t, c, session, VerbValue, "ip", string(adminconfig.ProfileTalkLow))
 	outcome = tap(t, c, session, VerbConfirmYes)
 	if !strings.Contains(outcome.Render.Built.Text, "Talk (low)") {
-		t.Fatalf("submenu must reflect the new default: %q", outcome.Render.Built.Text)
+		t.Fatalf("editor must reflect the new default: %q", outcome.Render.Built.Text)
 	}
 	store.assertCalls(t, "SetGlobalField:default_interaction_profile=talk_low")
 }
@@ -381,12 +369,11 @@ func TestGlobalProfileToNonInteractiveAppliesDirectly(t *testing.T) {
 	store.global.DefaultInteractionProfile = adminconfig.ProfileTalkHigh // seeded, not a recorded write
 	session := mustOpen(t, c)
 
-	toGlobalSettings(t, c, session)
-	tap(t, c, session, VerbInteractivity)
+	toFieldEditor(t, c, session, "ip")
 
 	outcome := tap(t, c, session, VerbValue, "ip", string(adminconfig.ProfileNonInteractive))
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("disabling must apply directly on the submenu: %+v", outcome.Render)
+	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenFieldEditor {
+		t.Fatalf("disabling must apply directly in the editor: %+v", outcome.Render)
 	}
 	store.assertCalls(t, "SetGlobalField:default_interaction_profile=non_interactive")
 }
@@ -399,210 +386,58 @@ func TestChatProfileChangeAppliesDirectly(t *testing.T) {
 
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	outcome := tap(t, c, session, VerbInteractivity)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("chat interactivity tap must open the submenu: %+v", outcome.Render)
-	}
+	tap(t, c, session, VerbField, "ip")
 
-	outcome = tap(t, c, session, VerbValue, "ip", string(adminconfig.ProfileReactionsHigh))
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("chat profile change must apply on the submenu without confirmation: %+v", outcome.Render)
+	outcome := tap(t, c, session, VerbValue, "ip", string(adminconfig.ProfileReactionsHigh))
+	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenFieldEditor {
+		t.Fatalf("chat profile change must apply in the editor without confirmation: %+v", outcome.Render)
 	}
 	if strings.Contains(outcome.Render.Built.Text, "Confirm") {
 		t.Fatalf("no confirmation may appear for chat scope: %q", outcome.Render.Built.Text)
 	}
 	store.assertCalls(t, "SetChatField:"+strconv.FormatInt(testGroupID, 10)+":interaction_profile=reactions_high")
-	if !strings.Contains(outcome.Render.Built.Text, "Reactions (high) [chat override]") {
-		t.Fatalf("submenu must flag the chat override: %q", outcome.Render.Built.Text)
+	if !strings.Contains(outcome.Render.Built.Text, "Reactions (high) (chat override)") {
+		t.Fatalf("editor must flag the chat override: %q", outcome.Render.Built.Text)
 	}
 }
 
-// TestInteractivitySubmenuWithDiscovery pins the configured-backend rendering:
-// the decision model shows, discovery is reachable, and the global clear
-// instructions action exists when instructions are set.
-func TestInteractivitySubmenuWithDiscovery(t *testing.T) {
+// TestInteractivitySectionWithDiscovery pins the configured-backend path: the
+// decision model editor opens from the section and Back returns there.
+func TestInteractivitySectionWithDiscovery(t *testing.T) {
 	discovery := &stubDiscovery{models: []string{"laya"}}
 	c, store := newDiscoveringController(t, discovery, discovery, discovery)
-	store.global.DecisionInstructions = "Engage with programming topics." // seeded, not a recorded write
 	session := mustOpen(t, c)
 
 	toGlobalSettings(t, c, session)
-	tap(t, c, session, VerbInteractivity)
-
-	// The model editor opens from the submenu with chat/global scope intact.
+	tap(t, c, session, VerbSection, "ia")
 	outcome := tap(t, c, session, VerbField, "so")
 	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenFieldEditor {
-		t.Fatalf("model editor must open from the submenu: %+v", outcome.Render)
+		t.Fatalf("model editor must open from the section: %+v", outcome.Render)
 	}
 	tap(t, c, session, VerbModelList, "so")
-	outcome = tap(t, c, session, VerbModelPick, "so", "0")
+	tap(t, c, session, VerbModelPick, "so", "0")
 	store.assertCalls(t, "SetGlobalField:systemone_model=laya")
-	if !strings.Contains(outcome.Render.Built.Text, "laya") {
-		t.Fatalf("editor must show the picked model: %q", outcome.Render.Built.Text)
-	}
 
-	// Back to the submenu: model and instructions now render concretely.
-	outcome = tap(t, c, session, VerbBack)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("back must land on the submenu: %+v", outcome.Render)
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "laya") {
-		t.Fatalf("submenu must show the decision model: %q", outcome.Render.Built.Text)
-	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Clear instructions") {
-		t.Fatalf("set global instructions must offer the clear: %q", screenButtons(outcome.Render.Built))
-	}
-
-	outcome = tap(t, c, session, VerbClearGlobal, "di")
-	if !strings.Contains(outcome.Render.Built.Text, "instructions cleared") {
-		t.Fatalf("instructions clear notice unexpected: %q", outcome.Render.Built.Text)
-	}
-	if store.global.DecisionInstructions != "" {
-		t.Fatalf("instructions must clear to empty, got %q", store.global.DecisionInstructions)
+	section := requireSection(t, tap(t, c, session, VerbBack), "ia")
+	if !strings.Contains(screenButtons(section), "laya ›") {
+		t.Fatalf("section must show the decision model:\n%s", screenButtons(section))
 	}
 }
 
-// TestMultilineInstructionsInput pins the multi-line ForceReply flow: the
-// prompt wording announces preserved line breaks and the stored value keeps
-// the newlines verbatim.
+// TestMultilineInstructionsInput pins the multi-line input: line breaks are
+// stored as sent.
 func TestMultilineInstructionsInput(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
+	openInstructions(t, c, session)
 
-	toGlobalSettings(t, c, session)
-	tap(t, c, session, VerbInteractivity)
+	tap(t, c, session, VerbPromptText, "di")
+	replyText(t, c, 555, "Engage with programming topics.\nStay polite.")
 
-	outcome := tap(t, c, session, VerbString, "di")
-	if outcome.Input == nil {
-		t.Fatalf("instructions edit must request an input prompt")
-	}
-	if !strings.Contains(outcome.Input.Text, "Line breaks are preserved") {
-		t.Fatalf("multiline field must announce preserved breaks: %q", outcome.Input.Text)
-	}
-	armPending(t, c, 555)
-
-	outcome, err := c.HandleReply(context.Background(), testAdminID, ReplyInput{
-		ReplyToMsgID:  555,
-		TextAvailable: true,
-		Text:          "Engage with programming topics.\nStay polite.",
-		ReplyMsgID:    556,
-	})
-	if err != nil {
-		t.Fatalf("handle reply: %v", err)
-	}
 	if len(store.writeCalls()) != 1 {
 		t.Fatalf("expected exactly one store write, got %v", store.writeCalls())
 	}
 	if store.global.DecisionInstructions != "Engage with programming topics.\nStay polite." {
 		t.Fatalf("instructions must store verbatim, got %q", store.global.DecisionInstructions)
-	}
-}
-
-// TestImageModelHiddenUnderMiniMax pins render-time hiding: with the
-// model-free recognizer active, the image model setting disappears from the
-// global settings screen while stored values stay untouched.
-func TestImageModelHiddenUnderMiniMax(t *testing.T) {
-	c, store := newTestController(t, WithHiddenImageModel())
-	store.global.ImageRecognitionModel = "vision-mini" // seeded, not a recorded write
-	session := mustOpen(t, c)
-
-	toGlobalSettings(t, c, session)
-	// Re-render through the notice-free path by tapping into the interactivity
-	// submenu and back, which rebuilds the settings screen fresh.
-	tap(t, c, session, VerbInteractivity)
-	outcome := tap(t, c, session, VerbBack)
-
-	if strings.Contains(outcome.Render.Built.Text, "Image recognition model") {
-		t.Fatalf("hidden setting must not render, got %q", outcome.Render.Built.Text)
-	}
-	if strings.Contains(screenButtons(outcome.Render.Built), "Image recognition") {
-		t.Fatalf("hidden setting must have no button: %q", screenButtons(outcome.Render.Built))
-	}
-	if store.global.ImageRecognitionModel != "vision-mini" {
-		t.Fatalf("stored value must survive hiding, got %q", store.global.ImageRecognitionModel)
-	}
-	// The other model fields stay visible.
-	if !strings.Contains(outcome.Render.Built.Text, "Generation model") {
-		t.Fatalf("sibling settings must stay visible: %q", outcome.Render.Built.Text)
-	}
-}
-
-// TestSettingsGroupsInteractivityFields pins the submenu grouping: the
-// settings screens no longer carry profile/instruction buttons but route
-// through the interactivity entry point instead.
-func TestSettingsGroupsInteractivityFields(t *testing.T) {
-	c, _ := newTestController(t)
-	session := mustOpen(t, c)
-
-	outcome := tap(t, c, session, VerbGlobalSet)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenGlobalSet {
-		t.Fatalf("global settings tap must render the screen: %+v", outcome.Render)
-	}
-	buttons := screenButtons(outcome.Render.Built)
-	if !strings.Contains(buttons, "🧠 Interactivity") {
-		t.Fatalf("settings screen must offer the interactivity entry: %q", buttons)
-	}
-	if strings.Contains(buttons, "Interaction profile") || strings.Contains(buttons, "Decision instructions") {
-		t.Fatalf("submenu fields must not appear in the settings grid: %q", buttons)
-	}
-}
-
-// TestChatCardHasInteractivityEntry pins the chat card entry button.
-func TestChatCardHasInteractivityEntry(t *testing.T) {
-	c, _ := newTestController(t)
-	session := mustOpen(t, c)
-
-	tap(t, c, session, VerbCatalog, "1")
-	outcome := tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	if !strings.Contains(screenButtons(outcome.Render.Built), "🧠 Interactivity") {
-		t.Fatalf("chat card must offer the interactivity entry: %q", screenButtons(outcome.Render.Built))
-	}
-}
-
-// TestChatInstructionsInheritViaInteractivitySubmenu pins the chat-scope
-// decision-instructions inherit control: instructions bypass the field
-// editor (they edit through VerbString, and blank input is a rejected
-// value), so the interactivity submenu itself must offer "Inherit global"
-// while an override exists and stop offering it once cleared.
-func TestChatInstructionsInheritViaInteractivitySubmenu(t *testing.T) {
-	c, store := newTestController(t)
-	session := mustOpen(t, c)
-
-	// Seed a chat instructions override directly.
-	store.mu.Lock()
-	store.chatRows[testGroupID] = map[string]string{"decision_instructions": "stay brief and factual"}
-	store.mu.Unlock()
-
-	tap(t, c, session, VerbCatalog, "1")
-	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	outcome := tap(t, c, session, VerbInteractivity)
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("interactivity tap must open the submenu: %+v", outcome.Render)
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "stay brief and factual") {
-		t.Fatalf("submenu must show the effective instructions: %q", outcome.Render.Built.Text)
-	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Inherit global") {
-		t.Fatalf("overridden instructions must offer inherit in the submenu: %q", screenButtons(outcome.Render.Built))
-	}
-
-	outcome = tap(t, c, session, VerbClear, "di")
-
-	store.mu.Lock()
-	_, still := store.chatRows[testGroupID]["decision_instructions"]
-	store.mu.Unlock()
-	if still {
-		t.Fatalf("inherit must clear the decision_instructions override row")
-	}
-	if outcome.Render == nil || outcome.Render.Screen.Kind != ScreenInteractivity {
-		t.Fatalf("inherit must stay on the interactivity submenu: %+v", outcome.Render)
-	}
-
-	// With the override gone the button disappears again.
-	if strings.Contains(screenButtons(outcome.Render.Built), "Inherit global") {
-		t.Fatalf("inherit must be hidden without an override: %q", screenButtons(outcome.Render.Built))
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "(unset)") {
-		t.Fatalf("cleared instructions must fall back to the global value: %q", outcome.Render.Built.Text)
 	}
 }

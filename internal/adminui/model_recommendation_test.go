@@ -77,7 +77,6 @@ func TestSystemOnePickerRecommendationInChatScope(t *testing.T) {
 
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	tap(t, c, session, VerbChatSet)
 	tap(t, c, session, VerbField, "so")
 	tap(t, c, session, VerbModelList, "so")
 	store.assertCalls(t) // inheritance untouched by discovery

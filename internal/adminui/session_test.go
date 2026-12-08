@@ -473,7 +473,7 @@ func TestPushPopScreenNavigation(t *testing.T) {
 	_, err := m.Apply(7, session.Seq, func(s *Session) error {
 		s.PushScreen(ScreenState{Kind: ScreenCatalog, Page: 2})
 		s.Pending = &Pending{Kind: PendingSearchInput}
-		s.PushScreen(ScreenState{Kind: ScreenChatCard, ChatID: 42})
+		s.PushScreen(ScreenState{Kind: ScreenHub, ChatID: 42})
 		if s.Pending != nil {
 			t.Fatal("navigation must clear pendings")
 		}
@@ -485,7 +485,7 @@ func TestPushPopScreenNavigation(t *testing.T) {
 		t.Fatalf("apply: %v", err)
 	}
 
-	if session.Screen.Kind != ScreenChatCard || session.Screen.ChatID != 42 {
+	if session.Screen.Kind != ScreenHub || session.Screen.ChatID != 42 {
 		t.Fatalf("unexpected screen: %+v", session.Screen)
 	}
 
@@ -854,7 +854,7 @@ func TestLivePickerKeyboardStates(t *testing.T) {
 // (whose replies must be consumed, never released to the pipeline).
 func TestMatchesPendingInput(t *testing.T) {
 	m := NewManager(nil)
-	session := m.Replace(7, ScreenState{Kind: ScreenGlobalSet})
+	session := m.Replace(7, ScreenState{Kind: ScreenHub})
 
 	if m.MatchesPendingInput(7, 55) {
 		t.Fatalf("no pending armed yet, nothing may match")

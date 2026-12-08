@@ -26,9 +26,9 @@ const CallbackPrefix = "a:"
 const (
 	VerbHome       = "home"  // → dashboard
 	VerbCatalog    = "cat"   // args: <page> | <all|groups|private> filter | s (search) | a (add chat)
-	VerbChat       = "chat"  // args: <chat_id> → chat card
-	VerbGlobalSet  = "gs"    // → global settings screen
-	VerbChatSet    = "cs"    // → chat settings screen (target chat in state)
+	VerbChat       = "chat"  // args: <chat_id> → settings hub of the chat
+	VerbGlobalSet  = "gs"    // → global settings hub
+	VerbSection    = "sec"   // args: <section code> → one group of settings
 	VerbField      = "fld"   // args: <code> → field editor
 	VerbValue      = "val"   // args: <code>,<value> → apply enum/tri-state value
 	VerbString     = "str"   // args: <code> → request string input via ForceReply
@@ -69,12 +69,10 @@ const (
 	VerbStatsResetT = "srt" // reset tool usage statistics (confirm, global)
 
 	// Model selection and interactivity (#128 / System One).
-	VerbInteractivity = "in" // → interactivity submenu (scope from screen)
-	VerbTools         = "tu" // → tools submenu (scope from screen)
-	VerbModelList     = "ml" // args: <code> → fetch and cache the backend model list
-	VerbModelPage     = "mg" // args: <page> → paginate the cached model list
-	VerbModelPick     = "mo" // args: <code>,<index> → apply cached model at index
-	VerbClearGlobal   = "cg" // args: <code> → clear a clearable global field
+	VerbModelList   = "ml" // args: <code> → fetch and cache the backend model list
+	VerbModelPage   = "mg" // args: <page> → paginate the cached model list
+	VerbModelPick   = "mo" // args: <code>,<index> → apply cached model at index
+	VerbClearGlobal = "cg" // args: <code> → clear a clearable global field
 
 	// Sticker catalog management.
 	VerbStickers         = "stk" // [args: <page>] → stickers screen
@@ -91,13 +89,13 @@ const (
 // knownVerbs is the closed verb set accepted by Decode.
 var knownVerbs = map[string]bool{
 	VerbHome: true, VerbCatalog: true, VerbChat: true, VerbGlobalSet: true,
-	VerbChatSet: true, VerbField: true, VerbValue: true, VerbString: true,
+	VerbSection: true, VerbField: true, VerbValue: true, VerbString: true,
 	VerbClear: true, VerbPrompts: true, VerbPromptFeat: true, VerbPromptView: true,
 	VerbPromptDL: true, VerbPromptBL: true, VerbPromptText: true, VerbPromptUp: true,
 	VerbPromptRstC: true, VerbPromptRstG: true, VerbAccess: true, VerbAllowAdd: true,
 	VerbAllowRem: true, VerbAccessPol: true, VerbResetChat: true, VerbBack: true, VerbClose: true,
 	VerbConfirmYes: true, VerbConfirmNo: true, VerbStats: true,
-	VerbInteractivity: true, VerbTools: true, VerbModelList: true, VerbModelPage: true,
+	VerbModelList: true, VerbModelPage: true,
 	VerbModelPick: true, VerbClearGlobal: true,
 	VerbStatsExport: true, VerbStatsProfile: true, VerbStatsModel: true,
 	VerbStatsScope: true, VerbStatsScopeSet: true,

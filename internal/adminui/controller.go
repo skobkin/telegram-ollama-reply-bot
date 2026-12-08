@@ -691,7 +691,7 @@ func (c *Controller) CompleteChatAdd(ctx context.Context, adminID int64, entry a
 		}
 
 		s.dropPending() // the pending is consumed; dropPending keeps the discipline uniform
-		s.PushScreen(ScreenState{Kind: ScreenChatCard, ChatID: entry.ChatID})
+		s.PushScreen(ScreenState{Kind: ScreenHub, ChatID: entry.ChatID})
 		if verified {
 			s.setNotice(NoticeSuccess, "Added to allowlist.")
 		} else {
@@ -787,23 +787,25 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err != nil {
 			return errInvalidArg
 		}
-		s.PushScreen(ScreenState{Kind: ScreenChatCard, ChatID: chatID})
+		s.PushScreen(ScreenState{Kind: ScreenHub, ChatID: chatID})
 		s.MarkRerender()
 
 		return nil
 
 	case VerbGlobalSet:
-		s.PushScreen(ScreenState{Kind: ScreenGlobalSet})
+		s.PushScreen(ScreenState{Kind: ScreenHub})
 		s.MarkRerender()
 
 		return nil
 
-	case VerbChatSet:
-		scope := scopeFromScreen(s)
-		if scope == 0 {
+	case VerbSection:
+		if s.Screen.Kind != ScreenHub || len(action.Args) != 1 {
 			return errInvalidArg
 		}
-		s.PushScreen(ScreenState{Kind: ScreenChatSet, ChatID: scope})
+		if _, ok := sectionByCode(action.Args[0]); !ok {
+			return errInvalidArg
+		}
+		s.PushScreen(ScreenState{Kind: ScreenSection, Section: action.Args[0], ChatID: s.Screen.ChatID})
 		s.MarkRerender()
 
 		return nil
@@ -1121,6 +1123,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 			s.Screen.Page == previous.Page && s.Screen.Filter == previous.Filter &&
 			s.Screen.Search == previous.Search && s.Screen.Field == previous.Field &&
 			s.Screen.Feature == previous.Feature && s.Screen.Detail == previous.Detail &&
+			s.Screen.Section == previous.Section &&
 			s.Screen.Danger == previous.Danger && s.Screen.StickerSet == previous.StickerSet && previous.Notice == "" {
 			return nil // byte-identical re-render: no API call, no seq bump
 		}
@@ -1258,18 +1261,6 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		return c.beginStatsReset(s, ConfirmStatsGeneral,
 			"Reset general bot statistics?\n\nThe reset is GLOBAL: request counters, token totals and costs restart. Process uptime is not reset. This cannot be undone.")
 
-	case VerbInteractivity:
-		s.PushScreen(ScreenState{Kind: ScreenInteractivity, ChatID: scopeFromScreen(s)})
-		s.MarkRerender()
-
-		return nil
-
-	case VerbTools:
-		s.PushScreen(ScreenState{Kind: ScreenTools, ChatID: scopeFromScreen(s)})
-		s.MarkRerender()
-
-		return nil
-
 	case VerbModelList:
 		return c.handleModelList(ctx, s)
 
@@ -1294,7 +1285,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err != nil {
 			return err
 		}
-		if scopeFromScreen(s) != 0 || !spec.Clearable {
+		if scopeFromScreen(s) != 0 || !spec.Clearable || !isClearableModelField(name) {
 			return errInvalidArg
 		}
 		if err := c.service.ClearGlobalSetting(ctx, name, adminID); err != nil {
@@ -1303,8 +1294,6 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		switch name {
 		case "systemone_model":
 			s.setNotice(NoticeSuccess, "Global default model cleared — chats with explicit overrides keep theirs.")
-		case "decision_instructions":
-			s.setNotice(NoticeSuccess, "Decision instructions cleared.")
 		case "image_generation_model":
 			s.setNotice(NoticeSuccess, "Image generation model cleared.")
 		default:
@@ -1951,71 +1940,19 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 		}
 		screen = b.catalog(CatalogData{Page: page, Filter: state.Filter, Search: state.Search})
 
-	case ScreenChatCard:
-		view, err := c.service.EffectiveChatConfig(ctx, state.ChatID)
+	case ScreenHub:
+		data, err := c.hubData(ctx, state.ChatID)
 		if err != nil {
 			return nil, err
 		}
-		policy, err := c.service.AccessPolicy(ctx)
-		if err != nil {
-			return nil, err
-		}
-		global, err := c.service.Store().GetGlobalSettings(ctx)
-		if err != nil {
-			return nil, err
-		}
-		entry, found := c.catalogEntry(ctx, state.ChatID)
+		screen = b.hub(data)
 
-		data := ChatCardData{
-			Info:                entry,
-			Found:               found,
-			View:                view,
-			AccessLine:          accessStatusLabel(policy, view.Allowlisted),
-			HidePreviewFields:   !global.ShowReplyPreviews,
-			HideWebSearch:       c.opts.HideWebSearch,
-			HideImageGeneration: c.opts.HideImageGeneration,
-		}
-		for _, mode := range adminconfig.InteractivityModes() {
-			data.ModeValues = append(data.ModeValues, string(mode))
-			data.ModeLabels = append(data.ModeLabels, adminconfig.ModeShortLabel(mode))
-		}
-		for _, field := range view.Fields {
-			if field.Spec.Name == "interactivity_mode" {
-				data.Interactivity = field.Effective
-				data.ModeOverridden = field.Overridden
-			}
-		}
-		screen = b.chatCard(data)
-
-	case ScreenGlobalSet:
-		view, err := c.service.EffectiveGlobalConfig(ctx)
+	case ScreenSection:
+		data, err := c.sectionData(ctx, state)
 		if err != nil {
 			return nil, err
 		}
-		screen = b.settings(SettingsData{
-			Global:              true,
-			View:                view,
-			HideImageModel:      c.opts.HideImageModel,
-			HideWebSearch:       c.opts.HideWebSearch,
-			HideImageGeneration: c.opts.HideImageGeneration,
-		})
-
-	case ScreenChatSet:
-		view, err := c.service.EffectiveChatConfig(ctx, state.ChatID)
-		if err != nil {
-			return nil, err
-		}
-		global, err := c.service.Store().GetGlobalSettings(ctx)
-		if err != nil {
-			return nil, err
-		}
-		screen = b.settings(SettingsData{
-			ChatView:            view,
-			ChatName:            c.chatDisplayName(ctx, state.ChatID),
-			HidePreviewFields:   !global.ShowReplyPreviews,
-			HideWebSearch:       c.opts.HideWebSearch,
-			HideImageGeneration: c.opts.HideImageGeneration,
-		})
+		screen = b.section(data)
 
 	case ScreenFieldEditor:
 		data, err := c.fieldEditorData(ctx, state)
@@ -2023,20 +1960,6 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 			return nil, err
 		}
 		screen = b.fieldEditor(data)
-
-	case ScreenInteractivity:
-		data, err := c.interactivityData(ctx, state)
-		if err != nil {
-			return nil, err
-		}
-		screen = b.interactivity(data)
-
-	case ScreenTools:
-		data, err := c.toolsData(ctx, state)
-		if err != nil {
-			return nil, err
-		}
-		screen = b.tools(data)
 
 	case ScreenPrompts:
 		overview, err := c.promptOverview(ctx, state.ChatID)
@@ -2179,102 +2102,6 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 	return screen, nil
 }
 
-// interactivityData assembles the interactivity submenu data for one scope.
-// Chat values come from the effective config (override marks included); the
-// global scope shows stored values with the effective defaults substituted.
-func (c *Controller) interactivityData(ctx context.Context, state ScreenState) (InteractivityData, error) {
-	data := InteractivityData{
-		Global:       state.ChatID == 0,
-		HasDiscovery: c.opts.SystemOneModels != nil,
-	}
-	if !data.Global {
-		data.ChatName = c.chatDisplayName(ctx, state.ChatID)
-	}
-
-	if state.ChatID == 0 {
-		settings, err := c.service.Store().GetGlobalSettings(ctx)
-		if err != nil {
-			return InteractivityData{}, err
-		}
-		data.Profile = string(settings.DefaultInteractionProfile)
-		data.Model = settings.SystemOneModel
-		data.Instructions = settings.DecisionInstructions
-
-		return data, nil
-	}
-
-	view, err := c.service.EffectiveChatConfig(ctx, state.ChatID)
-	if err != nil {
-		return InteractivityData{}, err
-	}
-	for _, field := range view.Fields {
-		switch field.Spec.Name {
-		case "interaction_profile":
-			data.Profile = field.Effective
-			data.ProfileOverridden = field.Overridden
-		case "systemone_model":
-			data.Model = field.Effective
-			data.ModelOverridden = field.Overridden
-		case "decision_instructions":
-			data.Instructions = field.Effective
-			data.InstructionsOverridden = field.Overridden
-		}
-	}
-
-	return data, nil
-}
-
-// toolsData assembles the Tools submenu data for one scope. Chat values come
-// from the effective config (inherit/override marks and the inherited global
-// value included); the global scope shows the stored defaults. Fields are
-// hidden at render time only: the keep-tool-history row follows the preview
-// master switch in chat scope, and web search disappears while no search
-// backend is configured.
-func (c *Controller) toolsData(ctx context.Context, state ScreenState) (ToolsData, error) {
-	data := ToolsData{Global: state.ChatID == 0}
-	if !data.Global {
-		data.ChatName = c.chatDisplayName(ctx, state.ChatID)
-	}
-
-	global, err := c.service.Store().GetGlobalSettings(ctx)
-	if err != nil {
-		return ToolsData{}, err
-	}
-
-	if data.Global {
-		// Same order as the chat scope below, which follows ChatFieldSpecs.
-		data.Fields = append(data.Fields, ToolsField{Name: "keep_tool_history", Value: strconv.FormatBool(global.KeepToolHistory)})
-		if !c.opts.HideWebSearch {
-			data.Fields = append(data.Fields, ToolsField{Name: "web_search_enabled", Value: strconv.FormatBool(global.WebSearchEnabled)})
-		}
-		if !c.opts.HideImageGeneration {
-			data.Fields = append(data.Fields, ToolsField{Name: "image_generation_enabled", Value: strconv.FormatBool(global.ImageGenerationEnabled)})
-		}
-
-		return data, nil
-	}
-
-	view, err := c.service.EffectiveChatConfig(ctx, state.ChatID)
-	if err != nil {
-		return ToolsData{}, err
-	}
-	for _, field := range view.Fields {
-		switch {
-		case field.Spec.Name == "web_search_enabled" && !c.opts.HideWebSearch,
-			field.Spec.Name == "image_generation_enabled" && !c.opts.HideImageGeneration,
-			field.Spec.Name == "keep_tool_history" && global.ShowReplyPreviews:
-			data.Fields = append(data.Fields, ToolsField{
-				Name:        field.Spec.Name,
-				Value:       field.Effective,
-				Overridden:  field.Overridden,
-				GlobalValue: field.GlobalValue,
-			})
-		}
-	}
-
-	return data, nil
-}
-
 func (c *Controller) currentFieldValue(ctx context.Context, scopeChatID int64, field string) (string, error) {
 	spec, err := fieldSpecFor(field, scopeChatID)
 	if err != nil {
@@ -2374,7 +2201,7 @@ func redraw(s *Session) error {
 // belongs to, derived from the screen it was rendered on.
 func scopeFromScreen(s *Session) int64 {
 	switch s.Screen.Kind {
-	case ScreenChatCard, ScreenChatSet, ScreenFieldEditor, ScreenPrompts, ScreenPromptDetail, ScreenInteractivity, ScreenTools:
+	case ScreenHub, ScreenSection, ScreenFieldEditor, ScreenPrompts, ScreenPromptDetail:
 		return s.Screen.ChatID
 	default:
 		return 0

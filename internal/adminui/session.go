@@ -52,23 +52,20 @@ var (
 type ScreenKind string
 
 const (
-	ScreenDashboard     ScreenKind = "dashboard"
-	ScreenCatalog       ScreenKind = "catalog"
-	ScreenChatCard      ScreenKind = "chat_card"
-	ScreenGlobalSet     ScreenKind = "global_settings"
-	ScreenChatSet       ScreenKind = "chat_settings"
-	ScreenFieldEditor   ScreenKind = "field_editor"
-	ScreenPrompts       ScreenKind = "prompts"
-	ScreenPromptDetail  ScreenKind = "prompt_detail"
-	ScreenAccess        ScreenKind = "access"
-	ScreenStatistics    ScreenKind = "statistics"
-	ScreenStatsScope    ScreenKind = "stats_scope"
-	ScreenToolStats     ScreenKind = "tool_stats"
-	ScreenInteractivity ScreenKind = "interactivity"
-	ScreenTools         ScreenKind = "tools"
-	ScreenStickers      ScreenKind = "stickers"
-	ScreenStickerSet    ScreenKind = "sticker_set"
-	ScreenConfirm       ScreenKind = "confirm"
+	ScreenDashboard    ScreenKind = "dashboard"
+	ScreenCatalog      ScreenKind = "catalog"
+	ScreenHub          ScreenKind = "hub"
+	ScreenSection      ScreenKind = "section"
+	ScreenFieldEditor  ScreenKind = "field_editor"
+	ScreenPrompts      ScreenKind = "prompts"
+	ScreenPromptDetail ScreenKind = "prompt_detail"
+	ScreenAccess       ScreenKind = "access"
+	ScreenStatistics   ScreenKind = "statistics"
+	ScreenStatsScope   ScreenKind = "stats_scope"
+	ScreenToolStats    ScreenKind = "tool_stats"
+	ScreenStickers     ScreenKind = "stickers"
+	ScreenStickerSet   ScreenKind = "sticker_set"
+	ScreenConfirm      ScreenKind = "confirm"
 )
 
 // ModelPickerPageSize bounds one page of the backend model picker; model IDs
@@ -85,6 +82,7 @@ type ScreenState struct {
 	Search  string
 	Field   string
 	Feature adminconfig.PromptFeature
+	Section string // settings section code
 	// Detail carries the confirm-screen description (built when the
 	// confirmation is created, so re-renders need no extra session state).
 	Detail string

@@ -112,7 +112,7 @@ func TestImageGenerationFieldSpecs(t *testing.T) {
 	}
 }
 
-// The chat card must show whether image generation is inherited or
+// The chat view must show whether image generation is inherited or
 // overridden, and the global value it would inherit.
 func TestEffectiveChatConfigImageGenerationSource(t *testing.T) {
 	t.Parallel()

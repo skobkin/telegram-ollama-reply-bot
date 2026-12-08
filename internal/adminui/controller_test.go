@@ -479,7 +479,7 @@ func TestOpenDashboardAndNavigation(t *testing.T) {
 	}
 
 	outcome = tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	if outcome.Render.Screen.Kind != ScreenChatCard || outcome.Render.Screen.ChatID != testGroupID {
+	if outcome.Render.Screen.Kind != ScreenHub || outcome.Render.Screen.ChatID != testGroupID {
 		t.Fatalf("chat tap must open the card: %+v", outcome.Render.Screen)
 	}
 	if !strings.Contains(outcome.Render.Built.Text, "supergroup") {
@@ -497,14 +497,14 @@ func TestOpenDashboardAndNavigation(t *testing.T) {
 	}
 }
 
-func TestOnCardInteractivityOverrideAndInherit(t *testing.T) {
+func TestHubInteractivityOverrideAndInherit(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
 
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
 
-	// Global default is mentions_only; override on the card itself.
+	// Global default is mentions_only; override it for the chat.
 	outcome := tap(t, c, session, VerbValue, "im", "mentions_or_replies")
 	store.assertCalls(t, "SetChatField:-100200300400:interactivity_mode=mentions_or_replies")
 
@@ -515,10 +515,7 @@ func TestOnCardInteractivityOverrideAndInherit(t *testing.T) {
 		t.Fatalf("value tap must not leave a pending input")
 	}
 	if !strings.Contains(outcome.Render.Built.Text, "(chat override)") {
-		t.Fatalf("card must flag the override: %q", outcome.Render.Built.Text)
-	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "● Mentions/Replies") {
-		t.Fatalf("card must mark the active mode: %q", screenButtons(outcome.Render.Built))
+		t.Fatalf("hub must flag the override: %q", outcome.Render.Built.Text)
 	}
 
 	// Inherit clears the override.
@@ -540,11 +537,11 @@ func TestEqualValuedOverrideStillFlagged(t *testing.T) {
 	store.chatRows[testGroupID] = map[string]string{"language": "English"} // equals the global value
 	store.mu.Unlock()
 
-	tap(t, c, session, VerbCatalog, "1")
-	outcome := tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
+	openChatHub(t, c, session)
+	persona := tap(t, c, session, VerbSection, "pe").Render.Built
 
-	if !strings.Contains(outcome.Render.Built.Text, "[chat override]") {
-		t.Fatalf("equal-valued override must still be flagged: %q", outcome.Render.Built.Text)
+	if !strings.Contains(screenButtons(persona), "Language: English · override ›") {
+		t.Fatalf("equal-valued override must still be flagged:\n%s", screenButtons(persona))
 	}
 }
 
@@ -554,7 +551,6 @@ func TestTriStateBoolEditor(t *testing.T) {
 
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	tap(t, c, session, VerbChatSet)
 
 	outcome := tap(t, c, session, VerbField, "kh")
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "keep_tool_history" {
@@ -581,7 +577,6 @@ func TestAutoSummaryToggleEditors(t *testing.T) {
 	// Chat tri-state editor: On and Inherit map to the right store calls.
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	tap(t, c, session, VerbChatSet)
 
 	outcome := tap(t, c, session, VerbField, "as")
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "auto_summary_enabled" {
@@ -686,7 +681,6 @@ func TestPreviewEditors(t *testing.T) {
 	// inherited value marks the inherit option, not the equal enum option.
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	tap(t, c, session, VerbChatSet)
 
 	outcome = tap(t, c, session, VerbField, "pv")
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "preview_mode" {
@@ -760,65 +754,26 @@ func TestPreviewFieldsHiddenWhileMasterOff(t *testing.T) {
 	store.chatRows[testGroupID] = map[string]string{"preview_mode": "all_tools"}
 	store.mu.Unlock()
 
-	tap(t, c, session, VerbCatalog, "1")
-	outcome := tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	if strings.Contains(outcome.Render.Built.Text, "Preview mode") ||
-		strings.Contains(outcome.Render.Built.Text, "Keep tool history") {
-		t.Fatalf("card must hide preview fields while master off: %q", outcome.Render.Built.Text)
+	openChatHub(t, c, session)
+	replies := tap(t, c, session, VerbSection, "rs").Render.Built
+	if strings.Contains(screenButtons(replies), "Preview mode") {
+		t.Fatalf("the section must hide the preview mode while master off:\n%s", screenButtons(replies))
 	}
 
-	outcome = tap(t, c, session, VerbChatSet)
-	if strings.Contains(outcome.Render.Built.Text, "Preview mode") ||
-		strings.Contains(outcome.Render.Built.Text, "Keep tool history") ||
-		strings.Contains(screenButtons(outcome.Render.Built), "✎ Preview") ||
-		strings.Contains(screenButtons(outcome.Render.Built), "✎ Keep tool") {
-		t.Fatalf("chat settings must hide preview rows while master off: %q / %q",
-			outcome.Render.Built.Text, screenButtons(outcome.Render.Built))
-	}
-
-	// The global screen always keeps every field operable, including the
-	// master switch itself.
+	// The global scope keeps every field operable, including the master
+	// switch itself.
+	tap(t, c, session, VerbHome)
 	tap(t, c, session, VerbGlobalSet)
-	outcome, err := c.HandleCallback(context.Background(), testAdminID, session.MsgID,
-		EncodeAction(VerbField, session.Seq, "rp"))
-	if err != nil {
-		t.Fatalf("master switch editor tap: %v", err)
-	}
-	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "show_reply_previews" {
-		t.Fatalf("master switch editor must stay reachable while off: %+v", outcome.Render.Screen)
-	}
-
-	// Enable previews through the UI.
-	session.mu.Lock()
-	seq := session.Seq
-	session.mu.Unlock()
-	if outcome, err = c.HandleCallback(context.Background(), testAdminID, session.MsgID,
-		EncodeAction(VerbValue, seq, "rp", "on")); err != nil {
-		t.Fatalf("enable previews: %v", err)
-	}
+	tap(t, c, session, VerbField, "rp")
+	tap(t, c, session, VerbValue, "rp", "on")
 	store.assertCalls(t, "SetGlobalField:show_reply_previews=true")
 
-	// The stored chat override survived the whole hidden period.
-	store.mu.Lock()
-	mode := store.chatRows[testGroupID]["preview_mode"]
-	store.mu.Unlock()
-	if mode != "all_tools" {
-		t.Fatalf("stored override must survive hiding: preview_mode=%q", mode)
-	}
-
-	// Back to the chat settings screen: rows reappear with the override
-	// flagged.
-	tap(t, c, session, VerbBack)
-	outcome = tap(t, c, session, VerbBack)
-	if outcome.Render.Screen.Kind != ScreenChatSet {
-		t.Fatalf("back must return to chat settings: %+v", outcome.Render.Screen)
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "Preview mode") ||
-		!strings.Contains(outcome.Render.Built.Text, "Keep tool history") {
-		t.Fatalf("chat settings must show preview rows after enabling: %q", outcome.Render.Built.Text)
-	}
-	if !strings.Contains(outcome.Render.Built.Text, "[chat override]") {
-		t.Fatalf("preserved override must be flagged: %q", outcome.Render.Built.Text)
+	// The stored override survived the hidden period and shows again.
+	tap(t, c, session, VerbHome)
+	openChatHub(t, c, session)
+	replies = tap(t, c, session, VerbSection, "rs").Render.Built
+	if !strings.Contains(screenButtons(replies), "Preview mode: All tools and durations · override ›") {
+		t.Fatalf("preserved override must show again:\n%s", screenButtons(replies))
 	}
 }
 
@@ -969,7 +924,6 @@ func TestFailedSettingSaveKeepsPendingCorrelated(t *testing.T) {
 	// Chat-scoped writes take the same recovery path through SetChatField.
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	tap(t, c, session, VerbChatSet)
 	tap(t, c, session, VerbField, "lg")
 	tap(t, c, session, VerbString, "lg")
 
@@ -1372,7 +1326,7 @@ func TestAccessStatusFourStates(t *testing.T) {
 		}
 		store.mu.Unlock()
 
-		screen, err := c.buildScreen(context.Background(), 5, ScreenState{Kind: ScreenChatCard, ChatID: testGroupID})
+		screen, err := c.buildScreen(context.Background(), 5, ScreenState{Kind: ScreenHub, ChatID: testGroupID})
 		if err != nil {
 			t.Fatalf("build card: %v", err)
 		}
@@ -1470,8 +1424,8 @@ func TestChatPickerFlowVerifiesAndCompletes(t *testing.T) {
 		t.Fatalf("complete chat add: %v", err)
 	}
 	store.assertCalls(t, "UpsertChatCatalog:-100999", "AddWhitelistChat:-100999")
-	if done.Render == nil || done.Render.Screen.Kind != ScreenChatCard {
-		t.Fatalf("completion must land on the chat card: %+v", done.Render)
+	if done.Render == nil || done.Render.Screen.Kind != ScreenHub {
+		t.Fatalf("completion must land on the chat hub: %+v", done.Render)
 	}
 	if !strings.Contains(done.Render.Built.Text, "Added to allowlist.") {
 		t.Fatalf("completion must show the notice: %q", done.Render.Built.Text)
@@ -1574,7 +1528,7 @@ func TestPickerKeyboardLifecycleTransitions(t *testing.T) {
 			t.Fatalf("navigation away must remove the picker keyboard: %q", abandon.DropPicker)
 		}
 
-		// The forward direction too: opening a chat card is a screen push and
+		// The forward direction too: opening a chat hub is a screen push and
 		// drops the pending the same way.
 		armPicker(t, c)
 		card := tap(t, c, c.manager.Session(testAdminID), VerbChat, "-100200300400")
@@ -2014,7 +1968,6 @@ func TestChatStringOverrideInheritsViaClear(t *testing.T) {
 
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
-	tap(t, c, session, VerbChatSet)
 
 	outcome := tap(t, c, session, VerbField, "cm")
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "chat_model" {

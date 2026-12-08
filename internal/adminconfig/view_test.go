@@ -14,22 +14,6 @@ func viewTestGlobal() GlobalSettings {
 	}
 }
 
-func TestEffectiveGlobalConfigReturnsSettingsAndSpecs(t *testing.T) {
-	svc := NewService(&stubStore{global: viewTestGlobal()}, nil, nil)
-
-	view, err := svc.EffectiveGlobalConfig(context.Background())
-	if err != nil {
-		t.Fatalf("effective global config: %v", err)
-	}
-
-	if view.Settings.CharacterName != "global-name" {
-		t.Fatalf("unexpected settings: %+v", view.Settings)
-	}
-	if len(view.Fields) != len(GlobalFieldSpecs()) {
-		t.Fatalf("expected %d specs, got %d", len(GlobalFieldSpecs()), len(view.Fields))
-	}
-}
-
 func TestEffectiveChatConfigWithoutSettingsRowIsAllInherited(t *testing.T) {
 	svc := NewService(&stubStore{global: viewTestGlobal()}, nil, nil)
 

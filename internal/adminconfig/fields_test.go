@@ -92,9 +92,6 @@ func TestInteractivityEnumDerivedFromModes(t *testing.T) {
 		if option.Label == "" {
 			t.Fatalf("enum option %q has empty label", option.Value)
 		}
-		if ModeShortLabel(modes[i]) == "" {
-			t.Fatalf("mode %q has empty short label", modes[i])
-		}
 	}
 }
 
