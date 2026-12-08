@@ -887,9 +887,15 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if !ok {
 			return errInvalidArg
 		}
-		body, _, err := c.service.ActivePrompt(ctx, feature, scopeFromScreen(s))
+		body, _, err := c.activePrompt(ctx, feature, scopeFromScreen(s))
 		if err != nil {
 			return err
+		}
+		if body == "" && feature == decisionInstructions {
+			s.setNotice(NoticeInfo, noticeNoInstructions)
+			s.MarkRerender()
+
+			return nil
 		}
 		if len(body) > PromptViewDocumentThreshold {
 			fx.document = promptDocument(feature, body)
@@ -904,9 +910,15 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if !ok {
 			return errInvalidArg
 		}
-		body, _, err := c.service.ActivePrompt(ctx, feature, scopeFromScreen(s))
+		body, _, err := c.activePrompt(ctx, feature, scopeFromScreen(s))
 		if err != nil {
 			return err
+		}
+		if body == "" && feature == decisionInstructions {
+			s.setNotice(NoticeInfo, noticeNoInstructions)
+			s.MarkRerender()
+
+			return nil
 		}
 		fx.document = promptDocument(feature, body)
 
@@ -919,7 +931,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		}
 		body, has := c.service.BuiltinPrompt(feature)
 		if !has {
-			s.setNotice(NoticeWarning, "No builtin template registered.")
+			s.setNotice(NoticeWarning, "No built-in template registered.")
 			s.MarkRerender()
 
 			return nil
@@ -971,9 +983,11 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if !ok {
 			return errInvalidArg
 		}
-		s.PushScreen(confirmState(
-			fmt.Sprintf("Reset the chat template for %s?\n\nThe chat-scoped template will be deleted; the chat falls back to the global template.", promptFeatureLabel(feature)),
-			true, scope, feature))
+		description := fmt.Sprintf("Reset the chat template for %s?\n\nThe chat-scoped template will be deleted; the chat falls back to the global template.", promptFeatureLabel(feature))
+		if feature == decisionInstructions {
+			description = "Use the global decision instructions?\n\nThe chat's own instructions will be deleted."
+		}
+		s.PushScreen(confirmState(description, true, scope, feature))
 		s.Confirm = &PendingConfirm{Kind: ConfirmChatPrompt, ChatID: scope, Feature: feature}
 		s.MarkRerender()
 
@@ -987,9 +1001,11 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if !ok {
 			return errInvalidArg
 		}
-		s.PushScreen(confirmState(
-			fmt.Sprintf("Restore the builtin %s template?\n\nThe stored global template will be deleted; every chat using it sees the builtin.", promptFeatureLabel(feature)),
-			true, 0, feature))
+		description := fmt.Sprintf("Restore the built-in %s template?\n\nThe stored global template will be deleted; every chat using it sees the built-in one.", promptFeatureLabel(feature))
+		if feature == decisionInstructions {
+			description = "Reset the global decision instructions to none?\n\nChats with their own instructions keep them."
+		}
+		s.PushScreen(confirmState(description, true, 0, feature))
 		s.Confirm = &PendingConfirm{Kind: ConfirmGlobalPrompt, Feature: feature}
 		s.MarkRerender()
 
@@ -1567,15 +1583,31 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 		}
 		notice = "All overrides cleared — using global values."
 	case ConfirmChatPrompt:
+		if confirm.Feature == decisionInstructions {
+			if err := c.service.ClearChatOverride(ctx, confirm.ChatID, string(decisionInstructions), adminID); err != nil {
+				return err
+			}
+			notice = "Chat instructions removed — using the global ones."
+
+			break
+		}
 		if err := c.service.ResetChatPrompt(ctx, confirm.Feature, confirm.ChatID); err != nil {
 			return err
 		}
 		notice = "Chat template removed — using the global template."
 	case ConfirmGlobalPrompt:
+		if confirm.Feature == decisionInstructions {
+			if err := c.service.ClearGlobalSetting(ctx, string(decisionInstructions), adminID); err != nil {
+				return err
+			}
+			notice = "Decision instructions cleared."
+
+			break
+		}
 		if err := c.service.RestoreBuiltinGlobalPrompt(ctx, confirm.Feature); err != nil {
 			return err
 		}
-		notice = "Builtin template restored."
+		notice = "Built-in template restored."
 	case ConfirmGlobalProfile:
 		if !adminconfig.IsValidInteractionProfile(confirm.Profile) || confirm.Profile == adminconfig.ProfileNonInteractive {
 			return errInvalidArg
@@ -1750,13 +1782,14 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 		if strings.TrimSpace(in.Text) == "" {
 			return invalid(errors.New("the template must not be empty"))
 		}
-		if len(in.Text) > PromptBodyLimit {
-			return invalid(fmt.Errorf("the template exceeds %d bytes", PromptBodyLimit))
+		body := string(promptContent(p.Feature, []byte(in.Text)))
+		if limit := promptBodyLimit(p.Feature); len(body) > limit {
+			return invalid(fmt.Errorf("the template exceeds %d bytes", limit))
 		}
-		if err := c.service.ValidatePromptBody(p.Feature, in.Text); err != nil {
+		if err := c.validatePrompt(p.Feature, body); err != nil {
 			return invalid(err)
 		}
-		if err := c.service.SetPrompt(ctx, p.Feature, p.ScopeChatID, in.Text, adminID); err != nil {
+		if err := c.setPrompt(ctx, p.Feature, p.ScopeChatID, body, adminID); err != nil {
 			return err
 		}
 		s.dropPending()
@@ -1768,20 +1801,24 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 
 	case PendingDocumentUpload:
 		doc := in.Document
+		var content []byte
+		if doc != nil {
+			content = promptContent(p.Feature, doc.Content)
+		}
 		switch {
 		case doc == nil:
 			return invalid(errors.New("reply with a .txt or .md document"))
 		case !hasPromptFileExtension(doc.Filename):
 			return invalid(errors.New("only .txt and .md files are accepted"))
-		case doc.Oversized || len(doc.Content) > PromptBodyLimit:
-			return invalid(fmt.Errorf("the document exceeds %d bytes", PromptBodyLimit))
+		case doc.Oversized || len(content) > promptBodyLimit(p.Feature):
+			return invalid(fmt.Errorf("the document exceeds %d bytes", promptBodyLimit(p.Feature)))
 		case !utf8.Valid(doc.Content):
 			return invalid(errors.New("the document must be UTF-8 text"))
 		}
-		if err := c.service.ValidatePromptBody(p.Feature, string(doc.Content)); err != nil {
+		if err := c.validatePrompt(p.Feature, string(content)); err != nil {
 			return invalid(err)
 		}
-		if err := c.service.SetPrompt(ctx, p.Feature, p.ScopeChatID, string(doc.Content), adminID); err != nil {
+		if err := c.setPrompt(ctx, p.Feature, p.ScopeChatID, string(content), adminID); err != nil {
 			return err
 		}
 		s.dropPending()
@@ -2002,7 +2039,7 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 		screen = b.tools(data)
 
 	case ScreenPrompts:
-		overview, err := c.service.PromptOverview(ctx, state.ChatID)
+		overview, err := c.promptOverview(ctx, state.ChatID)
 		if err != nil {
 			return nil, err
 		}
@@ -2013,11 +2050,11 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 		})
 
 	case ScreenPromptDetail:
-		body, source, err := c.service.ActivePrompt(ctx, state.Feature, state.ChatID)
+		body, source, err := c.activePrompt(ctx, state.Feature, state.ChatID)
 		if err != nil {
 			return nil, err
 		}
-		overview, err := c.service.PromptOverview(ctx, state.ChatID)
+		overview, err := c.promptOverview(ctx, state.ChatID)
 		if err != nil {
 			return nil, err
 		}
@@ -2414,7 +2451,12 @@ func accessStatusLabel(policy adminconfig.AccessPolicy, allowlisted bool) string
 }
 
 func promptDocument(feature adminconfig.PromptFeature, body string) *DocumentPayload {
-	return &DocumentPayload{Filename: string(feature) + "_template.txt", Content: []byte(body)}
+	filename := string(feature) + "_template.txt"
+	if feature == decisionInstructions {
+		filename = string(feature) + ".txt"
+	}
+
+	return &DocumentPayload{Filename: filename, Content: []byte(body)}
 }
 
 // --- statistics screen helpers (#161) ---
@@ -2717,12 +2759,22 @@ func searchInputPrompt() string {
 }
 
 func promptTextInputPrompt(feature adminconfig.PromptFeature, scopeChatID int64) string {
+	if feature == decisionInstructions {
+		return AdminInputMarker + " — " + promptFeatureLabel(feature) + " (" + promptScopeLabel(scopeChatID) + ")\n\n" +
+			fmt.Sprintf("Send the new instructions as a reply to this message (at most %d bytes).", promptBodyLimit(feature))
+	}
+
 	return AdminInputMarker + " — " + promptFeatureLabel(feature) + " template (" + promptScopeLabel(scopeChatID) + ")\n\n" +
 		"Send the complete new template as a reply to this message. " +
 		"Tip: download the current template first and edit it; placeholders like {{.Language}} or {{.BotUsername}} stay intact."
 }
 
 func promptUploadPrompt(feature adminconfig.PromptFeature, scopeChatID int64) string {
+	if feature == decisionInstructions {
+		return AdminInputMarker + " — " + promptFeatureLabel(feature) + " upload (" + promptScopeLabel(scopeChatID) + ")\n\n" +
+			fmt.Sprintf("Reply to this message with a .txt or .md document (UTF-8, at most %d bytes).", promptBodyLimit(feature))
+	}
+
 	return AdminInputMarker + " — " + promptFeatureLabel(feature) + " template upload (" + promptScopeLabel(scopeChatID) + ")\n\n" +
 		"Reply to this message with a .txt or .md document (UTF-8, at most 32 KiB)."
 }

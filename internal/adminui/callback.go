@@ -245,6 +245,7 @@ var promptFeatureCodes = map[string]adminconfig.PromptFeature{
 	"ch": adminconfig.PromptFeatureChat,
 	"su": adminconfig.PromptFeatureSummarize,
 	"ir": adminconfig.PromptFeatureImageRecognition,
+	"di": decisionInstructions,
 }
 
 var promptCodeFeatures = func() map[adminconfig.PromptFeature]string {

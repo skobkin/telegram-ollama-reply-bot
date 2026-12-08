@@ -639,6 +639,7 @@ func (b screenBuilder) promptsMenu(data PromptsMenuData) *Screen {
 		adminconfig.PromptFeatureChat,
 		adminconfig.PromptFeatureSummarize,
 		adminconfig.PromptFeatureImageRecognition,
+		decisionInstructions,
 	} {
 		code, _ := PromptFeatureCode(feature)
 		rows = append(rows, ButtonRow{b.btn(promptFeatureLabel(feature), VerbPromptFeat, code)})
@@ -647,6 +648,9 @@ func (b screenBuilder) promptsMenu(data PromptsMenuData) *Screen {
 
 	return &Screen{Text: text.String(), Rows: rows}
 }
+
+// instructionsPreviewRunes bounds the instructions shown on their screen.
+const instructionsPreviewRunes = 300
 
 // PromptDetailData feeds one prompt's detail screen.
 type PromptDetailData struct {
@@ -674,7 +678,11 @@ func (b screenBuilder) promptDetail(data PromptDetailData) *Screen {
 	if data.ChatScope != 0 && data.Status.HasChatStored {
 		text.WriteString("Chat override stored.\n")
 	}
-	if data.Status.HasGlobalStored {
+	if data.Feature == decisionInstructions {
+		if data.ActiveBody != "" {
+			fmt.Fprintf(&text, "\n%s\n", truncateRunes(data.ActiveBody, instructionsPreviewRunes))
+		}
+	} else if data.Status.HasGlobalStored {
 		text.WriteString("Global template stored.\n")
 	}
 
@@ -683,7 +691,7 @@ func (b screenBuilder) promptDetail(data PromptDetailData) *Screen {
 		{b.btn("⬇️ Download active", VerbPromptDL, code)},
 	}
 	if data.HasBuiltin {
-		rows = append(rows, ButtonRow{b.btn("⬇️ Download builtin", VerbPromptBL, code)})
+		rows = append(rows, ButtonRow{b.btn("⬇️ Download built-in", VerbPromptBL, code)})
 	}
 	rows = append(rows,
 		ButtonRow{b.btn("✏️ Replace via text", VerbPromptText, code)},
@@ -692,10 +700,14 @@ func (b screenBuilder) promptDetail(data PromptDetailData) *Screen {
 
 	if data.ChatScope != 0 {
 		if data.Status.HasChatStored {
-			rows = append(rows, ButtonRow{b.danger("Reset to global", VerbPromptRstC, code)})
+			rows = append(rows, ButtonRow{b.danger("↺ Use global prompt", VerbPromptRstC, code)})
 		}
 	} else if data.Status.HasGlobalStored {
-		rows = append(rows, ButtonRow{b.danger("Restore builtin", VerbPromptRstG, code)})
+		label := "↺ Reset to built-in"
+		if data.Feature == decisionInstructions {
+			label = "↺ Reset to default (none)"
+		}
+		rows = append(rows, ButtonRow{b.danger(label, VerbPromptRstG, code)})
 	}
 
 	rows = append(rows, b.footerRow())
@@ -1043,6 +1055,8 @@ func promptFeatureLabel(feature adminconfig.PromptFeature) string {
 		return "Summarize"
 	case adminconfig.PromptFeatureImageRecognition:
 		return "Image recognition"
+	case decisionInstructions:
+		return "Decision instructions"
 	default:
 		return string(feature)
 	}
