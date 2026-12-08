@@ -152,6 +152,37 @@ func TestCloseWaitsForAnInFlightRender(t *testing.T) {
 	}
 }
 
+func TestCloseRemovesAPromptStillBeingSent(t *testing.T) {
+	h := newHarness(t)
+	menu := int(h.open(t))
+	h.tap(t, core.VerbGlobalSet)
+	seq := h.manager.Session(testAdmin).Seq
+
+	entered, release := h.api.armGate("sendMessage")
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		h.deliver(t, callbackUpdate(testAdmin, menu, core.EncodeAction(core.VerbString, seq, "lg")))
+	}()
+	waitEntered(t, entered)
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		h.deliver(t, callbackUpdate(testAdmin, menu, core.EncodeAction(core.VerbClose, seq)))
+	}()
+	h.waitFor(t, "session removal", func() bool { return h.manager.Session(testAdmin) == nil })
+
+	close(release)
+	<-asked
+	<-closed
+
+	prompt := int(h.api.lastSendMessageID())
+	if got := h.api.deletedMessageIDs(); !slices.Contains(got, prompt) || !slices.Contains(got, menu) {
+		t.Fatalf("deleted %v, want the menu %d and the prompt %d", got, menu, prompt)
+	}
+}
+
 func TestCloseDuringRecreationLeavesNoMenu(t *testing.T) {
 	h := newHarness(t)
 	menu := int(h.open(t))

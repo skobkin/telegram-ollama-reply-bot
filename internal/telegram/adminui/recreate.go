@@ -428,7 +428,7 @@ func (a *Adapter) resendMenu(ctx context.Context, adminID int64, render *core.Re
 	if !a.manager.AdoptMsgID(session, message.MessageID) {
 		// Closed or replaced mid-send: take the new menu back and leave the
 		// old one to whoever now owns it.
-		a.deleteOrphanedMenu(ctx, adminID, message.MessageID)
+		a.deleteOrphanedMessage(ctx, adminID, message.MessageID)
 
 		return nil
 	}

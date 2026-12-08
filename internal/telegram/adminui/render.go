@@ -51,7 +51,7 @@ func (a *Adapter) applyRender(ctx *th.Context, adminID int64, render *core.Rende
 			return err
 		}
 		if !a.manager.AdoptMsgID(session, message.MessageID) {
-			a.deleteOrphanedMenu(ctx, adminID, message.MessageID)
+			a.deleteOrphanedMessage(ctx, adminID, message.MessageID)
 		}
 
 		return nil
@@ -64,11 +64,11 @@ func (a *Adapter) applyRender(ctx *th.Context, adminID int64, render *core.Rende
 	}
 }
 
-// deleteOrphanedMenu removes a just-sent menu whose session was closed or
-// replaced while the send was in flight (best-effort).
-func (a *Adapter) deleteOrphanedMenu(ctx context.Context, adminID int64, msgID int) {
+// deleteOrphanedMessage removes a just-sent menu or prompt whose session was
+// closed or replaced while the send was in flight (best-effort).
+func (a *Adapter) deleteOrphanedMessage(ctx context.Context, adminID int64, msgID int) {
 	if err := a.api.DeleteMessage(ctx, &t.DeleteMessageParams{ChatID: tu.ID(adminID), MessageID: msgID}); err != nil {
-		a.logger.Debug("admin ui orphaned menu delete failed", "admin_id", adminID, "message_id", msgID,
+		a.logger.Debug("admin ui orphaned message delete failed", "admin_id", adminID, "message_id", msgID,
 			"error", safeerr.WrapTransport(errAdminMessageCleanup, err))
 	}
 }
@@ -126,6 +126,11 @@ func (a *Adapter) sendInputPrompt(ctx *th.Context, session *core.Session, adminI
 	}
 	if err := a.manager.SetPendingPromptMsgID(session, request.PendingID, message.MessageID); err != nil {
 		a.logger.Debug("admin ui input prompt not correlated", "admin_id", adminID, "error", err)
+		// The menu was closed while the prompt was in flight: take it back,
+		// as Close removes any waiting prompt.
+		if a.manager.Session(adminID) == nil {
+			a.deleteOrphanedMessage(ctx, adminID, message.MessageID)
+		}
 	}
 }
 
