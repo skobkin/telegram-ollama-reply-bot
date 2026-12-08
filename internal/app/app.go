@@ -33,7 +33,6 @@ import (
 	"telegram-ollama-reply-bot/internal/support/modelcaps"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/support/secretscrub"
-	"telegram-ollama-reply-bot/internal/systemone"
 	adminui "telegram-ollama-reply-bot/internal/telegram/adminui"
 	"telegram-ollama-reply-bot/internal/telegram/bot"
 	"telegram-ollama-reply-bot/internal/telegram/reactionavailability"
@@ -426,15 +425,9 @@ func Run(ctx context.Context) (runErr error) {
 
 	// System One decision backend: the client is shared by the admin UI model
 	// picker (and, later in the wiring, the interaction engine and decision
-	// tools). An empty endpoint yields an unconfigured client — picker
-	// discovery unavailable and decision features off, never a boot failure.
-	systemOneClient, err := systemone.New(systemone.Config{
-		BaseURL:          cfg.SystemOne.BaseURL,
-		APIKey:           cfg.SystemOne.APIKey,
-		Timeout:          cfg.SystemOne.Timeout,
-		MaxResponseBytes: cfg.SystemOne.MaxResponseBytes,
-		InputBudgetBytes: cfg.SystemOne.InputBudgetBytes,
-	}, logManager.Logger("systemone"))
+	// tools). Without its own endpoint it uses the main LLM connector, and
+	// stays idle until a decision model is selected.
+	systemOneClient, err := newSystemOneClient(cfg, logManager.Logger("systemone"))
 	if err != nil {
 		logger.Error("failed to initialize system one client", "error", err)
 		sentry.CaptureException(err)

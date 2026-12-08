@@ -412,11 +412,12 @@ type ImageOpenAICompatConfig struct {
 
 // SystemOneConfig is the SYSTEMONE__* section: the connection to the System
 // One decision backend (the Jev protocol, POST /v1/systemone as served by
-// llama.cpp ≥ b11361 or llama-swap ≥ v262). Empty BaseURL means the whole
-// System One feature is unconfigured: the interaction decision engine stays
-// NoOp, decision tools are never advertised, and no decision request is ever
-// sent. The endpoint is deployment configuration on purpose — runtime model
-// selection lives in SQLite, but endpoint URLs and credentials never do.
+// llama.cpp ≥ b11361 or llama-swap ≥ v262). Empty BaseURL means the main LLM
+// connector (llm.backends.openai_compat) also serves decisions, with its
+// token. Either way the interaction decision engine stays NoOp, decision tools
+// are never advertised, and no decision request is sent until a decision model
+// is selected. The endpoint is deployment configuration on purpose — runtime
+// model selection lives in SQLite, but endpoint URLs and credentials never do.
 type SystemOneConfig struct {
 	// BaseURL is the decision API base, e.g. http://llama-swap.internal:8080/v1.
 	// The client appends /systemone and /models, adding /v1 first only when the
