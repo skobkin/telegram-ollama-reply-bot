@@ -105,7 +105,39 @@ type ScreenState struct {
 	// set card.
 	StickerSets []string
 	StickerSet  string
-	Notice      string
+	// Notice is a one-off message above the screen; NoticeKind picks its mark.
+	Notice     string
+	NoticeKind NoticeKind
+}
+
+// NoticeKind classifies a screen notice.
+type NoticeKind int
+
+const (
+	// NoticeInfo reports something that needs no action.
+	NoticeInfo NoticeKind = iota
+	// NoticeSuccess confirms a completed change.
+	NoticeSuccess
+	// NoticeWarning reports a failure or something to check.
+	NoticeWarning
+)
+
+func (k NoticeKind) mark() string {
+	switch k {
+	case NoticeSuccess:
+		return "✅ "
+	case NoticeWarning:
+		return "⚠️ "
+	case NoticeInfo:
+	}
+
+	return "ℹ️ "
+}
+
+// setNotice attaches a notice to the current screen (call under the session
+// lock, inside Apply).
+func (s *Session) setNotice(kind NoticeKind, text string) {
+	s.Screen.Notice, s.Screen.NoticeKind = text, kind
 }
 
 // PendingKind enumerates awaited admin inputs.

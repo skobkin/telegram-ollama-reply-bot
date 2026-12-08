@@ -469,7 +469,7 @@ func (c *Controller) Cancel(ctx context.Context, adminID int64) (Outcome, error)
 		}
 		s.dropPending()
 		s.Confirm = nil
-		s.Screen.Notice = "Cancelled."
+		s.setNotice(NoticeInfo, "Cancelled.")
 		s.MarkRerender()
 
 		return nil
@@ -520,11 +520,11 @@ func (c *Controller) HandleCallback(ctx context.Context, adminID int64, msgID in
 		errors.Is(err, ErrDetached), errors.Is(err, ErrMsgMismatch):
 		return Outcome{Answer: AnswerMenuGone}, nil
 	case errors.Is(err, ErrSeqStale):
-		return c.notice(ctx, adminID, noticeMenuUpdated), nil
+		return c.notice(ctx, adminID, NoticeInfo, noticeMenuUpdated), nil
 	case errors.Is(err, errInvalidArg):
 		return Outcome{Answer: AnswerUnknown}, nil
 	default:
-		return c.notice(ctx, adminID, "Failed: "+err.Error()), nil
+		return c.notice(ctx, adminID, NoticeWarning, "Failed: "+err.Error()), nil
 	}
 }
 
@@ -642,9 +642,9 @@ func (c *Controller) CompleteChatAdd(ctx context.Context, adminID int64, entry a
 		s.dropPending() // the pending is consumed; dropPending keeps the discipline uniform
 		s.PushScreen(ScreenState{Kind: ScreenChatCard, ChatID: entry.ChatID})
 		if verified {
-			s.Screen.Notice = "Added to allowlist."
+			s.setNotice(NoticeSuccess, "Added to allowlist.")
 		} else {
-			s.Screen.Notice = "Added manually (unverified)."
+			s.setNotice(NoticeWarning, "Added manually (unverified).")
 		}
 		s.MarkRerender()
 
@@ -666,9 +666,9 @@ func (c *Controller) CompleteChatAdd(ctx context.Context, adminID int64, entry a
 
 // notice commits a notice-only re-render of the current screen (stale
 // callbacks, operation failures).
-func (c *Controller) notice(ctx context.Context, adminID int64, text string) Outcome {
+func (c *Controller) notice(ctx context.Context, adminID int64, kind NoticeKind, text string) Outcome {
 	result, err := c.manager.Apply(adminID, 0, func(s *Session) error {
-		s.Screen.Notice = text
+		s.setNotice(kind, text)
 		s.MarkRerender()
 
 		return nil
@@ -810,7 +810,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err := c.service.ClearChatOverride(ctx, scope, name, adminID); err != nil {
 			return err
 		}
-		s.Screen.Notice = "Override cleared — using the global value."
+		s.setNotice(NoticeSuccess, "Override cleared — using the global value.")
 		s.MarkRerender()
 
 		return nil
@@ -868,7 +868,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		}
 		body, has := c.service.BuiltinPrompt(feature)
 		if !has {
-			s.Screen.Notice = "No builtin template registered."
+			s.setNotice(NoticeWarning, "No builtin template registered.")
 			s.MarkRerender()
 
 			return nil
@@ -976,7 +976,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err := c.service.SetAllowlist(ctx, chatID, true, adminID); err != nil {
 			return err
 		}
-		s.Screen.Notice = "Added to allowlist."
+		s.setNotice(NoticeSuccess, "Added to allowlist.")
 		s.MarkRerender()
 
 		return nil
@@ -1012,7 +1012,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 			return err
 		}
 		if policy == current {
-			s.Screen.Notice = "Policy " + string(policy) + " is already active."
+			s.setNotice(NoticeInfo, "Policy "+string(policy)+" is already active.")
 			s.MarkRerender()
 
 			return nil
@@ -1074,7 +1074,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		}
 		s.Confirm = nil
 		s.PopScreen()
-		s.Screen.Notice = "Cancelled."
+		s.setNotice(NoticeInfo, "Cancelled.")
 		s.MarkRerender()
 
 		return nil
@@ -1235,13 +1235,13 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		}
 		switch name {
 		case "systemone_model":
-			s.Screen.Notice = "Global default model cleared — chats with explicit overrides keep theirs."
+			s.setNotice(NoticeSuccess, "Global default model cleared — chats with explicit overrides keep theirs.")
 		case "decision_instructions":
-			s.Screen.Notice = "Decision instructions cleared."
+			s.setNotice(NoticeSuccess, "Decision instructions cleared.")
 		case "image_generation_model":
-			s.Screen.Notice = "Image generation model cleared."
+			s.setNotice(NoticeSuccess, "Image generation model cleared.")
 		default:
-			s.Screen.Notice = "Reset to the environment route default."
+			s.setNotice(NoticeSuccess, "Reset to the environment route default.")
 		}
 		s.MarkRerender()
 
@@ -1261,7 +1261,7 @@ func (c *Controller) handleModelList(ctx context.Context, s *Session) error {
 	}
 	discovery := c.discoveryFor(s.Screen.Field)
 	if discovery == nil {
-		s.Screen.Notice = "No backend list available for this field — enter the model ID manually."
+		s.setNotice(NoticeWarning, "No backend list available for this field — enter the model ID manually.")
 		s.MarkRerender()
 
 		return nil
@@ -1269,13 +1269,13 @@ func (c *Controller) handleModelList(ctx context.Context, s *Session) error {
 
 	models, err := discovery.ListModels(ctx)
 	if err != nil {
-		s.Screen.Notice = "Backend model list is unavailable — enter the model ID manually."
+		s.setNotice(NoticeWarning, "Backend model list is unavailable — enter the model ID manually.")
 		s.MarkRerender()
 
 		return nil //nolint:nilerr // the notice on the re-rendered editor is the handled outcome
 	}
 	if len(models) == 0 {
-		s.Screen.Notice = "The backend lists no suitable models — enter the model ID manually."
+		s.setNotice(NoticeWarning, "The backend lists no suitable models — enter the model ID manually.")
 		s.MarkRerender()
 
 		return nil
@@ -1321,7 +1321,7 @@ func (c *Controller) handleModelPick(ctx context.Context, adminID int64, s *Sess
 		return err
 	}
 
-	s.Screen.Notice = "Saved."
+	s.setNotice(NoticeSuccess, "Saved.")
 	s.MarkRerender()
 
 	return nil
@@ -1449,7 +1449,7 @@ func (c *Controller) handleValueVerb(ctx context.Context, adminID int64, s *Sess
 		return err
 	}
 
-	s.Screen.Notice = "Saved."
+	s.setNotice(NoticeSuccess, "Saved.")
 	s.MarkRerender()
 
 	return nil
@@ -1478,7 +1478,7 @@ func (c *Controller) beginGlobalProfileConfirmation(ctx context.Context, s *Sess
 func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Session) error {
 	confirm := s.Confirm
 	if confirm == nil {
-		s.Screen.Notice = "Nothing to confirm."
+		s.setNotice(NoticeInfo, "Nothing to confirm.")
 		s.MarkRerender()
 
 		return nil
@@ -1562,7 +1562,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 	if afterPop != nil {
 		afterPop()
 	}
-	s.Screen.Notice = notice
+	s.setNotice(NoticeSuccess, notice)
 	s.MarkRerender()
 
 	return nil
@@ -1585,7 +1585,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 
 	if p.Expired(now) {
 		s.dropPending()
-		s.Screen.Notice = "Input request expired."
+		s.setNotice(NoticeWarning, "Input request expired.")
 		s.MarkRerender()
 		fx.message = &TextMessage{Text: msgInputInactive}
 
@@ -1612,7 +1612,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 
 		if p.Attempts >= MaxInputAttempts {
 			s.dropPending()
-			s.Screen.Notice = "Input cancelled after too many invalid attempts."
+			s.setNotice(NoticeWarning, "Input cancelled after too many invalid attempts.")
 			s.MarkRerender()
 			fx.message = &TextMessage{Text: fmt.Sprintf("Input cancelled after %d invalid attempts: %v", MaxInputAttempts, err)}
 
@@ -1660,7 +1660,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 			return err
 		}
 		s.dropPending()
-		s.Screen.Notice = "Saved."
+		s.setNotice(NoticeSuccess, "Saved.")
 		s.MarkRerender()
 		deletePromptAndReply()
 
@@ -1709,7 +1709,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 			return err
 		}
 		s.dropPending()
-		s.Screen.Notice = "Template saved."
+		s.setNotice(NoticeSuccess, "Template saved.")
 		s.MarkRerender()
 		deletePromptAndReply()
 
@@ -1734,7 +1734,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 			return err
 		}
 		s.dropPending()
-		s.Screen.Notice = "Template saved."
+		s.setNotice(NoticeSuccess, "Template saved.")
 		s.MarkRerender()
 		deletePromptAndReply()
 
@@ -1747,7 +1747,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 		}
 		s.dropPending()
 		c.refreshStickerSets(s)
-		s.Screen.Notice = notice
+		s.setNotice(NoticeSuccess, notice)
 		s.MarkRerender()
 		deletePromptAndReply()
 		fx.document = document
@@ -1767,7 +1767,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 		}
 		s.dropPending()
 		c.refreshStickerSets(s)
-		s.Screen.Notice = stickerArchivePreparingNotice(name)
+		s.setNotice(NoticeInfo, stickerArchivePreparingNotice(name))
 		s.MarkRerender()
 		deletePromptAndReply()
 		fx.archive = &StickerArchiveJob{Set: name}
@@ -2085,7 +2085,7 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 	}
 
 	if state.Notice != "" {
-		screen.Text = "⚠️ " + state.Notice + "\n\n" + screen.Text
+		screen.Text = state.NoticeKind.mark() + state.Notice + "\n\n" + screen.Text
 	}
 
 	return screen, nil

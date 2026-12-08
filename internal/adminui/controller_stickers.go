@@ -189,13 +189,13 @@ func (c *Controller) handleStickerVerb(ctx context.Context, s *Session, action A
 		}
 		filename, data, err := c.opts.Stickers.Export(ctx, s.Screen.StickerSet)
 		if err != nil {
-			s.Screen.Notice = stickerFailureText(err)
+			s.setNotice(NoticeWarning, stickerFailureText(err))
 			s.MarkRerender()
 
 			return nil
 		}
 		fx.document = &DocumentPayload{Filename: filename, Content: data}
-		s.Screen.Notice = "Template sent below. Edit it, then use Import YAML."
+		s.setNotice(NoticeInfo, "Template sent below. Edit it, then use Import YAML.")
 		s.MarkRerender()
 
 		return nil
@@ -216,7 +216,7 @@ func (c *Controller) handleStickerVerb(ctx context.Context, s *Session, action A
 		}
 		// Only the quick part runs under the session lock: the download and
 		// packaging happen afterwards, in RunStickerArchive.
-		s.Screen.Notice = stickerArchivePreparingNotice(s.Screen.StickerSet)
+		s.setNotice(NoticeInfo, stickerArchivePreparingNotice(s.Screen.StickerSet))
 		s.MarkRerender()
 		fx.archive = &StickerArchiveJob{Set: s.Screen.StickerSet}
 
@@ -238,21 +238,21 @@ func (c *Controller) handleStickerVerb(ctx context.Context, s *Session, action A
 		}
 		set, ok := c.stickerSetSummary(s.Screen.StickerSet)
 		if !ok {
-			s.Screen.Notice = stickerFailureText(stickers.ErrUnknownSet)
+			s.setNotice(NoticeWarning, stickerFailureText(stickers.ErrUnknownSet))
 			s.MarkRerender()
 
 			return nil
 		}
 		if err := c.opts.Stickers.SetEnabled(ctx, set.Name, !set.Enabled); err != nil {
-			s.Screen.Notice = stickerFailureText(err)
+			s.setNotice(NoticeWarning, stickerFailureText(err))
 			s.MarkRerender()
 
 			return nil
 		}
 		if set.Enabled {
-			s.Screen.Notice = "Set disabled — its stickers are hidden from the model."
+			s.setNotice(NoticeSuccess, "Set disabled — its stickers are hidden from the model.")
 		} else {
-			s.Screen.Notice = "Set enabled."
+			s.setNotice(NoticeSuccess, "Set enabled.")
 		}
 		s.MarkRerender()
 
@@ -264,7 +264,7 @@ func (c *Controller) handleStickerVerb(ctx context.Context, s *Session, action A
 		}
 		name := s.Screen.StickerSet
 		if _, ok := c.stickerSetSummary(name); !ok {
-			s.Screen.Notice = stickerFailureText(stickers.ErrUnknownSet)
+			s.setNotice(NoticeWarning, stickerFailureText(stickers.ErrUnknownSet))
 			s.MarkRerender()
 
 			return nil

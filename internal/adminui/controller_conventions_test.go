@@ -2,6 +2,7 @@ package adminui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,39 @@ func TestModelPickerPageNumberIsTextNotAButton(t *testing.T) {
 	if !strings.Contains(buttons, "Next ›") {
 		t.Fatalf("pagination must use ‹ Prev / Next ›:\n%s", buttons)
 	}
+}
+
+func TestNoticesCarryTheirKind(t *testing.T) {
+	c, _ := newTestController(t, WithModelDiscovery(failingModels{}, nil, nil))
+	session := mustOpen(t, c)
+	tap(t, c, session, VerbGlobalSet)
+	tap(t, c, session, VerbField, "im")
+
+	outcome := tap(t, c, session, VerbValue, "im", "disabled")
+	if !strings.HasPrefix(outcome.Render.Built.Text, "✅ Saved.\n") {
+		t.Fatalf("a saved value is a success notice: %q", outcome.Render.Built.Text)
+	}
+
+	stale, err := c.HandleCallback(context.Background(), testAdminID, 100, EncodeAction(VerbHome, session.Seq+100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stale.Render.Built.Text, "ℹ️ Menu updated.\n") {
+		t.Fatalf("a stale press is information: %q", stale.Render.Built.Text)
+	}
+
+	tap(t, c, session, VerbBack)
+	tap(t, c, session, VerbField, "cm")
+	outcome = tap(t, c, session, VerbModelList, "cm")
+	if !strings.HasPrefix(outcome.Render.Built.Text, "⚠️ Backend model list is unavailable") {
+		t.Fatalf("a failure is a warning: %q", outcome.Render.Built.Text)
+	}
+}
+
+type failingModels struct{}
+
+func (failingModels) ListModels(context.Context) ([]string, error) {
+	return nil, errors.New("backend down")
 }
 
 type staticModels []string
