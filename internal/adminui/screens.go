@@ -142,7 +142,13 @@ func (b screenBuilder) catalog(data CatalogData) *Screen {
 			truncateRunes(ChatEntryName(chat), 32), chatTypeShort(chat.ChatType), chat.ChatID)
 	}
 
-	rows := make([]ButtonRow, 0, 7)
+	rows := make([]ButtonRow, 0, 8)
+
+	// The global scope heads the list for quick access; search results hold
+	// chats only.
+	if data.Search == "" {
+		rows = append(rows, ButtonRow{b.btn("🌍 Global", VerbGlobalSet)})
+	}
 
 	// Two chat buttons per row.
 	for i := 0; i < len(data.Page.Entries); i += 2 {
@@ -166,7 +172,7 @@ func (b screenBuilder) catalog(data CatalogData) *Screen {
 	rows = append(rows, nav)
 
 	rows = append(rows,
-		ButtonRow{b.btn("🔍 Search", VerbCatalog, "s"), b.btn("➕ Add chat", VerbCatalog, "a")},
+		ButtonRow{b.btn("🔍 Search", VerbCatalog, "s")},
 		b.footerRow(),
 	)
 
@@ -192,7 +198,7 @@ func (b screenBuilder) promptsMenu(data PromptsMenuData) *Screen {
 	}
 
 	for _, status := range data.Overview {
-		line := fmt.Sprintf("• %s — effective: %s", promptFeatureLabel(status.Feature), status.Effective)
+		line := fmt.Sprintf("• %s — effective: %s", promptFeatureLabel(status.Feature), promptSourceLabel(status.Effective))
 		if data.ChatScope != 0 && status.HasChatStored {
 			line += " [chat override]"
 		}
@@ -238,7 +244,7 @@ func (b screenBuilder) promptDetail(data PromptDetailData) *Screen {
 		scope = "chat " + truncateRunes(data.ChatName, 40)
 	}
 	fmt.Fprintf(&text, "📝 Prompt: %s — %s\n\n", promptFeatureLabel(data.Feature), scope)
-	fmt.Fprintf(&text, "Effective source: %s\n", data.ActiveSource)
+	fmt.Fprintf(&text, "Effective source: %s\n", promptSourceLabel(data.ActiveSource))
 	fmt.Fprintf(&text, "Active body: %d chars\n", len(data.ActiveBody))
 	if data.ChatScope != 0 && data.Status.HasChatStored {
 		text.WriteString("Chat override stored.\n")
@@ -315,12 +321,14 @@ func (b screenBuilder) access(data AccessData) *Screen {
 	}
 
 	rows := make([]ButtonRow, 0, 8)
-	for i := 0; i < len(data.Entries); i += 2 {
-		row := ButtonRow{b.danger("✕ "+strconv.FormatInt(data.Entries[i].ChatID, 10), VerbAllowRem, strconv.FormatInt(data.Entries[i].ChatID, 10))}
-		if i+1 < len(data.Entries) {
-			row = append(row, b.danger("✕ "+strconv.FormatInt(data.Entries[i+1].ChatID, 10), VerbAllowRem, strconv.FormatInt(data.Entries[i+1].ChatID, 10)))
+	for _, entry := range data.Entries {
+		// One per row, so the name and the ID both stay readable.
+		id := strconv.FormatInt(entry.ChatID, 10)
+		label := id
+		if name := allowlistEntryName(entry); name != id {
+			label = truncateRunes(name, 28) + " (" + id + ")"
 		}
-		rows = append(rows, row)
+		rows = append(rows, ButtonRow{b.danger("✕ "+label, VerbAllowRem, id)})
 	}
 
 	if data.Pages > 1 {
@@ -496,11 +504,7 @@ func (b screenBuilder) statsScope(data StatsScopeData) *Screen {
 		fmt.Fprintf(&text, "Showing %d of %d chats (page %d/%d)\n\n", len(data.Chats), data.Total, data.Page, data.Pages)
 	}
 
-	globalLabel := "⌂ Global"
-	if data.Current == 0 {
-		globalLabel = "✓ Global"
-	}
-	rows := []ButtonRow{{b.btn(globalLabel, VerbStatsScopeSet, "g")}}
+	rows := []ButtonRow{{b.btn(boolMark(data.Current == 0)+" Global", VerbStatsScopeSet, "g")}}
 	for i := 0; i < len(data.Chats); i += 2 {
 		row := ButtonRow{b.statsScopeChatButton(data.Chats[i], data.Current)}
 		if i+1 < len(data.Chats) {
@@ -526,10 +530,7 @@ func (b screenBuilder) statsScope(data StatsScopeData) *Screen {
 }
 
 func (b screenBuilder) statsScopeChatButton(chat adminconfig.ChatCatalogEntry, current int64) Button {
-	label := truncateRunes(ChatEntryName(chat), 22)
-	if chat.ChatID == current {
-		label = "✓ " + label
-	}
+	label := boolMark(chat.ChatID == current) + " " + truncateRunes(ChatEntryName(chat), 22)
 
 	return b.btn(label, VerbStatsScopeSet, strconv.FormatInt(chat.ChatID, 10))
 }
@@ -610,6 +611,14 @@ func filterToggleLabel(current, target adminconfig.ChatFilter) string {
 	}
 
 	return "○ " + label
+}
+
+func promptSourceLabel(source adminconfig.PromptSource) string {
+	if source == adminconfig.PromptSourceBuiltin {
+		return "built-in"
+	}
+
+	return string(source)
 }
 
 func promptFeatureLabel(feature adminconfig.PromptFeature) string {

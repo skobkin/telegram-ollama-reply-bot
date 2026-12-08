@@ -37,11 +37,11 @@ const (
 	VerbPromptFeat = "pf"    // args: <ch|su|ir> → prompt detail
 	VerbPromptView = "pv"    // args: <feat> → view active prompt body
 	VerbPromptDL   = "pd"    // args: <feat> → download active prompt
-	VerbPromptBL   = "pb"    // args: <feat> → download builtin prompt
+	VerbPromptBL   = "pb"    // args: <feat> → download built-in prompt
 	VerbPromptText = "pt"    // args: <feat> → replace via text input
 	VerbPromptUp   = "pu"    // args: <feat> → upload document
 	VerbPromptRstC = "prc"   // args: <feat> → reset chat prompt (confirm)
-	VerbPromptRstG = "pbg"   // args: <feat> → restore builtin global (confirm)
+	VerbPromptRstG = "pbg"   // args: <feat> → restore built-in global (confirm)
 	VerbAccess     = "ac"    // [args: <page>] → access screen
 	VerbAllowAdd   = "aw"    // args: <chat_id> → allowlist add
 	VerbAllowRem   = "ar"    // args: <chat_id> → allowlist remove (confirm)

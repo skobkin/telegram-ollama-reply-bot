@@ -237,10 +237,10 @@ func TestStatisticsScopePickerAndChatScope(t *testing.T) {
 		t.Fatalf("scope tap must open the picker: %+v", outcome.Render)
 	}
 	picker := outcome.Render.Built
-	if !hasButtonLabel(picker, "Group Foo") || !hasButtonLabel(picker, "Second Chat") {
+	if !hasButtonLabel(picker, "○ Group Foo") || !hasButtonLabel(picker, "○ Second Chat") {
 		t.Fatalf("picker must list catalog chats:\n%s", picker.Text)
 	}
-	if !hasButtonLabel(picker, "✓ Global") {
+	if !hasButtonLabel(picker, "● Global") {
 		t.Fatalf("picker must mark the current global scope")
 	}
 
@@ -260,7 +260,7 @@ func TestStatisticsScopePickerAndChatScope(t *testing.T) {
 	// Reopen the picker: the selection is marked; going global restores the
 	// whole dataset.
 	outcome = tap(t, c, session, VerbStatsScope)
-	if !hasButtonLabel(outcome.Render.Built, "✓ Group Foo") {
+	if !hasButtonLabel(outcome.Render.Built, "● Group Foo") {
 		t.Fatalf("picker must mark the active chat")
 	}
 	outcome = tap(t, c, session, VerbStatsScopeSet, "g")
