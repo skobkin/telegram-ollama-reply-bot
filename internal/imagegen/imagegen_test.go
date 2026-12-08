@@ -280,10 +280,6 @@ func TestNewFromConfigRejectsBadConfiguration(t *testing.T) {
 			Backend:      config.ImageGenerationBackendOpenAICompat,
 			OpenAICompat: config.ImageGenerationOpenAICompatConfig{APIToken: testToken},
 		},
-		"missing token": {
-			Backend:      config.ImageGenerationBackendOpenAICompat,
-			OpenAICompat: config.ImageGenerationOpenAICompatConfig{BaseURL: "https://images.example/v1"},
-		},
 	}
 
 	for name, cfg := range cases {

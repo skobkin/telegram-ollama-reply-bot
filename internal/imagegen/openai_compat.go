@@ -97,7 +97,8 @@ func (b *OpenAICompat) OmitResponseFormat() *OpenAICompat {
 // NewOpenAICompat builds the backend. baseURL is the OpenAI-style base
 // including the version segment (for example https://api.minimax.io/v1); the
 // images path is appended. maxImageBytes bounds the accepted response; zero
-// or negative falls back to a conservative default.
+// or negative falls back to a conservative default. An empty apiToken sends no
+// Authorization header, for an endpoint that takes none.
 func NewOpenAICompat(baseURL, apiToken string, client Doer, maxImageBytes int64, logger *slog.Logger) (*OpenAICompat, error) {
 	trimmed := strings.TrimSpace(baseURL)
 
@@ -109,9 +110,6 @@ func NewOpenAICompat(baseURL, apiToken string, client Doer, maxImageBytes int64,
 	case "http", "https":
 	default:
 		return nil, fmt.Errorf("%w: base url scheme must be http or https: %s", ErrMisconfigured, urlredact.RedactOne(trimmed))
-	}
-	if strings.TrimSpace(apiToken) == "" {
-		return nil, fmt.Errorf("%w: api token is required", ErrMisconfigured)
 	}
 	if client == nil {
 		return nil, fmt.Errorf("%w: http client is required", ErrMisconfigured)
@@ -171,7 +169,9 @@ func (b *OpenAICompat) Generate(ctx context.Context, req Request) (Image, error)
 		return Image{}, provider.NewError(b.Name(), provider.ErrorKindMisconfigured)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+b.token)
+	if strings.TrimSpace(b.token) != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+b.token)
+	}
 
 	resp, err := b.client.Do(httpReq)
 	if err != nil {

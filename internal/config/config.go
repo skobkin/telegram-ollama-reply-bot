@@ -495,8 +495,9 @@ const ImageGenerationBackendOpenAICompat = "openai_compat"
 // stay here.
 //
 // Image generation is deliberately not an LLM feature route: it has its own
-// endpoint and credentials, never inherited from LLM__BACKENDS__*, and future
-// backends need not be LLMs at all.
+// endpoint and credentials, and future backends need not be LLMs at all. The
+// openai_compat backend with neither a URL nor a token set uses the main
+// connector (llm.backends.openai_compat) instead; Load fills the values in.
 type ImageGenerationConfig struct {
 	// Backend selects the implementation: "" (disabled) or "openai_compat".
 	Backend      string                            `koanf:"backend"`
@@ -516,11 +517,11 @@ type ImageGenerationConfig struct {
 	ChatCooldown time.Duration `koanf:"chat_cooldown"`
 }
 
-// ImageGenerationOpenAICompatConfig is the dedicated OpenAI-compatible
-// images endpoint. BaseURL is the OpenAI-style base including the version
-// segment (for example https://api.minimax.io/v1). Both fields are required
-// once the backend is selected: credentials are never inherited from the
-// conversational backend, so they cannot reach an unspecified destination.
+// ImageGenerationOpenAICompatConfig is the OpenAI-compatible images endpoint.
+// BaseURL is the OpenAI-style base including the version segment (for example
+// https://api.minimax.io/v1). A dedicated endpoint needs both fields; leaving
+// both empty uses the main connector's pair. They are never mixed, so a
+// credential cannot reach a destination it was not configured for.
 type ImageGenerationOpenAICompatConfig struct {
 	BaseURL  string `koanf:"base_url"`
 	APIToken string `koanf:"api_token"`
@@ -531,6 +532,37 @@ type ImageGenerationOpenAICompatConfig struct {
 
 // Enabled reports whether a generation backend is selected.
 func (c ImageGenerationConfig) Enabled() bool { return c.Backend != "" }
+
+// usesMainConnector reports an openai_compat backend without any connection of
+// its own.
+func (c ImageGenerationConfig) usesMainConnector() bool {
+	return c.Backend == ImageGenerationBackendOpenAICompat &&
+		c.OpenAICompat.BaseURL == "" && c.OpenAICompat.APIToken == ""
+}
+
+// inheritImageGenerationConnector fills the main connector into an image
+// generation backend that has none of its own.
+func (c *Config) inheritImageGenerationConnector() error {
+	if !c.ImageGeneration.usesMainConnector() {
+		return nil
+	}
+
+	baseURL := strings.TrimSpace(c.LLM.Backends.OpenAICompat.BaseURL)
+	if baseURL == "" {
+		return fmt.Errorf(
+			"image_generation has no endpoint: set image_generation.openai_compat.{base_url,api_token} or llm.backends.openai_compat.base_url (env IMAGE_GENERATION__OPENAI_COMPAT__* or LLM__BACKENDS__OPENAI_COMPAT__BASE_URL)",
+		)
+	}
+
+	if err := validateHTTPSEndpoint("image_generation endpoint from llm.backends.openai_compat.base_url", baseURL); err != nil {
+		return err
+	}
+
+	c.ImageGeneration.OpenAICompat.BaseURL = baseURL
+	c.ImageGeneration.OpenAICompat.APIToken = c.LLM.Backends.OpenAICompat.APIToken
+
+	return nil
+}
 
 // Validate checks the image generation section so a mistyped value refuses
 // the boot instead of misbehaving at request time. Limits are always checked;
@@ -576,17 +608,19 @@ func (c ImageGenerationConfig) Validate() error {
 		)
 	}
 
+	if c.usesMainConnector() {
+		return nil
+	}
+
 	if c.OpenAICompat.BaseURL == "" {
 		return fmt.Errorf(
-			"image_generation.openai_compat.base_url is required when the backend is %s (env IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL); it is not inherited from llm.backends.openai_compat",
-			ImageGenerationBackendOpenAICompat,
+			"image_generation.openai_compat.base_url is required with an api_token (env IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL); leave both empty to use llm.backends.openai_compat",
 		)
 	}
 
 	if c.OpenAICompat.APIToken == "" {
 		return fmt.Errorf(
-			"image_generation.openai_compat.api_token is required when the backend is %s (env IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN); it is not inherited from llm.backends.openai_compat.api_token",
-			ImageGenerationBackendOpenAICompat,
+			"image_generation.openai_compat.api_token is required with a base_url (env IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN); the llm.backends.openai_compat token is not sent to another endpoint",
 		)
 	}
 
@@ -738,6 +772,10 @@ func Load() (*Config, error) {
 	}
 
 	if err := cfg.ImageGeneration.Validate(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	if err := cfg.inheritImageGenerationConnector(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 

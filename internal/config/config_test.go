@@ -1752,6 +1752,42 @@ func TestLoadRejectsInvalidImageGenerationConfig(t *testing.T) {
 	}
 }
 
+func TestLoadImageGenerationInheritsMainConnector(t *testing.T) {
+	for name, token := range map[string]string{"with token": "main-token", "without token": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
+			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://llama-swap.internal:8080/v1")
+			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", token)
+			t.Setenv("IMAGE_GENERATION__BACKEND", "openai_compat")
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+
+			got := cfg.ImageGeneration.OpenAICompat
+			if got.BaseURL != "http://llama-swap.internal:8080/v1" || got.APIToken != token {
+				t.Fatalf("expected the main connector, got url %q token %q", got.BaseURL, got.APIToken)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsImageGenerationWithoutAnyConnector(t *testing.T) {
+	for name, mainURL := range map[string]string{"no main url": "", "unusable main url": "ftp://llm.internal"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
+			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", mainURL)
+			t.Setenv("IMAGE_GENERATION__BACKEND", "openai_compat")
+
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "image_generation") {
+				t.Fatalf("expected an image generation error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestImageGenerationDisabledIgnoresUnusedEndpointSettings(t *testing.T) {
 	// A disabled feature demands nothing: leftover endpoint values without a
 	// selected backend must not refuse the boot.

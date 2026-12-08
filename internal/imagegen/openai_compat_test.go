@@ -418,7 +418,6 @@ func TestNewOpenAICompatValidatesConfiguration(t *testing.T) {
 		{"empty url", "", testToken, http.DefaultClient},
 		{"no host", "https://", testToken, http.DefaultClient},
 		{"unsupported scheme", "ftp://images.example/v1", testToken, http.DefaultClient},
-		{"blank token", "https://images.example/v1", "  ", http.DefaultClient},
 		{"nil client", "https://images.example/v1", testToken, nil},
 	}
 
@@ -432,6 +431,24 @@ func TestNewOpenAICompatValidatesConfiguration(t *testing.T) {
 				t.Fatalf("configuration error leaked the token: %v", err)
 			}
 		})
+	}
+}
+
+// An endpoint inherited from a conversational backend without authentication
+// has no token. Config validation requires one for a dedicated endpoint.
+func TestOpenAICompatWithoutTokenSendsNoAuthorization(t *testing.T) {
+	fake := newFakeImagesServer(t, http.StatusOK, `{}`)
+
+	backend, err := NewOpenAICompat(fake.server.URL+"/v1", "", http.DefaultClient, 0, nil)
+	if err != nil {
+		t.Fatalf("new backend: %v", err)
+	}
+
+	// The empty reply is an error; only the request matters here.
+	_, _ = backend.Generate(context.Background(), Request{Model: "m", Prompt: "p", Aspect: AspectSquare})
+
+	if got := fake.only(t).auth; got != "" {
+		t.Fatalf("expected no Authorization header, got %q", got)
 	}
 }
 
