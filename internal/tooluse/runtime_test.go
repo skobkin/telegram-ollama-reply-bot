@@ -291,7 +291,7 @@ func TestRuntimeExecutesToolCallsAndReturnsFinalReply(t *testing.T) {
 	if got := stub.lastBuildExtras[1].Text(); !strings.Contains(got, `"status":"ok"`) {
 		t.Fatalf("unexpected tool result payload: %q", got)
 	}
-	if !strings.Contains(stub.lastBuildPolicy, "Explicit-request-only tools") || !strings.Contains(stub.lastBuildPolicy, "Discretionary tools") {
+	if !strings.Contains(stub.lastBuildPolicy, policyOnRequestHeader) || !strings.Contains(stub.lastBuildPolicy, policyFreeHeader) {
 		t.Fatalf("unexpected tool policy: %q", stub.lastBuildPolicy)
 	}
 }
@@ -1334,7 +1334,7 @@ func TestSearchWebToolIsConditionalAndReturnsProvider(t *testing.T) {
 	if !ok {
 		t.Fatal("expected search_web when search is configured")
 	}
-	if definition.InvocationPolicy != InvocationPolicyDiscretionaryPaid {
+	if definition.InvocationPolicy != InvocationPolicyDiscretionary {
 		t.Fatalf("unexpected invocation policy: %q", definition.InvocationPolicy)
 	}
 

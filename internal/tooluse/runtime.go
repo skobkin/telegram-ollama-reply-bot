@@ -797,34 +797,51 @@ func toLLMToolDefinitions(definitions []Definition) []llm.ToolDefinition {
 	return result
 }
 
+// buildToolPolicy renders the {{.ToolPolicy}} prompt section for the tools
+// advertised in this iteration. Guidance sentences name only those tools. The
+// wording stays free of cost warnings: small models read them as a reason not
+// to call a tool at all.
 func buildToolPolicy(definitions []Definition) string {
 	discretionary := make([]string, 0, len(definitions))
-	discretionaryPaid := make([]string, 0, len(definitions))
 	explicitOnly := make([]string, 0, len(definitions))
 
 	for _, definition := range definitions {
 		line := "- " + definition.Name
 		switch definition.InvocationPolicy {
-		case InvocationPolicyDiscretionary:
+		case InvocationPolicyDiscretionary, InvocationPolicyDiscretionaryPaid:
 			discretionary = append(discretionary, line)
-		case InvocationPolicyDiscretionaryPaid:
-			discretionaryPaid = append(discretionaryPaid, line)
 		default:
 			explicitOnly = append(explicitOnly, line)
 		}
 	}
 
-	sections := []string{"Use tools when they improve accuracy, provide missing information, or enable useful actions and interactions.\n\nIf a tool call fails, inspect the error and retry with corrected arguments when appropriate."}
+	sections := []string{"Use tools when they improve accuracy, provide missing information, or enable useful actions and interactions. When a tool can check something, call it: guessing or declining is worse.\n\nIf a tool call fails, inspect the error and retry with corrected arguments when appropriate."}
 	if len(discretionary) > 0 {
-		sections = append(sections, "Discretionary tools:\n"+strings.Join(discretionary, "\n"))
-	}
-	if len(discretionaryPaid) > 0 {
-		sections = append(sections, "Discretionary paid tools (external requests may incur cost):\n"+strings.Join(discretionaryPaid, "\n"))
+		sections = append(sections, "Use freely whenever useful:\n"+strings.Join(discretionary, "\n"))
 	}
 	if len(explicitOnly) > 0 {
-		sections = append(sections, "Explicit-request-only tools:\n"+strings.Join(explicitOnly, "\n"))
+		sections = append(sections, "Use only when a user asks for this action:\n"+strings.Join(explicitOnly, "\n"))
 	}
-	if slices.ContainsFunc(definitions, func(d Definition) bool { return d.Name == sendStickerToolName }) {
+
+	advertised := func(name string) bool {
+		return slices.ContainsFunc(definitions, func(d Definition) bool { return d.Name == name })
+	}
+	canFetch := advertised(fetchURLContentToolName)
+	if advertised(searchWebToolName) {
+		guidance := "When a user asks you to look up, search, google, or check something, or the answer depends on current events, prices, releases, schedules, or facts that are niche or uncertain to you, call search_web instead of answering from memory or declining. Several searches are fine."
+		if canFetch {
+			guidance += " Open promising results with fetch_url_content when the excerpts are not enough."
+		}
+		sections = append(sections, guidance)
+	}
+	if canFetch {
+		guidance := "When a link shared in the chat matters to the current message or discussion, open it with fetch_url_content and respond to what it actually says; never guess a page's content from its URL or title."
+		if advertised(listRecentLinksToolName) {
+			guidance += " Use list_recent_links to find a link mentioned earlier."
+		}
+		sections = append(sections, guidance)
+	}
+	if advertised(sendStickerToolName) {
 		sections = append(sections, "To send a sticker, call send_sticker. Never write a description or a bracketed placeholder in your text as if it sent a sticker: that sends nothing. You may still describe a sticker when asked to.")
 	}
 

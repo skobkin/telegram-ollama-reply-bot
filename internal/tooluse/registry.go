@@ -15,7 +15,16 @@ type InvocationPolicy string
 const (
 	InvocationPolicyExplicitRequestOnly InvocationPolicy = "explicit_request_only"
 	InvocationPolicyDiscretionary       InvocationPolicy = "discretionary"
-	InvocationPolicyDiscretionaryPaid   InvocationPolicy = "discretionary_paid"
+	// InvocationPolicyDiscretionaryPaid marks a tool whose calls are billed.
+	// The model sees it exactly like a discretionary one (see buildToolPolicy).
+	InvocationPolicyDiscretionaryPaid InvocationPolicy = "discretionary_paid"
+)
+
+// Names of the tools the tool policy gives specific guidance about.
+const (
+	searchWebToolName       = "search_web"
+	fetchURLContentToolName = "fetch_url_content"
+	listRecentLinksToolName = "list_recent_links"
 )
 
 // Visibility classifies a tool for display purposes only (live previews and
@@ -235,7 +244,7 @@ func newRegistry(runtime *Runtime) *Registry {
 			Resolve:          runtime.reactionPresentation,
 		},
 		{
-			Name:             "list_recent_links",
+			Name:             listRecentLinksToolName,
 			Description:      "List recent HTTP or HTTPS links mentioned in the current chat/topic history so you can identify the right URL before fetching content.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":10,"description":"Maximum number of unique links to return."}},"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyDiscretionary,
@@ -262,10 +271,10 @@ func newRegistry(runtime *Runtime) *Registry {
 			Handler:          datetimeFormatHandler,
 		},
 		{
-			Name:             "fetch_url_content",
-			Description:      "Fetch and extract article-like content from a URL when the user explicitly asks to inspect, explain, summarize, or analyze a link.",
+			Name:             fetchURLContentToolName,
+			Description:      "Open an HTTP or HTTPS URL and read its title and main text. Use it for links shared in the chat whenever they matter to the conversation (to join a discussion, answer a question about a link, or satisfy your curiosity) and to read search results when their excerpts are not enough. Do not guess what a page says from its URL.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"HTTP or HTTPS URL to fetch"}},"required":["url"],"additionalProperties":false}`),
-			InvocationPolicy: InvocationPolicyExplicitRequestOnly,
+			InvocationPolicy: InvocationPolicyDiscretionary,
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: fetchURLContentResultCharBudget,
 			Handler:          runtime.fetchURLContent,
@@ -339,9 +348,9 @@ func newRegistry(runtime *Runtime) *Registry {
 		},
 		{
 			Name:             "list_chat_schedule",
-			Description:      "List active reminders for the current chat when the user explicitly asks about reminders or the schedule.",
+			Description:      "List active reminders for the current chat, for questions about reminders or the schedule.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-			InvocationPolicy: InvocationPolicyExplicitRequestOnly,
+			InvocationPolicy: InvocationPolicyDiscretionary,
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: reminderResultCharBudget,
 			Handler:          runtime.listChatSchedule,
@@ -370,10 +379,10 @@ func newRegistry(runtime *Runtime) *Registry {
 
 	if runtime.searcher != nil {
 		definitions = append(definitions, Definition{
-			Name:             "search_web",
-			Description:      "Search the public web for external facts or fresh information when current chat history is insufficient.",
+			Name:             searchWebToolName,
+			Description:      "Search the public web for fresh results with titles, URLs, short excerpts and, when known, publication dates. Your own knowledge is dated and may be wrong about specifics: use this whenever a user asks to look up, find, google or check something, when the talk touches current events, prices, releases, people, products or any fact you are not sure of, or when you are simply curious. Several focused queries beat one vague one.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Search query text"},"max_results":{"type":"integer","minimum":1,"maximum":10,"description":"Maximum number of results to return."}},"required":["query"],"additionalProperties":false}`),
-			InvocationPolicy: InvocationPolicyDiscretionaryPaid,
+			InvocationPolicy: InvocationPolicyDiscretionary,
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: fetchURLContentResultCharBudget,
 			Handler:          runtime.searchWeb,

@@ -53,13 +53,6 @@ func TestDynamicAvailabilityRecheckedWithinBatchAndIteration(t *testing.T) {
 	}
 }
 
-func TestPolicyUsesNamesAndAdvisoryCategories(t *testing.T) {
-	policy := buildToolPolicy([]Definition{{Name: "probe", Description: "do not duplicate", InvocationPolicy: InvocationPolicyDiscretionaryPaid}})
-	if strings.Contains(policy, "do not duplicate") || !strings.Contains(policy, "- probe") || !strings.Contains(policy, "Discretionary paid tools") || !strings.Contains(policy, "retry with corrected arguments") {
-		t.Fatal(policy)
-	}
-}
-
 // The sticker sentence is paid for only in turns that can actually send one.
 func TestPolicyMentionsStickersOnlyWhenSendStickerIsAdvertised(t *testing.T) {
 	with := buildToolPolicy([]Definition{{Name: sendStickerToolName, InvocationPolicy: InvocationPolicyDiscretionary}})
