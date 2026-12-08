@@ -87,7 +87,8 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 	if callCtx.run != nil && callCtx.run.proactive {
 		return toolResult{}, NewToolError("explicit_request_required", ErrorPermanent,
 			"Reminders can only be removed when a user asks the bot directly.", false,
-			"Tell the user to mention or reply to the bot to remove it.")
+			// Not "reply": under mentions_only a reply is not an explicit turn.
+			"Tell the user to mention the bot to remove it.")
 	}
 
 	var payload struct {
