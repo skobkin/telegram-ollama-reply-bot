@@ -21,6 +21,8 @@ import (
 var (
 	ErrReminderNotFound  = errors.New("reminder not found")
 	ErrReminderForbidden = errors.New("reminder access forbidden")
+	// ErrReminderNoIdentity rejects a requester who is not one particular user.
+	ErrReminderNoIdentity = errors.New("reminder requester has no personal identity")
 )
 
 type Sender interface {
@@ -176,7 +178,13 @@ func (s *Service) ListChatReminders(ctx context.Context, chatID int64) ([]Remind
 	return result, nil
 }
 
+// AddReminder stores a reminder owned by creatorUserID; zero means the
+// requester has no personal identity and cannot own one.
 func (s *Service) AddReminder(ctx context.Context, scope state.ConversationScope, creatorUserID int64, req CreateRequest) (Reminder, error) {
+	if creatorUserID == 0 {
+		return Reminder{}, ErrReminderNoIdentity
+	}
+
 	reminder, err := s.buildReminder(scope, creatorUserID, req)
 	if err != nil {
 		return Reminder{}, err
@@ -194,15 +202,18 @@ func (s *Service) AddReminder(ctx context.Context, scope state.ConversationScope
 	return reminder, nil
 }
 
-func (s *Service) RemoveReminder(ctx context.Context, requesterUserID int64, reminderID string) (Reminder, error) {
+// RemoveReminder cancels a reminder of the request's chat for its creator or a
+// bot admin. A reminder of another chat is reported as not found, so the
+// answer does not reveal that it exists. Topics of one chat share reminders.
+func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
 	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
 	if err != nil {
 		return Reminder{}, err
 	}
-	if !ok || !reminder.Active {
+	if !ok || !reminder.Active || reminder.Scope.ChatID != scope.ChatID {
 		return Reminder{}, ErrReminderNotFound
 	}
-	if reminder.CreatorUserID != requesterUserID && !s.isAdmin(requesterUserID) {
+	if !s.CanManage(reminder, requesterUserID) {
 		return Reminder{}, ErrReminderForbidden
 	}
 	if err := s.store.CancelReminder(ctx, reminderID); err != nil {
@@ -590,10 +601,15 @@ func monthlyOccurrence(year int, month time.Month, location *time.Location, dayO
 	return time.Date(year, month, day, minutes/60, minutes%60, 0, 0, location)
 }
 
-func (s *Service) isAdmin(userID int64) bool {
-	return slices.Contains(s.adminIDs, userID)
-}
+// CanManage reports whether the user may cancel the reminder: its creator or a
+// bot admin. Zero, a requester without a personal identity, may not.
+func (s *Service) CanManage(reminder Reminder, userID int64) bool {
+	if userID == 0 {
+		return false
+	}
 
+	return reminder.CreatorUserID == userID || slices.Contains(s.adminIDs, userID)
+}
 func (s *Service) signalWake() {
 	select {
 	case s.wake <- struct{}{}:

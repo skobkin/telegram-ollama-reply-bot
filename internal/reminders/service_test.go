@@ -123,8 +123,60 @@ func TestRemoveReminderChecksOwnership(t *testing.T) {
 	store.items[reminder.ID] = reminder
 
 	svc := NewService(store, &senderStub{}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if _, err := svc.RemoveReminder(context.Background(), 8, reminder.ID); err == nil {
-		t.Fatal("expected ownership error")
+	if _, err := svc.RemoveReminder(context.Background(), reminder.Scope, 8, reminder.ID); !errors.Is(err, ErrReminderForbidden) {
+		t.Fatalf("RemoveReminder() error = %v, want ErrReminderForbidden", err)
+	}
+}
+
+func TestRemoveReminderScopeAndIdentity(t *testing.T) {
+	const adminID = int64(99)
+
+	tests := []struct {
+		name      string
+		creator   int64
+		chatID    int64
+		topicID   int
+		requester int64
+		want      error
+	}{
+		{name: "creator in the same chat", creator: 7, chatID: 1, requester: 7},
+		{name: "creator from another topic of the chat", creator: 7, chatID: 1, topicID: 5, requester: 7},
+		{name: "admin in the same chat", creator: 7, chatID: 1, requester: adminID},
+		{name: "creator from another chat", creator: 7, chatID: 2, requester: 7, want: ErrReminderNotFound},
+		{name: "admin from another chat", creator: 7, chatID: 2, requester: adminID, want: ErrReminderNotFound},
+		{name: "no personal identity", creator: 0, chatID: 1, requester: 0, want: ErrReminderForbidden},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newStoreStub()
+			store.items["rem_1"] = Reminder{ID: "rem_1", Scope: state.ConversationScope{ChatID: 1}, CreatorUserID: tc.creator, Active: true}
+			svc := NewService(store, &senderStub{}, []int64{adminID}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			_, err := svc.RemoveReminder(context.Background(), state.ConversationScope{ChatID: tc.chatID, TopicID: tc.topicID}, tc.requester, "rem_1")
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("RemoveReminder() error = %v, want %v", err, tc.want)
+			}
+			if got := store.items["rem_1"].Active; got != (tc.want != nil) {
+				t.Fatalf("reminder active = %v after error %v", got, err)
+			}
+		})
+	}
+}
+
+func TestAddReminderRequiresPersonalIdentity(t *testing.T) {
+	store := newStoreStub()
+	svc := NewService(store, &senderStub{}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	_, err := svc.AddReminder(context.Background(), state.ConversationScope{ChatID: 1}, 0, CreateRequest{
+		Text:         "x",
+		ScheduleType: "one_shot",
+		RunAt:        time.Now().Add(time.Hour).Format(time.RFC3339),
+	})
+	if !errors.Is(err, ErrReminderNoIdentity) {
+		t.Fatalf("AddReminder() error = %v, want ErrReminderNoIdentity", err)
+	}
+	if len(store.items) != 0 {
+		t.Fatalf("stored %d reminders, want none", len(store.items))
 	}
 }
 

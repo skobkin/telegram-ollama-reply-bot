@@ -79,6 +79,21 @@ func (b *Bot) RecordBotMessage(ctx context.Context, scope state.ConversationScop
 	}
 }
 
+// Telegram's stand-in users for messages that no single user can be credited
+// with.
+const (
+	channelBotUserID        = 136817688
+	groupAnonymousBotUserID = 1087968824
+)
+
+func isSharedSender(message t.Message) bool {
+	if message.SenderChat != nil {
+		return true
+	}
+
+	return message.From != nil && (message.From.ID == channelBotUserID || message.From.ID == groupAnonymousBotUserID)
+}
+
 func (b *Bot) tgUserMessageToMessageData(message t.Message, isUserRequest bool) state.Message {
 	msg := state.Message{
 		IsUserRequest: isUserRequest,
@@ -101,6 +116,7 @@ func (b *Bot) tgUserMessageToMessageData(message t.Message, isUserRequest bool) 
 		msg.Username = message.From.Username
 		msg.FromID = message.From.ID
 	}
+	msg.SharedSender = isSharedSender(message)
 
 	if len(message.Photo) > 0 {
 		b.loggerFromContext(b.ctx).Debug("message contains photo", "message_id", message.MessageID, "photo_sizes", len(message.Photo))

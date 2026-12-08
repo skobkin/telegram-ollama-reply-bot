@@ -69,7 +69,6 @@ func (i BotIdentity) zero() bool {
 
 type Config struct {
 	MaxIterations      int
-	AdminIDs           []int64
 	RecentHistoryLimit int
 	// BotIdentity is the bot's verified identity from the startup GetMe.
 	// The zero value disables identity-bound tools (set_reaction reports a

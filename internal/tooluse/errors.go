@@ -81,6 +81,8 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 		return NewToolError("reminder_not_found", ErrorNotFound, "The reminder no longer exists.", true, "Use list_chat_schedule to obtain a current reminder ID.")
 	case errors.Is(err, reminders.ErrReminderForbidden):
 		return NewToolError("reminder_forbidden", ErrorPermanent, "The requester cannot manage this reminder.", false, "")
+	case errors.Is(err, reminders.ErrReminderNoIdentity):
+		return NewToolError("reminder_forbidden", ErrorPermanent, "Anonymous and channel senders cannot own reminders.", false, "")
 	}
 	var api *telegoapi.Error
 	if errors.As(err, &api) {

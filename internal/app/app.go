@@ -639,7 +639,6 @@ func Run(ctx context.Context) (runErr error) {
 		logManager.Logger("tooluse"),
 		tooluse.Config{
 			MaxIterations:      cfg.LLM.ToolLoopMaxIterations,
-			AdminIDs:           cfg.Bot.AdminIDs,
 			RecentHistoryLimit: cfg.Bot.UncompressedHistoryLimit,
 			BotIdentity:        botIdentityFromUser(botUser),
 			Dispatcher:         dispatcher,

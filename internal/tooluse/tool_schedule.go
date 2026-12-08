@@ -28,7 +28,7 @@ func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ j
 			"next_due_at":     item.NextDueAt.Format(time.RFC3339),
 			"topic_id":        item.Scope.TopicID,
 			"creator_user_id": item.CreatorUserID,
-			"can_manage":      item.CreatorUserID == callCtx.Requester.FromID || r.isAdmin(callCtx.Requester.FromID),
+			"can_manage":      r.reminders.CanManage(item, requesterUserID(callCtx)),
 		})
 	}
 
@@ -56,7 +56,7 @@ func (r *Runtime) addScheduleItem(ctx context.Context, callCtx CallContext, args
 		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
 	}
 
-	reminder, err := r.reminders.AddReminder(ctx, callCtx.Scope, callCtx.Requester.FromID, payload)
+	reminder, err := r.reminders.AddReminder(ctx, callCtx.Scope, requesterUserID(callCtx), payload)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -82,6 +82,13 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 	if r.reminders == nil {
 		return toolResult{}, NewToolError("tool_unavailable", ErrorUnavailable, "The reminder service is unavailable.", false, "")
 	}
+	// On a proactive turn nobody asked for anything, yet the call would carry
+	// the identity of whoever wrote the triggering message.
+	if callCtx.run != nil && callCtx.run.proactive {
+		return toolResult{}, NewToolError("explicit_request_required", ErrorPermanent,
+			"Reminders can only be removed when a user asks the bot directly.", false,
+			"Tell the user to mention or reply to the bot to remove it.")
+	}
 
 	var payload struct {
 		ReminderID string `json:"reminder_id"`
@@ -93,7 +100,7 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 		return toolResult{}, invalidArguments("reminder_id is required")
 	}
 
-	reminder, err := r.reminders.RemoveReminder(ctx, callCtx.Requester.FromID, payload.ReminderID)
+	reminder, err := r.reminders.RemoveReminder(ctx, callCtx.Scope, requesterUserID(callCtx), payload.ReminderID)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -113,12 +120,12 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 	return result, nil
 }
 
-func (r *Runtime) isAdmin(userID int64) bool {
-	for _, candidate := range r.config.AdminIDs {
-		if candidate == userID {
-			return true
-		}
+// requesterUserID is the user a reminder call acts for, zero when the
+// triggering message identifies no particular user.
+func requesterUserID(callCtx CallContext) int64 {
+	if callCtx.Requester.SharedSender {
+		return 0
 	}
 
-	return false
+	return callCtx.Requester.FromID
 }

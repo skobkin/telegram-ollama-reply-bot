@@ -45,8 +45,12 @@ type Message struct {
 	TopicID    int
 	MessageID  int
 	FromID     int64
-	CreatedAt  time.Time
-	Reactions  []Reaction
+	// SharedSender marks a message sent anonymously or on behalf of a chat:
+	// FromID is then a placeholder shared by unrelated senders and identifies
+	// nobody.
+	SharedSender bool
+	CreatedAt    time.Time
+	Reactions    []Reaction
 }
 
 // Reaction is one actor's reaction stored on a history message. Reactions
