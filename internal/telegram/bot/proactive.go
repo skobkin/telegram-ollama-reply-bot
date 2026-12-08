@@ -311,12 +311,14 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// every callback run records exactly one outcome. Only evaluated
 	// decisions (usable evidence) carry scores — the NoOp, unconfigured,
 	// and evidence-invalid short-circuits record none.
+	latency := time.Since(started)
+	logProactiveDecision(ctx, logger, resolved, decision, latency)
 	b.stats.RecordDecision(statistics.DecisionObservation{
 		Epoch:           epoch,
 		Keys:            keys,
 		Outcome:         decisionOutcome(nil, decision),
 		Scores:          decisionScoresOf(profileOf(resolved.InteractionProfile), decision),
-		DecisionLatency: time.Since(started),
+		DecisionLatency: latency,
 	})
 
 	if decision.Action == interactivity.ActionIgnore {

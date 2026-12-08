@@ -132,7 +132,7 @@ Global default preset = Non-Interactive. Existing chats inherit that default unl
 
 ## 8. Privacy and observability
 
-Do not persist model requests/responses, message text, IDs tied to decisions, per-message scores/traces or history beyond existing volatile history contracts. Do not add raw prompt or response logging (including backend errors and tool arguments). Document deployment-level llama-swap/llama-server request logging and retention, and prefer disabling payload logs. No shadow feature or new aggregate telemetry in MVP; separate issue.
+Do not persist model requests/responses, message text, IDs tied to decisions, per-message scores/traces or history beyond existing volatile history contracts. Do not add raw prompt or response logging (including backend errors and tool arguments). Document deployment-level llama-swap/llama-server request logging and retention, and prefer disabling payload logs. One exception to the per-message scores/traces rule: ordinary logs report each completed decision — action, reason, profile, decision model, duration and scores — without chat or message identifiers or content; decisions that stop before inference are reported at DEBUG only. No shadow feature or new aggregate telemetry in MVP; separate issue.
 
 ## 9. Acceptance tests
 
