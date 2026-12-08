@@ -122,8 +122,9 @@ type Bot struct {
 	// turns attribute correctly even when proactive participation is off.
 	chatRouteModel string
 	// meMu guards me for the history recorders (reminder delivery), which run
-	// on goroutines that start before Run has resolved the identity. Handlers
-	// start after Run assigned it and read me directly.
+	// on their own goroutines and may read it while Run's privacy mode check
+	// updates it. App wiring sets the identity before Run, so Run and the
+	// handlers read me directly.
 	meMu sync.RWMutex
 }
 
@@ -200,8 +201,8 @@ func (b *Bot) SetIdentity(user *t.BotFullInfo) {
 	b.me = botInfoFromUser(user)
 }
 
-// identity returns the bot's identity for goroutines that may run before Run
-// has assigned it.
+// identity returns the bot's identity for goroutines other than Run and the
+// handlers it starts.
 func (b *Bot) identity() botInfo {
 	b.meMu.RLock()
 	defer b.meMu.RUnlock()

@@ -43,9 +43,9 @@ tool sends and delivered reminders all use it.
 - Charts, generated images and stickers carry no image metadata, so the vision model is never asked to describe the
   bot's own output.
 - Reminders: `reminders.Service` records the delivered `Reminder: …` text after a confirmed send only. The
-  scheduler starts, and may deliver an overdue reminder, before `Bot.Run` has resolved the bot's identity, so app
-  wiring seeds it (`Bot.SetIdentity`, guarded by a lock) before attaching the recorder: the entry always carries the
-  bot's real name and username.
+  scheduler starts, and may deliver an overdue reminder, before `Bot.Run` is called, so app wiring passes the
+  identity verified at startup (`Bot.SetIdentity`, guarded by a lock) before attaching the recorder: the entry always
+  carries the bot's real name and username.
 
 ## Incoming and quoted messages
 

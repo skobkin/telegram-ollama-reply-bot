@@ -10,12 +10,12 @@ import (
 	tg "github.com/mymmrac/telego"
 )
 
-// The reminder scheduler (and tools) can record bot messages before Run has
-// resolved the identity itself: app wiring seeds it with SetIdentity, and the
-// recorded entry must carry that name, not an empty one.
+// The reminder scheduler (and tools) can record bot messages before Run is
+// called: app wiring sets the identity with SetIdentity, and the recorded entry
+// must carry that name, not an empty one.
 func TestRecordBotMessageUsesIdentitySeededBeforeRun(t *testing.T) {
 	p := newAttachmentTestBot(t)
-	p.bot.me = botInfo{} // Run has not resolved the identity yet
+	p.bot.me = botInfo{} // the identity is not set yet
 	scope := state.ConversationScope{ChatID: attachmentChatID}
 
 	p.bot.SetIdentity(&tg.BotFullInfo{ID: 999, FirstName: "Kitsu Bot", Username: "kitsubot", IsBot: true})
