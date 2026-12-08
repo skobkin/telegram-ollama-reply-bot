@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
@@ -18,6 +19,7 @@ import (
 	"telegram-ollama-reply-bot/internal/vision"
 
 	tg "github.com/mymmrac/telego"
+	th "github.com/mymmrac/telego/telegohandler"
 )
 
 // fakeDescriber fakes the vision service for the bot.
@@ -431,6 +433,50 @@ func TestDownloadFileWithContext_ErrorBodyNotDrained(t *testing.T) {
 	}
 	if body.n > 129 {
 		t.Fatalf("error response consumed %d bytes despite the 128-byte bound", body.n)
+	}
+}
+
+// Images of a mention are hydrated before the turn starts, where the handler
+// context has no deadline of its own, so the download has to get one.
+//
+// Not parallel: it swaps the package-global fileDownloadClient.
+func TestMentionImageDownloadHasDeadline(t *testing.T) {
+	b, describer, _, _ := newImageTestBot(t, jpegTestBody)
+	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageCache = &mapImageCache{entries: map[string]string{}}
+	b.cfg.ProcessingTimeout = time.Minute
+	describer.recognition = vision.Recognition{Text: "a chart"}
+
+	var hasDeadline atomic.Bool
+	old := fileDownloadClient
+	fileDownloadClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		_, ok := request.Context().Deadline()
+		hasDeadline.Store(ok)
+
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(jpegTestBody)))}, nil
+	})}
+	t.Cleanup(func() { fileDownloadClient = old })
+
+	bh, err := th.NewBotHandler(b.api, make(chan tg.Update))
+	if err != nil {
+		t.Fatalf("NewBotHandler: %v", err)
+	}
+	var data state.Message
+	bh.Handle(func(ctx *th.Context, update tg.Update) error {
+		data = b.getMessageDataFromRequestContextOrCreate(ctx, *update.Message, true)
+
+		return nil
+	})
+	update := tg.Update{Message: &tg.Message{MessageID: 1, Photo: []tg.PhotoSize{{FileID: "f"}}}}
+	if err := bh.BaseGroup().HandleUpdate(context.Background(), b.api, update); err != nil {
+		t.Fatalf("HandleUpdate: %v", err)
+	}
+
+	if data.Image != "a chart" {
+		t.Fatalf("image = %q, want it hydrated", data.Image)
+	}
+	if !hasDeadline.Load() {
+		t.Fatal("the mention image download has no deadline")
 	}
 }
 

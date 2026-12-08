@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/support/testsocks"
 )
 
 // logRecorder collects what an operator would see at the default INFO level.
@@ -264,11 +266,11 @@ func TestCallerClassifiesPollOutcomes(t *testing.T) {
 
 // A dead HTTP/2 connection and its replacement show up as one line each.
 func TestBlackholedConnectionShowsUpInTheLog(t *testing.T) {
-	proxy := newSocksProxy(t)
-	client, base := h2BehindSocks(t, proxy)
+	proxy := testsocks.New(t)
+	client, base := testsocks.H2Client(t, proxy)
 	health, logs, _ := newTestHealth(testWait)
 	health.now = time.Now
-	withHTTP2HealthCheck(client, testPingTimeout, testPingTimeout, health)
+	withHTTP2HealthCheck(client, testPingTimeout, testPingTimeout, health.http2Error)
 	caller := NewPollingCaller(client, testWait, health)
 	poll := func() error {
 		_, err := callWithin(context.Background(), t, caller, methodURL(base, "getUpdates"))
@@ -279,11 +281,11 @@ func TestBlackholedConnectionShowsUpInTheLog(t *testing.T) {
 	if err := poll(); err != nil {
 		t.Fatalf("poll before the outage: %v", err)
 	}
-	proxy.blackhole()
+	proxy.Blackhole()
 	if err := poll(); err == nil {
 		t.Fatal("a poll on a blackholed connection must fail")
 	}
-	proxy.restore()
+	proxy.Restore()
 	if err := poll(); err != nil {
 		t.Fatalf("poll after the outage: %v", err)
 	}

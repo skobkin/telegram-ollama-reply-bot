@@ -14,8 +14,8 @@ import (
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/support/errreport"
-	"telegram-ollama-reply-bot/internal/support/httpclient"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
+	"telegram-ollama-reply-bot/internal/telegram/transport"
 	"telegram-ollama-reply-bot/internal/vision"
 	"time"
 
@@ -460,8 +460,9 @@ var errFileMetadata = errors.New("telegram file metadata request failed")
 var errFileDownload = errors.New("telegram file download failed")
 
 // fileDownloadClient is the shared client for Telegram file downloads:
-// environment-proxy aware, without http.DefaultClient's global sharing.
-var fileDownloadClient = httpclient.New()
+// environment-proxy aware, without http.DefaultClient's global sharing, and
+// dropping connections that silently stop forwarding.
+var fileDownloadClient = transport.NewDownloadHTTPClient()
 
 // downloadFileWithContext downloads a Telegram Bot API file URL bounded by
 // maxBytes. A non-positive maxBytes disables the bound (preserving the
@@ -483,8 +484,7 @@ func downloadFileWithContext(ctx context.Context, fileURL string, maxBytes int64
 
 	if resp.StatusCode != http.StatusOK {
 		// No unbounded drain: an endless or oversized error body must not
-		// stall the caller (hydration can run before the per-request
-		// processing deadline) or bypass the size bound. The deferred Close
+		// stall the caller or bypass the size bound. The deferred Close
 		// discards the connection instead of reusing it.
 		return nil, fmt.Errorf("%w: http status %d", errFileDownload, resp.StatusCode)
 	}
@@ -515,15 +515,24 @@ func downloadFileWithContext(ctx context.Context, fileURL string, maxBytes int64
 func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message t.Message, isUserRequest bool) state.Message {
 	if msgData, ok := ctx.Value(requestContextMessageDataKey).(state.Message); ok {
 		msgData.IsUserRequest = isUserRequest
-		b.ensureMessageImageDescription(b.handlerContext(ctx), &msgData)
+		b.hydrateRequestImages(ctx, &msgData)
 		b.handlerLogger(ctx).Debug("message data retrieved from request context", "has_image", msgData.HasImage)
 
 		return msgData
 	}
 
 	msgData := b.tgUserMessageToMessageData(message, isUserRequest)
-	b.ensureMessageImageDescription(b.handlerContext(ctx), &msgData)
+	b.hydrateRequestImages(ctx, &msgData)
 	b.handlerLogger(ctx).Debug("message data created on the fly", "has_image", msgData.HasImage)
 
 	return msgData
+}
+
+// hydrateRequestImages describes the images of a triggering message under a
+// processing deadline of its own: it runs before the turn starts, and the
+// handler context has none.
+func (b *Bot) hydrateRequestImages(ctx *th.Context, msg *state.Message) {
+	hydrationCtx, cancel := b.withProcessingDeadline(b.handlerContext(ctx))
+	defer cancel()
+	b.ensureMessageImageDescription(hydrationCtx, msg)
 }

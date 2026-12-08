@@ -25,14 +25,15 @@ const (
 // health.
 func NewHTTPClient(health *PollingHealth) *http.Client {
 	client := httpclient.New()
-	withHTTP2HealthCheck(client, sendPingTimeout, pingTimeout, health)
+	withHTTP2HealthCheck(client, sendPingTimeout, pingTimeout, health.http2Error)
 
 	return client
 }
 
 // withHTTP2HealthCheck enables ping-based health checks on a client whose
-// transport is an *http.Transport.
-func withHTTP2HealthCheck(client *http.Client, sendPing, ping time.Duration, health *PollingHealth) {
+// transport is an *http.Transport. countError receives the HTTP/2 transport's
+// error counter events.
+func withHTTP2HealthCheck(client *http.Client, sendPing, ping time.Duration, countError func(string)) {
 	transport := client.Transport.(*http.Transport)
 
 	config := http.HTTP2Config{}
@@ -41,6 +42,6 @@ func withHTTP2HealthCheck(client *http.Client, sendPing, ping time.Duration, hea
 	}
 	config.SendPingTimeout = sendPing
 	config.PingTimeout = ping
-	config.CountError = health.http2Error
+	config.CountError = countError
 	transport.HTTP2 = &config
 }

@@ -8,8 +8,8 @@ import (
 	"net/http"
 
 	"telegram-ollama-reply-bot/internal/stickers"
-	"telegram-ollama-reply-bot/internal/support/httpclient"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
+	"telegram-ollama-reply-bot/internal/telegram/transport"
 
 	tg "github.com/mymmrac/telego"
 )
@@ -31,7 +31,7 @@ var (
 // newStickerFileClient never follows redirects: a Telegram file URL carries
 // the token, and a redirect could forward it elsewhere.
 func newStickerFileClient() *http.Client {
-	client := httpclient.New()
+	client := transport.NewDownloadHTTPClient()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	return client

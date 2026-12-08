@@ -15,6 +15,8 @@ import (
 
 	tg "github.com/mymmrac/telego"
 	ta "github.com/mymmrac/telego/telegoapi"
+
+	"telegram-ollama-reply-bot/internal/support/testsocks"
 )
 
 const (
@@ -107,10 +109,10 @@ func TestPollTimesOutWhenResponseBodyStalls(t *testing.T) {
 }
 
 func TestPollTimesOutWhenSocksHandshakeStalls(t *testing.T) {
-	proxy := newSocksProxy(t)
-	proxy.blackhole()
+	proxy := testsocks.New(t)
+	proxy.Blackhole()
 
-	transport := &http.Transport{Proxy: http.ProxyURL(proxy.url())}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy.URL())}
 	t.Cleanup(transport.CloseIdleConnections)
 	caller := NewPollingCaller(&http.Client{Transport: transport}, testPollTimeout, quietHealth())
 
@@ -121,7 +123,7 @@ func TestPollTimesOutWhenSocksHandshakeStalls(t *testing.T) {
 
 	// The abandoned dial must not linger, or every retry would leak one.
 	select {
-	case <-proxy.clientClosed:
+	case <-proxy.ClientClosed():
 	case <-time.After(testWait):
 		t.Fatal("the stalled proxy connection was never closed")
 	}

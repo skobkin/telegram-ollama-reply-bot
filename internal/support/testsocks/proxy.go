@@ -1,4 +1,6 @@
-package transport
+// Package testsocks is test support: a SOCKS5 proxy that can silently stop
+// forwarding, and HTTP/2 endpoints behind it. Only tests import it.
+package testsocks
 
 import (
 	"encoding/binary"
@@ -11,10 +13,10 @@ import (
 	"testing"
 )
 
-// socksProxy is a minimal no-auth SOCKS5 CONNECT proxy whose traffic can be
+// Proxy is a minimal no-auth SOCKS5 CONNECT proxy whose traffic can be
 // blackholed: bytes are silently dropped while every TCP connection stays
 // open, which is how a wedged proxy looks to its client.
-type socksProxy struct {
+type Proxy struct {
 	listener net.Listener
 	wg       sync.WaitGroup
 
@@ -45,7 +47,8 @@ func (l *socksLink) isDead() bool {
 	return l.dead
 }
 
-func newSocksProxy(t *testing.T) *socksProxy {
+// New starts a proxy that lives as long as the test.
+func New(t *testing.T) *Proxy {
 	t.Helper()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -53,7 +56,7 @@ func newSocksProxy(t *testing.T) *socksProxy {
 		t.Fatalf("listen: %v", err)
 	}
 
-	proxy := &socksProxy{listener: listener, clientClosed: make(chan struct{}, 64)}
+	proxy := &Proxy{listener: listener, clientClosed: make(chan struct{}, 64)}
 	proxy.wg.Add(1)
 	go proxy.accept()
 	t.Cleanup(proxy.close)
@@ -61,13 +64,14 @@ func newSocksProxy(t *testing.T) *socksProxy {
 	return proxy
 }
 
-func (p *socksProxy) url() *url.URL {
+// URL is the proxy address for http.ProxyURL.
+func (p *Proxy) URL() *url.URL {
 	return &url.URL{Scheme: "socks5", Host: p.listener.Addr().String()}
 }
 
-// blackhole kills every established connection for good (they stay open, but
+// Blackhole kills every established connection for good (they stay open, but
 // nothing is forwarded anymore) and leaves new handshakes unanswered.
-func (p *socksProxy) blackhole() {
+func (p *Proxy) Blackhole() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -77,22 +81,23 @@ func (p *socksProxy) blackhole() {
 	}
 }
 
-// restore lets new connections work again. Connections killed by blackhole
+// Restore lets new connections work again. Connections killed by Blackhole
 // stay dead, so only a client that redials recovers.
-func (p *socksProxy) restore() {
+func (p *Proxy) Restore() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.down = false
 }
 
-func (p *socksProxy) connectionCount() int {
+// ConnectionCount is the number of connections accepted so far.
+func (p *Proxy) ConnectionCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	return p.accepted
 }
 
-func (p *socksProxy) close() {
+func (p *Proxy) close() {
 	_ = p.listener.Close()
 
 	p.mu.Lock()
@@ -105,9 +110,14 @@ func (p *socksProxy) close() {
 	p.wg.Wait()
 }
 
+// ClientClosed receives once for each connection a client has closed.
+func (p *Proxy) ClientClosed() <-chan struct{} {
+	return p.clientClosed
+}
+
 // track registers a connection for teardown; it reports false when the proxy
 // is already closing.
-func (p *socksProxy) track(conn net.Conn) bool {
+func (p *Proxy) track(conn net.Conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -121,7 +131,7 @@ func (p *socksProxy) track(conn net.Conn) bool {
 	return true
 }
 
-func (p *socksProxy) accept() {
+func (p *Proxy) accept() {
 	defer p.wg.Done()
 
 	for {
@@ -138,7 +148,7 @@ func (p *socksProxy) accept() {
 	}
 }
 
-func (p *socksProxy) serve(client net.Conn) {
+func (p *Proxy) serve(client net.Conn) {
 	defer p.wg.Done()
 	defer func() { _ = client.Close() }()
 
@@ -188,7 +198,7 @@ func (p *socksProxy) serve(client net.Conn) {
 	p.noteClientClosed()
 }
 
-func (p *socksProxy) noteClientClosed() {
+func (p *Proxy) noteClientClosed() {
 	select {
 	case p.clientClosed <- struct{}{}:
 	default:
