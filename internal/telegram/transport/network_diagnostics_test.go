@@ -43,6 +43,22 @@ func TestLogNetworkRoutingIncludesSystemOneEndpoint(t *testing.T) {
 	}
 }
 
+// TestLogNetworkRoutingInheritedSystemOneEndpoint pins that the snapshot
+// reports the main LLM connector when decisions have no endpoint of their own.
+func TestLogNetworkRoutingInheritedSystemOneEndpoint(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.LLM.Backends.OpenAICompat.BaseURL = "http://llm.internal:8080/v1"
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+
+	LogNetworkRouting(logger, cfg)
+
+	if !strings.Contains(buf.String(), `"systemone_base_url":"http://llm.internal:8080/v1"`) {
+		t.Fatalf("the inherited endpoint must be reported, got %s", buf.String())
+	}
+}
+
 // TestLogNetworkRoutingUnsetSystemOneEndpoint pins the unset shape: an empty
 // endpoint reads as unset rather than an empty or n/a URL.
 func TestLogNetworkRoutingUnsetSystemOneEndpoint(t *testing.T) {

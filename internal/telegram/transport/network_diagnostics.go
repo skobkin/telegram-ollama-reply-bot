@@ -16,6 +16,12 @@ func LogNetworkRouting(logger *slog.Logger, cfg *config.Config) {
 	proxyConfig := httpproxy.FromEnvironment()
 	proxyFunc := proxyConfig.ProxyFunc()
 
+	// Without a dedicated endpoint, decisions go to the main LLM connector.
+	systemOneURL := cfg.SystemOne.BaseURL
+	if systemOneURL == "" {
+		systemOneURL = activeLLMBaseURL(cfg)
+	}
+
 	logger.Info(
 		"network routing snapshot",
 		"telegram_transport", "net/http",
@@ -33,8 +39,8 @@ func LogNetworkRouting(logger *slog.Logger, cfg *config.Config) {
 		// policy as every other outbound connection (no System One-specific
 		// routing exists); it is logged redacted because endpoint URLs can
 		// carry credentials. An empty endpoint reads as unset.
-		"systemone_base_url", redactEndpointURL(cfg.SystemOne.BaseURL),
-		"systemone_proxy", resolveProxyForURL(cfg.SystemOne.BaseURL, proxyFunc),
+		"systemone_base_url", redactEndpointURL(systemOneURL),
+		"systemone_proxy", resolveProxyForURL(systemOneURL, proxyFunc),
 	)
 }
 
