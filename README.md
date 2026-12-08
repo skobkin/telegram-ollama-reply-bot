@@ -70,14 +70,14 @@ The bot can be configured using the following environment variables:
 | `CONTENT__EXTRACT__BACKENDS`                        | Comma-separated extraction backend order: `readability`, `trafilatura`, or `domdistiller`. The listed order is the base order and tiebreak — the bot may re-rank it per page (see UPGRADE.md). | No       | `readability,trafilatura,domdistiller` |
 | `PROVIDERS__TAVILY__API_KEY`                        | Tavily provider API key                                                                                           | No       | empty                    |
 | `PROVIDERS__KAGI__API_KEY`                          | Kagi provider API key                                                                                             | No       | empty                    |
-| `SYSTEMONE__BASE_URL`                               | System One decision backend base URL, e.g. `http://llama-swap:8080/v1` (Jev protocol, `POST /v1/systemone`; llama.cpp ≥ b11361 or llama-swap ≥ v262). A URL with a path is used as given, like the LLM backend URL; `/v1` is added only to a bare server address. Empty means the whole System One feature is off: no proactive participation, no decision tools. | No | empty |
+| `SYSTEMONE__BASE_URL`                               | System One decision backend base URL, e.g. `http://llama-swap:8080/v1` (Jev protocol, `POST /v1/systemone`; llama.cpp ≥ b11361 or llama-swap ≥ v262). A URL with a path is used as given, like the LLM backend URL; `/v1` is added only to a bare server address. Empty means the main LLM backend (URL and token) serves decisions. Either way proactive participation and the decision tools stay off until a decision model is selected in the admin UI. | No | empty |
 | `SYSTEMONE__API_KEY`                                | Optional bearer token for the decision backend (llama-swap deployments typically require it). Only valid together with `BASE_URL`. | No | empty |
 | `SYSTEMONE__TIMEOUT`                                | Per-request timeout for decision requests. Go duration string.                                                     | No       | `60s`                    |
 | `SYSTEMONE__MAX_RESPONSE_BYTES`                     | Maximum decision response body size the client is willing to read.                                                 | No       | `4194304`                |
 | `SYSTEMONE__INPUT_BUDGET_BYTES`                     | Composition limit for the entire serialized decision request (state + questions + overhead). Fitting the decision model's context window stays the operator's responsibility. | No | `98304` |
 | `IMAGE_GENERATION__BACKEND`                         | Image generation backend: `openai_compat`, or empty to disable the feature (no tool, no admin settings). See "Image generation". | No | empty |
-| `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL`         | OpenAI-style base URL **including the version segment** (MiniMax: `https://api.minimax.io/v1`); `/images/generations` is appended. Required with the backend; never inherited from `LLM__BACKENDS__*`. | Cond. | empty |
-| `IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN`        | Bearer token for the generation endpoint. Required with the backend; scrubbed from logs and errors.               | Cond.    | empty                    |
+| `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL`         | OpenAI-style base URL **including the version segment** (MiniMax: `https://api.minimax.io/v1`); `/images/generations` is appended. Leave it and the token both empty to use the main LLM backend. | Cond. | empty |
+| `IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN`        | Bearer token for the generation endpoint. Required with its `BASE_URL`; scrubbed from logs and errors.            | Cond.    | empty                    |
 | `IMAGE_GENERATION__OPENAI_COMPAT__OMIT_RESPONSE_FORMAT` | Do not send `response_format` (required for OpenAI gpt-image models). | No | `false` |
 | `IMAGE_GENERATION__TIMEOUT`                         | Upper bound for one generation request. Go duration string. Also set `BOT__PROCESSING_TIMEOUT` to at least this plus `30s`. | No | `60s` |
 | `IMAGE_GENERATION__MAX_IMAGE_BYTES`                 | Largest accepted generated image (decimal bytes; Telegram photos are limited to 10 MB).                            | No       | `10000000`               |
@@ -295,12 +295,12 @@ in the admin UI (`🛠 Tools` submenu):
 The model can generate a picture when a user explicitly asks for one. Generation is billed and slow, so it is opt-in
 at three levels and spend-bounded:
 
-- **Deployment (ENV):** `IMAGE_GENERATION__BACKEND=openai_compat` with its own endpoint and token (see the table
-  above). Without a backend the tool is never registered and the admin settings are hidden. Any OpenAI-compatible
+- **Deployment (ENV):** `IMAGE_GENERATION__BACKEND=openai_compat`, with its own endpoint and token or, when both are
+  empty, the main LLM backend's (see the table above). Without a backend the tool is never registered and the admin settings are hidden. Any OpenAI-compatible
   `POST {base}/images/generations` endpoint works, not only OpenAI models; for MiniMax use
   `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL=https://api.minimax.io/v1`.
-- **Runtime (admin UI):** a global `Image generation model` (manual entry, **no environment default** — until one is set
-  the tool stays unavailable) and an `Image generation` permission in the `🛠 Tools` submenu: global default **on** plus a
+- **Runtime (admin UI):** a global `Image generation model` (backend list or manual entry, **no environment default** —
+  until one is set the tool stays unavailable) and an `Image generation` permission in the `🛠 Tools` submenu: global default **on** plus a
   per-chat override (inherit / on / off).
 - **Per turn:** at most one billed attempt per turn (a failed attempt counts), a per-chat cooldown
   (`IMAGE_GENERATION__CHAT_COOLDOWN`), and a global concurrency cap.
@@ -438,8 +438,9 @@ in forward passes without token generation; the bot uses it in two ways:
   a validated probability distribution, or a batch of yes/no and ordered-score assessments). Model and endpoint are
   never overridable from tool arguments.
 
-Both share the backend configured via the `SYSTEMONE__*` environment variables; the decision model is selected
-globally or per chat in the admin UI (Interactivity submenu). Profiles range from `non_interactive` (the default —
+Both share the backend configured via the `SYSTEMONE__*` environment variables, or the main LLM backend when
+`SYSTEMONE__BASE_URL` is empty (it must serve `/v1/systemone`); the decision model is selected globally or per chat in
+the admin UI (Interactivity submenu). Profiles range from `non_interactive` (the default —
 nothing proactive ever happens) through reactions-only presets to talk-enabled ones with different thresholds.
 Proactive evaluation serializes per chat (at most one decision or action in flight per chat); explicit triggers
 never wait behind it. Decision requests contain the persona prompt, bounded recent history, and the evaluated
@@ -540,12 +541,11 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
   inherit. `Keep tool history` follows the preview master switch, and `Web search` and `Image generation` are hidden
   without a configured search or generation backend.
 - **Models** — global defaults and per-chat overrides for generation, summarize, image-recognition, and System One
-  decision models. Each model field opens a picker fed by the backend that serves that feature (the list shows
-  availability, not capability — a listed model is not guaranteed to fit the role) plus an `✏️ Enter model ID…`
-  ForceReply input. Generation models also offer `Reset to ENV default` (returns to the `LLM__FEATURES__*` route);
+  decision models. Each model field opens a picker fed by the backend that serves that feature, plus an
+  `✏️ Enter model ID…` ForceReply input. See [Model capabilities](#model-capabilities) for what the picker lists. Generation models also offer `Reset to ENV default` (returns to the `LLM__FEATURES__*` route);
   the System One model instead offers `Clear global default model` — per-chat overrides survive the clear. The global-only
-  `Image generation model` is manual entry (no backend list, no environment route) with a `Clear model` button, and is
-  hidden without a configured generation backend.
+  `Image generation model` has no environment route, offers a `Clear model` button, and is hidden without a configured
+  generation backend.
 - **Interactivity** — global (`Default interaction profile`, `Decision instructions`) and per-chat
   (`Interaction profile`, `Decision instructions`) settings in one `🧠 Interactivity` submenu; leaving the global
   default profile `non_interactive` asks for a scope confirmation that shows how many chats inherit it.
@@ -569,6 +569,23 @@ denied chats are skipped (schedules advance), while reminders to admin DMs alway
 
 The legacy IRC-style admin commands were removed; typing one is silently ignored. Unknown `/commands` are dropped in
 all chats and never reach the model.
+
+### Model capabilities
+
+Model pickers read what a backend says about each model in its model list and leave out the ones that cannot do the job:
+
+| Picker                    | Leaves out models advertised as                          |
+|---------------------------|----------------------------------------------------------|
+| Generation, summarize     | embedding, reranker, decision-only, or without text output |
+| Image recognition         | the above, or without image input                        |
+| System One decision       | anything but a decision model                            |
+| Image generation          | without image output                                     |
+
+Understood metadata: `architecture` input and output modalities (llama.cpp, llama-swap, OpenRouter), a `capabilities`
+object or list (Mistral, llama-swap), and LM Studio's `type`. A model that advertises nothing relevant is always listed,
+so a backend without such metadata (OpenAI, for example) lists everything. Filtering affects the pickers only: manual
+entry accepts any ID, and stored selections are never changed. If a model is missing, its metadata is wrong or
+incomplete; with llama-swap, set the model's `capabilities` in its configuration.
 
 ## Running
 

@@ -69,8 +69,8 @@ Deployment configuration (environment): endpoints, credentials and budgets.
 | Variable | Meaning | Default |
 |---|---|---|
 | `IMAGE_GENERATION__BACKEND` | `openai_compat`, or empty to disable the whole feature | empty |
-| `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL` | Endpoint base including the version segment. Required with the backend. Never inherited from `LLM__BACKENDS__*`. | empty |
-| `IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN` | Bearer token. Required with the backend. Registered in the secret scrubber. | empty |
+| `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL` | Endpoint base including the version segment. Leave empty together with the token to use `LLM__BACKENDS__OPENAI_COMPAT__*`. | empty |
+| `IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN` | Bearer token. Required with a `BASE_URL`; the two are never mixed with the main connector's. Registered in the secret scrubber. | empty |
 | `IMAGE_GENERATION__OPENAI_COMPAT__OMIT_RESPONSE_FORMAT` | Do not send `response_format`. Set for OpenAI gpt-image models. | `false` |
 | `IMAGE_GENERATION__TIMEOUT` | Upper bound for one generation request | `60s` |
 | `IMAGE_GENERATION__MAX_IMAGE_BYTES` | Largest accepted decoded image. The default is Telegram's "10 MB" photo limit read as decimal bytes. | `10000000` |
@@ -82,8 +82,8 @@ demands nothing. The URL check accepts `http` and `https` (like the other option
 
 Runtime settings (SQLite, admin UI), per the configuration boundary (#139):
 
-- `image_generation_model` — global only, clearable, manual entry (there is no backend model list). **No environment
-  default:** an empty model keeps the tool unavailable, so enabling a backend never starts spending by itself.
+- `image_generation_model` — global only, clearable, picked from the backend's model list (narrowed by advertised
+  capabilities) or entered manually. **No environment default:** an empty model keeps the tool unavailable, so enabling a backend never starts spending by itself.
 - `image_generation_enabled` — global default (**on**) and a per-chat tri-state override (inherit / on / off), in the
   `🛠 Tools` submenu next to web search. The migration (v16) adds both columns plus the nullable chat override.
 

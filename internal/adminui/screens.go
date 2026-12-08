@@ -516,10 +516,10 @@ type FieldEditorData struct {
 	Value      string
 	Overridden bool
 	// HasDiscovery reports that the backend serving this field's feature can
-	// list its models, enabling the picker. Discovery establishes
-	// availability only, never capability: a listed model is not guaranteed
-	// to serve the feature well, so manual entry stays available and the
-	// picker text says so.
+	// list its models, enabling the picker. Filtering by advertised
+	// capabilities is best-effort: a listed model is not guaranteed to serve
+	// the feature well, so manual entry stays available and the picker text
+	// says so.
 	HasDiscovery bool
 	// Models is the cached backend list (empty until fetched); ModelPage is
 	// the shown 1-based page of that list.

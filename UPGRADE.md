@@ -1,5 +1,23 @@
 # Upgrade Notes
 
+## 0.34.0 — changes since 0.33.3
+
+### Model capabilities and the main LLM backend as a default
+
+No database change is needed, and no stored model selection is changed.
+
+- **Action needed** if you turned System One off by removing `SYSTEMONE__BASE_URL`: an empty value now means the main
+  LLM backend serves decisions. A decision model still selected in the admin UI would be used again, proactive
+  participation and decision tools included. Clear the global decision model and any per-chat overrides to keep it off.
+- **Behavior change**: without `SYSTEMONE__BASE_URL`, the System One model picker now lists the main backend's decision
+  models. Nothing is sent until a decision model is selected. The main backend must serve `/v1/systemone`.
+- **Behavior change**: model pickers leave out models the backend advertises as unfit, such as embedding models in the
+  generation picker. Models without capability metadata are listed as before.
+- **New**: `IMAGE_GENERATION__BACKEND=openai_compat` with both `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL` and
+  `…__API_TOKEN` empty uses the main LLM backend. Previously this refused the boot. Setting only one of the two is still
+  rejected.
+- **Admin UI**: the image generation model can now be picked from the backend's list.
+
 ## 0.33.2 — changes since 0.33.1
 
 ### `SYSTEMONE__BASE_URL` takes `/v1`, like the LLM backend URL
