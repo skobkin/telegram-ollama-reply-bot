@@ -304,6 +304,8 @@ func (s *autoSummaryHistorySpy) Search(state.ConversationScope, state.HistorySea
 func (s *autoSummaryHistorySpy) SetEarlierSummary(state.ConversationScope, string, int, int64) bool {
 	return false
 }
+func (s *autoSummaryHistorySpy) RememberSearchURLs(state.ConversationScope, []string) {}
+func (s *autoSummaryHistorySpy) SearchURLs(state.ConversationScope) []string          { return nil }
 func (s *autoSummaryHistorySpy) SetMessageReactions(int64, int, int64, int64, []state.Reaction) bool {
 	return false
 }

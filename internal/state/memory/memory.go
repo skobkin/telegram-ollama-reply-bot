@@ -100,6 +100,9 @@ type conversationBucket struct {
 	// not against the previous call's size, which incremental trims would
 	// never cross — to decide when a rebuild actually releases storage.
 	reactionSeqPeak int
+	// searchURLs are recent web search result URLs, newest last. They live
+	// and die with the stream and count toward its bytes.
+	searchURLs []string
 }
 
 // reactionSeqKey identifies the reacting user within one Telegram message.

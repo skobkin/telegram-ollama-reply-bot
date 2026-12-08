@@ -56,6 +56,9 @@ func (s *dmHistorySpy) SetEarlierSummary(state.ConversationScope, string, int, i
 func (s *dmHistorySpy) Reset(state.ConversationScope) {}
 func (s *dmHistorySpy) ResetChat(int64)               {}
 
+func (s *dmHistorySpy) RememberSearchURLs(state.ConversationScope, []string) {}
+func (s *dmHistorySpy) SearchURLs(state.ConversationScope) []string          { return nil }
+
 func (s *dmHistorySpy) SetMessageReactions(chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) bool {
 	s.reactionMu.Lock()
 	defer s.reactionMu.Unlock()
