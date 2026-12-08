@@ -183,6 +183,36 @@ func TestCloseRemovesAPromptStillBeingSent(t *testing.T) {
 	}
 }
 
+func TestCloseRemovesAPickerStillBeingSent(t *testing.T) {
+	h := newHarness(t)
+	menu := int(h.open(t))
+	seq := h.manager.Session(testAdmin).Seq
+
+	entered, release := h.api.armGate("sendMessage")
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		h.deliver(t, callbackUpdate(testAdmin, menu, core.EncodeAction(core.VerbCatalog, seq, "a")))
+	}()
+	waitEntered(t, entered)
+	picker := int(h.api.lastSendMessageID()) + 1
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		h.deliver(t, callbackUpdate(testAdmin, menu, core.EncodeAction(core.VerbClose, h.manager.Session(testAdmin).Seq)))
+	}()
+	h.waitFor(t, "session removal", func() bool { return h.manager.Session(testAdmin) == nil })
+
+	close(release)
+	<-asked
+	<-closed
+
+	if got := h.api.deletedMessageIDs(); !slices.Contains(got, picker) || !slices.Contains(got, menu) {
+		t.Fatalf("deleted %v, want the menu %d and the picker message %d", got, menu, picker)
+	}
+}
+
 func TestCloseDuringRecreationLeavesNoMenu(t *testing.T) {
 	h := newHarness(t)
 	menu := int(h.open(t))

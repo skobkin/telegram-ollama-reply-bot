@@ -59,6 +59,10 @@ func (a *Adapter) sendPickerKeyboard(ctx *th.Context, session *core.Session, adm
 		if !a.manager.PickerKeyboardLive(adminID) {
 			a.removePickerKeyboard(ctx, adminID, core.MsgPickerClosed)
 		}
+		// Close removes the waiting prompt as well, not only its keyboard.
+		if a.manager.Session(adminID) == nil {
+			a.deleteOrphanedMessage(ctx, adminID, message.MessageID)
+		}
 	}
 }
 
