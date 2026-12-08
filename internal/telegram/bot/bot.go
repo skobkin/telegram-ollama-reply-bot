@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	ErrGetMe          = errors.New("cannot retrieve api user")
+	ErrNoIdentity     = errors.New("bot identity is not set")
 	errBotSettings    = errors.New("telegram bot settings request failed")
 	ErrUpdatesChannel = errors.New("cannot get updates channel")
 	ErrHandlerInit    = errors.New("cannot initialize handler")
@@ -45,6 +45,11 @@ const longPollingTimeoutSeconds = 8
 // longPollingTimeoutSeconds is enforced by Telegram and bounds nothing when
 // the connection goes silent; this one must stay comfortably above it.
 const PollRequestTimeout = (longPollingTimeoutSeconds + 22) * time.Second
+
+// startupCallTimeout bounds the Bot API calls Run makes before it handles
+// updates: a SOCKS5 handshake has no deadline of its own, and neither call is
+// worth staying deaf for.
+const startupCallTimeout = 30 * time.Second
 
 // ImageRecognitionSettings carries the image-recognition switch and the
 // client-side download/processing bound into the bot.
@@ -65,7 +70,7 @@ type imageDescriber interface {
 // every administrative update (commands, callbacks, correlated replies,
 // chat-sharing events) terminates before conversation history and request
 // statistics. SyncCommandMenus pushes the Telegram command menus (called once
-// from Run after GetMe resolves the bot identity).
+// from Run, with a deadline).
 type AdminUI interface {
 	RegisterRoutes(bh *th.BotHandler, botUserID int64, commandForMe th.Predicate)
 	SyncCommandMenus(ctx context.Context)
@@ -184,10 +189,10 @@ func (b *Bot) SetAdminUI(ui AdminUI) {
 	b.adminUI = ui
 }
 
-// SetIdentity records the bot's own Telegram identity. App wiring seeds it
-// from the identity verified at startup before any history recorder is
-// attached, and Run refreshes it after its own GetMe: a reminder delivered
-// while Run is still starting must stamp the real bot name, not an empty one.
+// SetIdentity records the bot's own Telegram identity. App wiring passes the one
+// verified at startup, before any history recorder is attached and before Run,
+// which requires it: a reminder delivered while Run is still starting must stamp
+// the real bot name, not an empty one.
 func (b *Bot) SetIdentity(user *t.BotFullInfo) {
 	b.meMu.Lock()
 	defer b.meMu.Unlock()
@@ -236,18 +241,16 @@ func (b *Bot) SetExecutionDispatcher(dispatcher executionEventBus) func() {
 func (b *Bot) Run() error {
 	logger := b.loggerFromContext(b.ctx)
 
-	botUser, err := b.api.GetMe(b.ctx)
-	if err != nil {
-		logger.Error("cannot retrieve bot api user", "error", err)
-		sentry.CaptureException(err)
+	if b.identity().ID == 0 {
+		logger.Error("cannot start without the bot identity")
+		sentry.CaptureException(ErrNoIdentity)
 
-		return ErrGetMe
+		return ErrNoIdentity
 	}
 
-	b.enforceBotSettings(b.ctx, botUser)
-	b.SetIdentity(botUser)
+	b.enforceBotSettings(b.ctx)
 
-	logger.Info("telegram api connected",
+	logger.Info("telegram bot identity",
 		"id", b.me.ID,
 		"username", b.me.Username,
 		"first_name", b.me.FirstName,
@@ -257,7 +260,7 @@ func (b *Bot) Run() error {
 		"supports_inline_queries", b.me.SupportsInlineQueries)
 	sentry.AddBreadcrumb(&sentry.Breadcrumb{
 		Category: "telegram-api",
-		Message:  "Bot ID: " + strconv.FormatInt(botUser.ID, 10),
+		Message:  "Bot ID: " + strconv.FormatInt(b.me.ID, 10),
 		Level:    sentry.LevelInfo,
 	})
 	b.warnAboutPrivacyMode(b.ctx)
@@ -301,7 +304,9 @@ func (b *Bot) Run() error {
 
 	if b.adminUI != nil {
 		logger.Debug("syncing command menus")
-		b.adminUI.SyncCommandMenus(b.ctx)
+		syncCtx, cancel := context.WithTimeout(b.ctx, startupCallTimeout)
+		b.adminUI.SyncCommandMenus(syncCtx)
+		cancel()
 	}
 
 	logger.Debug("starting bot handler")

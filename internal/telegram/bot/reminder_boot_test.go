@@ -20,18 +20,14 @@ import (
 
 const bootTestToken = "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
-// slowTelegram answers the Bot API with controllable sendMessage and getMe
-// latencies, so a test can order the two round trips.
-func slowTelegram(t *testing.T, sendDelay, getMeDelay time.Duration) *httptest.Server {
+// slowTelegram answers the Bot API with a controllable sendMessage latency.
+func slowTelegram(t *testing.T, sendDelay time.Duration) *httptest.Server {
 	t.Helper()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
 		switch method := strings.TrimPrefix(r.URL.Path, "/bot"+bootTestToken+"/"); method {
-		case "getMe":
-			time.Sleep(getMeDelay)
-			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"first_name":"TestBot","username":"testbot"}}`))
 		case "sendMessage":
 			time.Sleep(sendDelay)
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":321,"date":1700000000,"chat":{"id":100500,"type":"private"},"text":"Reminder: buy milk"}}`))
@@ -80,13 +76,11 @@ func (s apiReminderSender) SendMessage(ctx context.Context, params *tg.SendMessa
 }
 
 // A reminder that fell due during downtime is delivered by the scheduler right
-// after a restart, while Bot.Run is still on its way to resolving the bot
-// identity. App wiring seeds the identity before attaching the recorder, so the
-// entry must carry the real bot name whichever round trip finishes first: here
-// sendMessage returns long before Run's getMe does, the order that used to
-// record an empty name (and race with Run's assignment under -race).
+// after a restart, possibly while Bot.Run is still starting. App wiring sets the
+// identity before attaching the recorder, so the entry must carry the real bot
+// name.
 func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
-	server := slowTelegram(t, 50*time.Millisecond, 400*time.Millisecond)
+	server := slowTelegram(t, 50*time.Millisecond)
 	api, err := tg.NewBot(bootTestToken, tg.WithAPIServer(server.URL), tg.WithDiscardLogger())
 	if err != nil {
 		t.Fatalf("create bot api: %v", err)
@@ -118,8 +112,8 @@ func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
 	}}, apiReminderSender{api: api}, nil, nil, reactionTestLogger())
 
 	// The wiring order of internal/app: the scheduler is already running, the
-	// identity (verified at startup) is seeded, the recorder is attached, and
-	// only then does Run resolve the identity itself.
+	// identity (verified at startup) is set, the recorder is attached, and only
+	// then does Run start.
 	go func() { _ = service.Run(ctx) }()
 	bot.SetIdentity(&tg.BotFullInfo{ID: 999, IsBot: true, FirstName: "TestBot", Username: "testbot"})
 	service.AttachDeliveryRecorder(bot)
@@ -149,8 +143,6 @@ func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
 		t.Fatalf("recorded entry = %+v", recorded)
 	}
 
-	// Let Run finish its own getMe (the write that raced) before teardown.
-	time.Sleep(450 * time.Millisecond)
 	cancel()
 	select {
 	case <-runDone:

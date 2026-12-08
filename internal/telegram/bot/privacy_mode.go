@@ -16,16 +16,19 @@ import (
 // next to nothing there.
 
 // enforceBotSettings turns privacy mode off when the deployment asked for it,
-// updating me on success. A refusal is not fatal: the bot works as before.
-func (b *Bot) enforceBotSettings(ctx context.Context, me *t.BotFullInfo) {
-	if !b.cfg.Telegram.ReadAllGroupMessages || me.CanReadAllGroupMessages {
+// updating the identity on success. A refusal is not fatal: the bot works as
+// before.
+func (b *Bot) enforceBotSettings(ctx context.Context) {
+	if !b.cfg.Telegram.ReadAllGroupMessages || b.identity().CanReadAllGroupMessages {
 		return
 	}
 
 	logger := b.loggerFromContext(ctx)
 	enabled := true
+	callCtx, cancel := context.WithTimeout(ctx, startupCallTimeout)
+	defer cancel()
 	// Only this setting: unset fields keep their @BotFather values.
-	err := b.api.SetMySettings(ctx, &t.SetMySettingsParams{CanReadAllGroupMessages: &enabled})
+	err := b.api.SetMySettings(callCtx, &t.SetMySettingsParams{CanReadAllGroupMessages: &enabled})
 	if err != nil {
 		// The request URL embeds the bot token, so only Telegram's numeric
 		// code is kept from the cause.
@@ -38,7 +41,9 @@ func (b *Bot) enforceBotSettings(ctx context.Context, me *t.BotFullInfo) {
 
 		return
 	}
-	me.CanReadAllGroupMessages = true
+	b.meMu.Lock()
+	b.me.CanReadAllGroupMessages = true
+	b.meMu.Unlock()
 	logger.Info("telegram privacy mode disabled", "hint", "groups the bot joined earlier may need it removed and added again")
 }
 

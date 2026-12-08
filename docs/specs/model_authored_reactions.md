@@ -101,7 +101,7 @@ Alice: That's a terrible pun.
 
 Re-use `state.Reaction` including real bot `UserID`, display name/username, emoji and timestamp. Update its documentation to permit bot-authored reactions on user messages. Update `llmcontext` comments/tests to reflect the broader semantics; **do not** hide bot-authored reactions from the model.
 
-The actual bot identity is obtained by the existing `Bot.Run()` `GetMe` call. Wire this verified identity into `tooluse.Runtime` **once before processing updates**, through a minimal startup hook or equivalent. Avoid making a new `GetMe` request per reaction, invented actor IDs, or cyclic package imports. A missing/uninitialized bot identity is a pre-send error.
+The actual bot identity is obtained by the startup `GetMe` check in `internal/app`. Wire this verified identity into `tooluse.Runtime` **once before processing updates**, through a minimal startup hook or equivalent. Avoid making a new `GetMe` request per reaction, invented actor IDs, or cyclic package imports. A missing/uninitialized bot identity is a pre-send error.
 
 Extend `state.ConversationStore` with a separate, explicit atomic operation for bot-authored reactions (e.g. `SetBotReaction(...)`). The current `SetMessageReactions(...)` must retain its incoming-reaction-only contract: it applies to `IsMe` bot messages, rejects stale Telegram update IDs, and remains unchanged for #100.
 

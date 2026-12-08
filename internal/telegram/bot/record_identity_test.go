@@ -30,7 +30,7 @@ func TestRecordBotMessageUsesIdentitySeededBeforeRun(t *testing.T) {
 	}
 }
 
-// SetIdentity (refreshed by Run) and the recorders run on different
+// Writers of the identity and the recorders run on different
 // goroutines; the identity they share must be synchronized. Under -race an
 // unguarded b.me fails this test; without -race it still checks that every
 // entry carries the identity.

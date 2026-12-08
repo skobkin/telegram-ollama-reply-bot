@@ -81,12 +81,12 @@ func TestEnforceReadingAllGroupMessages(t *testing.T) {
 			t.Parallel()
 
 			b, api, logs := newPrivacyTestBot(t, tc.enforce, tc.reject)
-			me := &tg.BotFullInfo{ID: 999, CanReadAllGroupMessages: tc.current}
+			b.SetIdentity(&tg.BotFullInfo{ID: 999, CanReadAllGroupMessages: tc.current})
 
-			b.enforceBotSettings(context.Background(), me)
+			b.enforceBotSettings(context.Background())
 
-			if me.CanReadAllGroupMessages != tc.want {
-				t.Fatalf("CanReadAllGroupMessages = %v, want %v", me.CanReadAllGroupMessages, tc.want)
+			if got := b.identity().CanReadAllGroupMessages; got != tc.want {
+				t.Fatalf("CanReadAllGroupMessages = %v, want %v", got, tc.want)
 			}
 			if len(api.bodies) != tc.calls {
 				t.Fatalf("setMySettings calls = %d, want %d", len(api.bodies), tc.calls)
