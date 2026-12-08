@@ -360,7 +360,10 @@ func Run(ctx context.Context) (runErr error) {
 
 	botUser, err := verifyTelegramIdentity(ctx, telegramAPI, logger, startupIdentityPolicy(telegramHTTP.CloseIdleConnections))
 	if err != nil {
-		sentry.CaptureException(err)
+		// A shutdown signal during the check is not a failure to report.
+		if !errors.Is(err, context.Canceled) {
+			sentry.CaptureException(err)
+		}
 
 		return err
 	}

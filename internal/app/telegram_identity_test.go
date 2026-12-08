@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -112,6 +113,54 @@ func TestVerifyTelegramIdentityRetries(t *testing.T) {
 				t.Fatalf("connection resets = %d, want one before each retry (%d)", got, tc.calls-1)
 			}
 		})
+	}
+}
+
+// An intercepting proxy may answer JSON that carries no API error at all.
+func TestVerifyTelegramIdentityRetriesAnswerWithoutError(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	api := identityAPI(t, tg.WithAPICaller(callerFunc(func(context.Context) (*ta.Response, error) {
+		if calls.Add(1) == 1 {
+			return &ta.Response{}, nil
+		}
+
+		return identityOK()
+	})))
+
+	if _, err := verifyTelegramIdentity(context.Background(), api, discardLogger(), quickPolicy(nil)); err != nil {
+		t.Fatalf("verifyTelegramIdentity: %v", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("getMe calls = %d, want 2", got)
+	}
+}
+
+// The rate limit names its own pause, which the policy caps.
+func TestVerifyTelegramIdentityWaitsOutRateLimit(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	api := identityAPI(t, tg.WithAPICaller(callerFunc(func(context.Context) (*ta.Response, error) {
+		if calls.Add(1) == 1 {
+			return &ta.Response{Error: &ta.Error{
+				ErrorCode:  http.StatusTooManyRequests,
+				Parameters: &ta.ResponseParameters{RetryAfter: 30},
+			}}, nil
+		}
+
+		return identityOK()
+	})))
+	logs := &bytes.Buffer{}
+	policy := quickPolicy(nil)
+	policy.maxWait = 20 * time.Millisecond
+
+	if _, err := verifyTelegramIdentity(context.Background(), api, slog.New(slog.NewTextHandler(logs, nil)), policy); err != nil {
+		t.Fatalf("verifyTelegramIdentity: %v", err)
+	}
+	if !strings.Contains(logs.String(), "retry_in=20ms") {
+		t.Fatalf("the pause must follow retry_after up to the cap: %q", logs.String())
 	}
 }
 

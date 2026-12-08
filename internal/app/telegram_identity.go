@@ -25,6 +25,8 @@ type identityPolicy struct {
 	timeout time.Duration
 	// backoff is the pause before the first retry, doubled for each next one.
 	backoff time.Duration
+	// maxWait caps the longer pause Telegram's rate limit may ask for.
+	maxWait time.Duration
 	// reset drops the pooled connections before a retry, so that it does not
 	// reuse one that stopped forwarding. It runs after the pause, which gives
 	// the abandoned request time to leave its connection idle.
@@ -32,7 +34,13 @@ type identityPolicy struct {
 }
 
 func startupIdentityPolicy(reset func()) identityPolicy {
-	return identityPolicy{attempts: 5, timeout: 15 * time.Second, backoff: time.Second, reset: reset}
+	return identityPolicy{
+		attempts: 5,
+		timeout:  15 * time.Second,
+		backoff:  time.Second,
+		maxWait:  time.Minute,
+		reset:    reset,
+	}
 }
 
 // verifyTelegramIdentity resolves the bot's own identity, logging the
@@ -56,10 +64,16 @@ func verifyTelegramIdentity(ctx context.Context, api *tg.Bot, logger *slog.Logge
 		attrs := []any{"attempt", attempt, "error", sanitized}
 		var apiErr *ta.Error
 		refused := false
-		if errors.As(err, &apiErr) {
+		wait := pause
+		// An answer of "ok": false without an error body yields a nil apiErr.
+		if errors.As(err, &apiErr) && apiErr != nil {
 			attrs = append(attrs, "error_code", apiErr.ErrorCode)
 			// Telegram answered: only its rate limit is worth waiting out.
 			refused = apiErr.ErrorCode != http.StatusTooManyRequests
+			if apiErr.Parameters != nil {
+				retryAfter := time.Duration(apiErr.Parameters.RetryAfter) * time.Second
+				wait = max(pause, min(retryAfter, policy.maxWait))
+			}
 		}
 
 		if refused || attempt >= policy.attempts || ctx.Err() != nil {
@@ -67,12 +81,12 @@ func verifyTelegramIdentity(ctx context.Context, api *tg.Bot, logger *slog.Logge
 
 			return nil, sanitized
 		}
-		logger.Warn("telegram api connect failed, retrying", append(attrs, "retry_in", pause)...)
+		logger.Warn("telegram api connect failed, retrying", append(attrs, "retry_in", wait)...)
 
 		select {
 		case <-ctx.Done():
 			return nil, safeerr.WrapTransport(ErrTelegramConnect, ctx.Err())
-		case <-time.After(pause):
+		case <-time.After(wait):
 		}
 		pause *= 2
 		policy.reset()
