@@ -2,7 +2,6 @@ package adminui
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -410,7 +409,7 @@ func (b screenBuilder) settings(data SettingsData) *Screen {
 // values are the effective ones with their override flag.
 func (data SettingsData) valueOf(spec adminconfig.FieldSpec) (string, bool) {
 	if data.Global {
-		return globalSettingsValue(data.View.Settings, spec), false
+		return formatValue(spec, globalSettingsValue(data.View.Settings, spec), nil), false
 	}
 
 	for _, field := range data.ChatView.Fields {
@@ -422,88 +421,6 @@ func (data SettingsData) valueOf(spec adminconfig.FieldSpec) (string, bool) {
 	return "", false
 }
 
-func globalSettingsValue(settings adminconfig.GlobalSettings, spec adminconfig.FieldSpec) string {
-	switch spec.Name {
-	case "character_name":
-		return settings.CharacterName
-	case "language":
-		return settings.Language
-	case "gender":
-		return settings.Gender
-	case "default_interactivity_mode":
-		return string(settings.DefaultInteractivityMode)
-	case "default_auto_summary_enabled":
-		return strconv.FormatBool(settings.DefaultAutoSummaryEnabled)
-	case "show_reply_previews":
-		return strconv.FormatBool(settings.ShowReplyPreviews)
-	case "default_preview_mode":
-		return string(settings.DefaultPreviewMode)
-	case "keep_tool_history":
-		return strconv.FormatBool(settings.KeepToolHistory)
-	case "web_search_enabled":
-		return strconv.FormatBool(settings.WebSearchEnabled)
-	case "image_generation_enabled":
-		return strconv.FormatBool(settings.ImageGenerationEnabled)
-	case "image_generation_model":
-		// No environment route exists for this model (#139): unset means the
-		// generate_image tool stays unavailable.
-		if settings.ImageGenerationModel == "" {
-			return unsetPlaceholder
-		}
-
-		return settings.ImageGenerationModel
-	case "chat_model", "summarize_model", "image_recognition_model":
-		if settings.ChatModel == "" && spec.Name == "chat_model" {
-			return envRoutePlaceholder
-		}
-		if value := globalModelValue(settings, spec.Name); value != "" {
-			return value
-		}
-
-		return envRoutePlaceholder
-	case "systemone_model":
-		if settings.SystemOneModel == "" {
-			return unsetPlaceholder
-		}
-
-		return settings.SystemOneModel
-	case "default_interaction_profile":
-		if settings.DefaultInteractionProfile == "" {
-			return string(adminconfig.ProfileNonInteractive)
-		}
-
-		return string(settings.DefaultInteractionProfile)
-	case "decision_instructions":
-		if settings.DecisionInstructions == "" {
-			return unsetPlaceholder
-		}
-
-		return settings.DecisionInstructions
-	default:
-		return ""
-	}
-}
-
-const (
-	// envRoutePlaceholder and unsetPlaceholder render empty global values in
-	// the settings screens: a blank line would read as a broken screen.
-	envRoutePlaceholder = "(environment route)"
-	unsetPlaceholder    = "(unset)"
-)
-
-func globalModelValue(settings adminconfig.GlobalSettings, name string) string {
-	switch name {
-	case "chat_model":
-		return settings.ChatModel
-	case "summarize_model":
-		return settings.SummarizeModel
-	case "image_recognition_model":
-		return settings.ImageRecognitionModel
-	default:
-		return ""
-	}
-}
-
 func (b screenBuilder) settingsFieldButton(spec adminconfig.FieldSpec) Button {
 	code, ok := FieldCode(spec.Name)
 	if !ok {
@@ -511,159 +428,6 @@ func (b screenBuilder) settingsFieldButton(spec adminconfig.FieldSpec) Button {
 	}
 
 	return b.btn("✎ "+truncateRunes(spec.Label, 16), VerbField, code)
-}
-
-// FieldEditorData feeds a single field editor screen.
-type FieldEditorData struct {
-	Global     bool
-	ScopeChat  int64
-	Spec       adminconfig.FieldSpec
-	Value      string
-	Overridden bool
-	// HasDiscovery reports that the backend serving this field's feature can
-	// list its models, enabling the picker. Filtering by advertised
-	// capabilities is best-effort: a listed model is not guaranteed to serve
-	// the feature well, so manual entry stays available and the picker text
-	// says so.
-	HasDiscovery bool
-	// Models is the cached backend list (empty until fetched); ModelPage is
-	// the shown 1-based page of that list.
-	Models    []string
-	ModelPage int
-}
-
-// modelPickerPages is the page count of a cached model list.
-func modelPickerPages(models []string) int {
-	if len(models) == 0 {
-		return 0
-	}
-
-	return (len(models) + ModelPickerPageSize - 1) / ModelPickerPageSize
-}
-
-func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
-	var text strings.Builder
-	scope := "Global"
-	if !data.Global {
-		scope = "Chat"
-	}
-	fmt.Fprintf(&text, "✎ %s — %s\n\n", data.Spec.Label, scope)
-	fmt.Fprintf(&text, "Current: %s\n", truncateRunes(data.Value, 80))
-	if data.Overridden {
-		text.WriteString("(chat override)\n")
-	}
-
-	var rows []ButtonRow
-	code, _ := FieldCode(data.Spec.Name)
-	switch data.Spec.Kind {
-	case adminconfig.KindEnum:
-		for _, option := range data.Spec.Enum {
-			label := "○ " + option.Label
-			if option.Value == data.Value {
-				label = "● " + option.Label
-			}
-			rows = append(rows, ButtonRow{b.btn(label, VerbValue, code, option.Value)})
-		}
-		// Chat-scope enum overrides inherit by clearing the override row —
-		// restoring the global default without touching unrelated settings.
-		if !data.Global && data.Overridden {
-			rows = append(rows, ButtonRow{b.btn("Inherit global", VerbClear, code)})
-		}
-	case adminconfig.KindBool:
-		rows = append(rows, ButtonRow{
-			b.btn(boolMark(data.Value == "true")+" On", VerbValue, code, "on"),
-			b.btn(boolMark(data.Value == "false")+" Off", VerbValue, code, "off"),
-		})
-	case adminconfig.KindBoolTriState:
-		rows = append(rows, ButtonRow{
-			b.btn("Inherit", VerbValue, code, "inh"),
-			b.btn(boolMark(data.Value == "true")+" On", VerbValue, code, "on"),
-			b.btn(boolMark(data.Value == "false")+" Off", VerbValue, code, "off"),
-		})
-	case adminconfig.KindString:
-		if data.HasDiscovery {
-			if len(data.Models) == 0 {
-				rows = append(rows, ButtonRow{b.btn("📋 Backend models", VerbModelList, code)})
-			} else {
-				text.WriteString("\nBackend-served models (filtered by what the backend advertises — manual entry always works):\n")
-				if pages := modelPickerPages(data.Models); pages > 1 {
-					fmt.Fprintf(&text, "page %d/%d\n", min(max(data.ModelPage, 1), pages), pages)
-				}
-				if data.Spec.Name == systemOneModelField && slices.ContainsFunc(data.Models, isRecommendedSystemOneModel) {
-					text.WriteString(recommendedNote)
-				}
-				rows = append(rows, b.modelPickerRows(code, data.Models, data.ModelPage)...)
-			}
-		}
-		input := "✏️ Enter value…"
-		if isClearableModelField(data.Spec.Name) {
-			input = "✏️ Enter model ID…"
-		}
-		rows = append(rows, ButtonRow{b.btn(input, VerbString, code)})
-		// Chat-scope string overrides inherit by clearing the override row —
-		// empty input is a rejected value, so the button is the only way
-		// back to the global value.
-		if !data.Global && data.Overridden {
-			rows = append(rows, ButtonRow{b.btn("Inherit global", VerbClear, code)})
-		}
-		if data.Global && data.Spec.Clearable && isClearableModelField(data.Spec.Name) && hasConcreteValue(data.Value) {
-			rows = append(rows, ButtonRow{b.danger(clearGlobalModelLabel(data.Spec.Name), VerbClearGlobal, code)})
-		}
-	}
-
-	rows = append(rows, b.footerRow())
-
-	return &Screen{Text: text.String(), Rows: rows}
-}
-
-// modelPickerRows renders one page of the cached backend list as two model
-// buttons per row plus pagination; selection carries the list INDEX because
-// model IDs overflow the 64-byte callback data limit.
-func (b screenBuilder) modelPickerRows(code string, models []string, page int) []ButtonRow {
-	pages := modelPickerPages(models)
-	if page < 1 {
-		page = 1
-	}
-	if page > pages {
-		page = pages
-	}
-
-	start := (page - 1) * ModelPickerPageSize
-	end := start + ModelPickerPageSize
-	if end > len(models) {
-		end = len(models)
-	}
-
-	rows := make([]ButtonRow, 0, 5)
-	for i := start; i < end; i += 2 {
-		row := ButtonRow{b.btn(modelButtonLabel(code, models[i]), VerbModelPick, code, strconv.Itoa(i))}
-		if i+1 < end {
-			row = append(row, b.btn(modelButtonLabel(code, models[i+1]), VerbModelPick, code, strconv.Itoa(i+1)))
-		}
-		rows = append(rows, row)
-	}
-
-	if pages > 1 {
-		nav := ButtonRow{}
-		if page > 1 {
-			nav = append(nav, b.btn("‹ Prev", VerbModelPage, strconv.Itoa(page-1)))
-		}
-		if page < pages {
-			nav = append(nav, b.btn("Next ›", VerbModelPage, strconv.Itoa(page+1)))
-		}
-		rows = append(rows, nav)
-	}
-
-	return rows
-}
-
-func isClearableModelField(name string) bool {
-	switch name {
-	case "chat_model", "summarize_model", "image_recognition_model", "image_generation_model", "systemone_model":
-		return true
-	default:
-		return false
-	}
 }
 
 // profileButton renders one profile option with the selection marker.
@@ -674,26 +438,6 @@ func (b screenBuilder) profileButton(code string, option adminconfig.EnumOption,
 	}
 
 	return b.btn(label, VerbValue, code, option.Value)
-}
-
-// hasConcreteValue reports whether the shown editor value is a stored
-// override rather than a placeholder (environment route / unset).
-func hasConcreteValue(value string) bool {
-	return value != "" && value != envRoutePlaceholder && value != unsetPlaceholder
-}
-
-// clearGlobalModelLabel distinguishes the two clear semantics: generation
-// models fall back to their environment route, the System One model has no
-// environment fallback and per-chat overrides survive the clear.
-func clearGlobalModelLabel(name string) string {
-	switch name {
-	case "systemone_model":
-		return "Clear global default model"
-	case "image_generation_model":
-		return "Clear model"
-	}
-
-	return "Reset to ENV default"
 }
 
 // InteractivityData feeds the interactivity submenu screen, which groups the
@@ -764,7 +508,7 @@ func (b screenBuilder) interactivity(data InteractivityData) *Screen {
 
 	modelCode, _ := FieldCode("systemone_model")
 	modelRow := ButtonRow{b.btn("Select model…", VerbField, modelCode)}
-	if data.Global && hasConcreteValue(data.Model) {
+	if data.Global && data.Model != "" {
 		modelRow = append(modelRow, b.danger("Clear global default model", VerbClearGlobal, modelCode))
 	}
 	rows = append(rows, modelRow)

@@ -52,7 +52,7 @@ func TestSystemOnePickerRecommendsD1TwoB(t *testing.T) {
 
 	// Discovering a recommended model persists and activates nothing.
 	store.assertCalls(t)
-	if !strings.Contains(built.Text, "Current: laya") {
+	if !strings.Contains(built.Text, "Effective: laya") {
 		t.Fatalf("the explicit selection must stay: %q", built.Text)
 	}
 
@@ -86,7 +86,7 @@ func TestSystemOnePickerRecommendationInChatScope(t *testing.T) {
 	chat := strconv.FormatInt(testGroupID, 10)
 	store.assertCalls(t, "SetChatField:"+chat+":systemone_model=d1-2b")
 
-	if !strings.Contains(screenButtons(built), "Inherit global") {
+	if !strings.Contains(screenButtons(built), "○ Use global") {
 		t.Fatalf("an override must stay clearable: %q", screenButtons(built))
 	}
 	tap(t, c, session, VerbClear, "so")

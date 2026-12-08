@@ -64,10 +64,10 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "character_name", Label: "Character name", Kind: KindString, MaxLen: 128},
 		{Name: "language", Label: "Language", Kind: KindString, MaxLen: 64},
 		{Name: "gender", Label: "Gender", Kind: KindString, MaxLen: 64},
-		{Name: "default_interactivity_mode", Label: "Default interactivity mode", Kind: KindEnum, Enum: InteractivityEnumOptions()},
-		{Name: "default_auto_summary_enabled", Label: "Default auto summary", Kind: KindBool},
+		{Name: "default_interactivity_mode", Label: "Interactivity mode", Kind: KindEnum, Enum: InteractivityEnumOptions()},
+		{Name: "default_auto_summary_enabled", Label: "Auto summary", Kind: KindBool},
 		{Name: "show_reply_previews", Label: "Show reply previews", Kind: KindBool},
-		{Name: "default_preview_mode", Label: "Default preview mode", Kind: KindEnum, Enum: GlobalPreviewModeEnumOptions()},
+		{Name: "default_preview_mode", Label: "Preview mode", Kind: KindEnum, Enum: GlobalPreviewModeEnumOptions()},
 		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBool},
 		{Name: "web_search_enabled", Label: "Web search", Kind: KindBool},
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBool},
@@ -76,7 +76,7 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "image_recognition_model", Label: "Image recognition model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "image_generation_model", Label: "Image generation model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "systemone_model", Label: "System One decision model", Kind: KindString, MaxLen: 128, Clearable: true},
-		{Name: "default_interaction_profile", Label: "Default interaction profile", Kind: KindEnum, Enum: InteractionProfileEnumOptions()},
+		{Name: "default_interaction_profile", Label: "Interaction profile", Kind: KindEnum, Enum: InteractionProfileEnumOptions()},
 		{Name: "decision_instructions", Label: "Decision instructions", Kind: KindString, MaxLen: 4000, Clearable: true, Multiline: true},
 	}
 }

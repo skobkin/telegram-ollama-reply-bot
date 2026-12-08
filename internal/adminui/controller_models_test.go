@@ -291,7 +291,7 @@ func TestClearGlobalModelSemantics(t *testing.T) {
 	session := mustOpen(t, c)
 
 	outcome := toFieldEditor(t, c, session, "cm")
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Reset to ENV default") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "↺ Reset to default (ENV route)") {
 		t.Fatalf("generation model editor must offer the ENV reset: %q", screenButtons(outcome.Render.Built))
 	}
 
@@ -306,7 +306,7 @@ func TestClearGlobalModelSemantics(t *testing.T) {
 	// Navigate to the SO model editor and clear there.
 	tap(t, c, session, VerbBack)
 	outcome = tap(t, c, session, VerbField, "so")
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Clear global default model") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "↺ Reset to default (unconfigured)") {
 		t.Fatalf("SO editor must offer the distinct clear label: %q", screenButtons(outcome.Render.Built))
 	}
 	outcome = tap(t, c, session, VerbClearGlobal, "so")
@@ -319,11 +319,11 @@ func TestClearGlobalModelSemantics(t *testing.T) {
 
 	// An unset model offers no clear button.
 	builtCM := toFieldEditor(t, c, session, "cm").Render.Built
-	if strings.Contains(screenButtons(builtCM), "Reset to ENV default") {
+	if strings.Contains(screenButtons(builtCM), "↺ Reset to default (ENV route)") {
 		t.Fatalf("unset model must not offer a clear, got %q", screenButtons(builtCM))
 	}
 	builtSO := tap(t, c, session, VerbField, "so").Render.Built
-	if strings.Contains(screenButtons(builtSO), "Clear global default model") {
+	if strings.Contains(screenButtons(builtSO), "↺ Reset to default (unconfigured)") {
 		t.Fatalf("unset SO model must not offer a clear, got %q", screenButtons(builtSO))
 	}
 }

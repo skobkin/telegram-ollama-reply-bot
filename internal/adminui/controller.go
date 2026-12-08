@@ -244,6 +244,9 @@ type ControllerOptions struct {
 	// ImageGenerationModels serves the image generation model picker. Nil
 	// means no generation backend is configured.
 	ImageGenerationModels ModelDiscovery
+	// EnvModelDefaults maps a model field to the model its environment route
+	// resolves to, so screens can name what an unset value means.
+	EnvModelDefaults map[string]string
 	// HideImageModel hides the image_recognition_model setting while the
 	// active image recognizer takes no model selection (MiniMax). Hiding is
 	// render-time only: a stored global value stays untouched.
@@ -291,6 +294,14 @@ func WithModelDiscovery(chat, image, systemOne ModelDiscovery) ControllerOption 
 func WithImageGenerationDiscovery(discovery ModelDiscovery) ControllerOption {
 	return func(o *ControllerOptions) {
 		o.ImageGenerationModels = discovery
+	}
+}
+
+// WithEnvModelDefaults names the environment route models of the model
+// fields (display only).
+func WithEnvModelDefaults(defaults map[string]string) ControllerOption {
+	return func(o *ControllerOptions) {
+		o.EnvModelDefaults = defaults
 	}
 }
 
@@ -2129,42 +2140,6 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 	}
 
 	return screen, nil
-}
-
-func (c *Controller) fieldEditorData(ctx context.Context, state ScreenState) (FieldEditorData, error) {
-	spec, err := fieldSpecFor(state.Field, state.ChatID)
-	if err != nil {
-		return FieldEditorData{}, err
-	}
-
-	data := FieldEditorData{
-		Global:       state.ChatID == 0,
-		ScopeChat:    state.ChatID,
-		Spec:         spec,
-		Models:       state.Models,
-		ModelPage:    state.Page,
-		HasDiscovery: c.discoveryFor(state.Field) != nil,
-	}
-	if state.ChatID == 0 {
-		settings, err := c.service.Store().GetGlobalSettings(ctx)
-		if err != nil {
-			return FieldEditorData{}, err
-		}
-		data.Value = globalSettingsValue(settings, spec)
-	} else {
-		view, err := c.service.EffectiveChatConfig(ctx, state.ChatID)
-		if err != nil {
-			return FieldEditorData{}, err
-		}
-		for _, field := range view.Fields {
-			if field.Spec.Name == state.Field {
-				data.Value = field.Effective
-				data.Overridden = field.Overridden
-			}
-		}
-	}
-
-	return data, nil
 }
 
 // interactivityData assembles the interactivity submenu data for one scope.

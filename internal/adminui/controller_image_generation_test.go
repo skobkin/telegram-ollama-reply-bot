@@ -20,7 +20,7 @@ func TestToolsSubmenuImageGenerationGlobalFlow(t *testing.T) {
 	if got := strings.Count(screenButtons(settings), "✎ Image generation"); got != 1 {
 		t.Fatalf("expected exactly one image generation button (the model) in the settings grid, got %d: %q", got, screenButtons(settings))
 	}
-	if !strings.Contains(settings.Text, "Image generation: true") {
+	if !strings.Contains(settings.Text, "Image generation: On") {
 		t.Fatalf("the permission must stay visible in the settings text: %q", settings.Text)
 	}
 
@@ -122,17 +122,17 @@ func TestImageGenerationSettingsHiddenWithoutBackend(t *testing.T) {
 }
 
 // The generation model is a global, manually entered string with no
-// environment route: an unset value reads "(unset)", the editor never offers a
+// environment route: an unset value reads "none", the editor never offers a
 // backend model picker, and a stored value can be cleared.
 func TestImageGenerationModelEditor(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
 
 	settings := tap(t, c, session, VerbGlobalSet).Render.Built
-	if !strings.Contains(settings.Text, "Image generation model: (unset)") {
-		t.Fatalf("an unset model must render as (unset), got %q", settings.Text)
+	if !strings.Contains(settings.Text, "Image generation model: none") {
+		t.Fatalf("an unset model must render as none, got %q", settings.Text)
 	}
-	if strings.Contains(settings.Text, "Image generation model: (environment route)") {
+	if strings.Contains(settings.Text, "Image generation model: ENV default") {
 		t.Fatalf("there is no environment route for the generation model: %q", settings.Text)
 	}
 	if got := strings.Count(screenButtons(settings), "✎ Image generation"); got != 1 {
@@ -150,17 +150,17 @@ func TestImageGenerationModelEditor(t *testing.T) {
 	if !strings.Contains(buttons, "Enter model ID") {
 		t.Fatalf("manual entry must be offered: %q", buttons)
 	}
-	if strings.Contains(buttons, "Clear model") {
+	if strings.Contains(buttons, "↺ Reset to default (none)") {
 		t.Fatalf("an unset model has nothing to clear: %q", buttons)
 	}
 
 	store.global.ImageGenerationModel = "MiniMax-H3-Image"
 	tap(t, c, session, VerbBack)
 	editor = tap(t, c, session, VerbField, "gm")
-	if !strings.Contains(editor.Render.Built.Text, "Current: MiniMax-H3-Image") {
+	if !strings.Contains(editor.Render.Built.Text, "Effective: MiniMax-H3-Image") {
 		t.Fatalf("the editor must show the stored model: %q", editor.Render.Built.Text)
 	}
-	if !strings.Contains(screenButtons(editor.Render.Built), "Clear model") {
+	if !strings.Contains(screenButtons(editor.Render.Built), "↺ Reset to default (none)") {
 		t.Fatalf("a stored model must be clearable: %q", screenButtons(editor.Render.Built))
 	}
 

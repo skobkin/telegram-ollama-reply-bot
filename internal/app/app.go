@@ -132,6 +132,23 @@ func envChatRouteModel(cfg config.LLMConfig) string {
 	return route.Model
 }
 
+// envModelDefaults maps the model settings fields that fall back to an
+// environment route to that route's model, for display in the admin menu.
+func envModelDefaults(cfg config.LLMConfig) map[string]string {
+	defaults := make(map[string]string, 3)
+	for field, feature := range map[string]string{
+		"chat_model":              "chat",
+		"summarize_model":         "summarize",
+		"image_recognition_model": "image_recognition",
+	} {
+		if route, err := cfg.RouteForFeature(feature); err == nil {
+			defaults[field] = route.Model
+		}
+	}
+
+	return defaults
+}
+
 // verifyStartupModels checks that every required feature model is available
 // on the service that will actually serve it. The main service always covers
 // chat and summarize. The image-recognition model is appended to the main
@@ -746,6 +763,7 @@ func Run(ctx context.Context) (runErr error) {
 			purposeDiscovery{lister: imageGenModels, purpose: modelcaps.ImageGeneration},
 		))
 	}
+	controllerOpts = append(controllerOpts, core.WithEnvModelDefaults(envModelDefaults(cfg.LLM)))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
 	if cfg.LLM.ImageRecognitionEnabled && cfg.LLM.ImageRecognition.Recognizer == config.ImageRecognizerMiniMaxVLM {

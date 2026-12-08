@@ -560,7 +560,7 @@ func TestTriStateBoolEditor(t *testing.T) {
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "keep_tool_history" {
 		t.Fatalf("field tap must open the editor: %+v", outcome.Render.Screen)
 	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Inherit") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "● Use global") {
 		t.Fatalf("tri-state editor must offer inherit: %q", screenButtons(outcome.Render.Built))
 	}
 
@@ -587,7 +587,7 @@ func TestAutoSummaryToggleEditors(t *testing.T) {
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "auto_summary_enabled" {
 		t.Fatalf("field tap must open the auto-summary editor: %+v", outcome.Render.Screen)
 	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Inherit") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "● Use global") {
 		t.Fatalf("auto-summary editor must offer inherit: %q", screenButtons(outcome.Render.Built))
 	}
 
@@ -682,8 +682,8 @@ func TestPreviewEditors(t *testing.T) {
 	calls = append(calls, "SetGlobalField:keep_tool_history=false")
 	store.assertCalls(t, calls...)
 
-	// Chat preview_mode enum editor: off is a valid choice here, and the
-	// explicit inherit row appears only while an override is stored.
+	// Chat preview_mode enum editor: off is a valid choice here, and an
+	// inherited value marks the inherit option, not the equal enum option.
 	tap(t, c, session, VerbCatalog, "1")
 	tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10))
 	tap(t, c, session, VerbChatSet)
@@ -694,24 +694,21 @@ func TestPreviewEditors(t *testing.T) {
 	}
 	buttons = screenButtons(outcome.Render.Built)
 	// The inherited current value is the global default set earlier in this
-	// test (all_tools), so that option carries the filled marker.
-	for _, want := range []string{"○ Off (typing indicator)", "○ Standard tools", "● All tools and durations"} {
+	// test (all_tools).
+	for _, want := range []string{"● Use global (All tools and durations)", "○ Off (typing indicator)", "○ Standard tools", "○ All tools and durations"} {
 		if !strings.Contains(buttons, want) {
 			t.Fatalf("chat preview editor must offer %q: %q", want, buttons)
 		}
-	}
-	if strings.Contains(buttons, "Inherit global") {
-		t.Fatalf("inherit must be hidden while no override is stored: %q", buttons)
 	}
 
 	tap(t, c, session, VerbValue, "pv", "all_tools")
 	calls = append(calls, "SetChatField:-100200300400:preview_mode=all_tools")
 	store.assertCalls(t, calls...)
 
-	// The stored override makes the enum editor offer explicit inherit; it
+	// With a stored override the inherit option is unmarked; choosing it
 	// clears the override row only, leaving unrelated settings untouched.
 	outcome = tap(t, c, session, VerbField, "pv")
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Inherit global") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "○ Use global") {
 		t.Fatalf("overridden preview editor must offer inherit: %q", screenButtons(outcome.Render.Built))
 	}
 
@@ -740,7 +737,7 @@ func TestPreviewEditors(t *testing.T) {
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "keep_tool_history" {
 		t.Fatalf("field tap must open the chat tool-history editor: %+v", outcome.Render.Screen)
 	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Inherit") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "● Use global") {
 		t.Fatalf("chat tool-history editor must offer inherit: %q", screenButtons(outcome.Render.Built))
 	}
 
@@ -2002,7 +1999,7 @@ func TestRecreateMenuSkipsNonAdmin(t *testing.T) {
 }
 
 // TestChatStringOverrideInheritsViaClear pins the chat-scope string-field
-// inherit control: an overridden chat_model editor offers "Inherit global",
+// inherit control: an overridden chat_model editor offers "Use global",
 // clearing only that override row, and the button is absent while nothing
 // is overridden (empty input is a rejected value, so the button is the only
 // way back).
@@ -2023,7 +2020,7 @@ func TestChatStringOverrideInheritsViaClear(t *testing.T) {
 	if outcome.Render.Screen.Kind != ScreenFieldEditor || outcome.Render.Screen.Field != "chat_model" {
 		t.Fatalf("field tap must open the chat-model editor: %+v", outcome.Render.Screen)
 	}
-	if !strings.Contains(screenButtons(outcome.Render.Built), "Inherit global") {
+	if !strings.Contains(screenButtons(outcome.Render.Built), "○ Use global") {
 		t.Fatalf("overridden chat string editor must offer inherit: %q", screenButtons(outcome.Render.Built))
 	}
 
@@ -2036,10 +2033,10 @@ func TestChatStringOverrideInheritsViaClear(t *testing.T) {
 		t.Fatalf("inherit must clear the chat_model override row")
 	}
 
-	// With the override gone the button disappears again.
+	// With the override gone the inherit option is the marked one.
 	outcome = tap(t, c, session, VerbField, "cm")
-	if strings.Contains(screenButtons(outcome.Render.Built), "Inherit global") {
-		t.Fatalf("inherit must be hidden without an override: %q", screenButtons(outcome.Render.Built))
+	if !strings.Contains(screenButtons(outcome.Render.Built), "● Use global") {
+		t.Fatalf("inherit must be marked without an override: %q", screenButtons(outcome.Render.Built))
 	}
 }
 
