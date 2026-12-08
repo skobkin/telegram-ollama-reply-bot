@@ -61,6 +61,7 @@ var (
 	errDecisionInvalidArguments = errors.New("invalid arguments for the decision tool")
 	errDecisionRequestTooLarge  = errors.New("decision request exceeds the size budget")
 	errDecisionBackendFailed    = errors.New("decision backend request failed")
+	errDecisionBackendRejected  = errors.New("decision backend rejected the request")
 	errDecisionInvalidResponse  = errors.New("decision backend returned an invalid response")
 	errDecisionResultTooLarge   = errors.New("decision result exceeds the result budget")
 )
@@ -317,6 +318,10 @@ func (r *Runtime) evaluateDecision(ctx context.Context, callCtx CallContext, dec
 		// model.
 		if errors.Is(err, systemone.ErrMalformed) || errors.Is(err, systemone.ErrInvalidRequest) {
 			return nil, errDecisionInvalidResponse
+		}
+
+		if errors.Is(err, systemone.ErrAuth) || errors.Is(err, systemone.ErrNotFound) {
+			return nil, errDecisionBackendRejected
 		}
 
 		return nil, errDecisionBackendFailed

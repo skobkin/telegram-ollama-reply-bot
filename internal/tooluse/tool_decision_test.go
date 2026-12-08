@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -590,6 +591,35 @@ func TestDecisionUnconfiguredAndBackendErrors(t *testing.T) {
 	_, err = wrongType.decisionChoose(context.Background(), decisionCallContext("decision-model"), args)
 	if !errors.Is(err, errDecisionInvalidResponse) {
 		t.Fatalf("mistyped answer must map to the response class, got %v", err)
+	}
+}
+
+// TestDecisionBackendFailureRetryability pins what the model is told: only
+// failures that can heal on their own invite a retry.
+func TestDecisionBackendFailureRetryability(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		class     ErrorClass
+		retryable bool
+	}{
+		{name: "unreachable", err: systemone.ErrUnavailable, class: ErrorTransient, retryable: true},
+		{name: "rejected credentials", err: fmt.Errorf("%w: http status 401", systemone.ErrAuth), class: ErrorPermanent},
+		{name: "not found", err: fmt.Errorf("%w: %w: http status 404", systemone.ErrUnavailable, systemone.ErrNotFound), class: ErrorPermanent},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := decisionTestRuntime(t, &stubDecisionClient{err: tc.err})
+
+			_, err := runtime.decisionChoose(context.Background(), decisionCallContext("decision-model"),
+				json.RawMessage(`{"state":"s","question":"q","options":{"a":"A","b":"B"}}`))
+			got := ClassifyError(err, false)
+			if got.Code != "decision_unavailable" || got.Class != tc.class || got.Retryable != tc.retryable {
+				t.Fatalf("got code=%q class=%q retryable=%t, want decision_unavailable %q %t",
+					got.Code, got.Class, got.Retryable, tc.class, tc.retryable)
+			}
+		})
 	}
 }
 

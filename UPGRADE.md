@@ -8,6 +8,7 @@ No change is required: a server root such as `http://llama-swap:8080` keeps work
 
 - The documented form is now `http://llama-swap:8080/v1`. Before this release that form produced requests to
   `/v1/v1/systemone`, which failed with HTTP 404.
+- The decision tools now report HTTP 401, 403 and 404 as permanent, not retryable, failures.
 
 ### The model decides more freely when to use tools
 

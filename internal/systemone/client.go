@@ -28,6 +28,9 @@ var (
 	ErrUnavailable   = errors.New("system one backend is unavailable")
 	ErrAuth          = errors.New("system one backend rejected credentials")
 	ErrMalformed     = errors.New("system one backend returned a malformed response")
+	// ErrNotFound accompanies ErrUnavailable for HTTP 404: a wrong base URL
+	// or an unknown model, which retrying cannot fix.
+	ErrNotFound = errors.New("system one endpoint or model was not found")
 )
 
 // Wire endpoints. The configured base URL may or may not already include the
@@ -283,6 +286,8 @@ func statusError(status int) error {
 		return fmt.Errorf("%w: http status %d", ErrAuth, status)
 	case status >= 300 && status < 400:
 		return fmt.Errorf("%w: redirect refused with http status %d", ErrUnavailable, status)
+	case status == http.StatusNotFound:
+		return fmt.Errorf("%w: %w: http status %d", ErrUnavailable, ErrNotFound, status)
 	default:
 		return fmt.Errorf("%w: http status %d", ErrUnavailable, status)
 	}

@@ -71,6 +71,8 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 		return NewToolError("tool_unavailable", ErrorUnavailable, "The decision backend is unavailable for this turn.", false, "")
 	case errors.Is(err, errDecisionBackendFailed):
 		return NewToolError("decision_unavailable", ErrorTransient, "The decision backend could not complete the request.", true, "")
+	case errors.Is(err, errDecisionBackendRejected):
+		return NewToolError("decision_unavailable", ErrorPermanent, "The decision backend rejected the request.", false, "Do not retry; an operator has to check the backend configuration.")
 	case errors.Is(err, errDecisionInvalidResponse):
 		return NewToolError("invalid_response", ErrorTransient, "The decision backend returned an invalid response.", true, "")
 	case errors.Is(err, errDecisionResultTooLarge):
