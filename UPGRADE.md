@@ -1,6 +1,6 @@
 # Upgrade Notes
 
-## Unreleased — changes since 0.33.1
+## 0.33.2 — changes since 0.33.1
 
 ### `SYSTEMONE__BASE_URL` takes `/v1`, like the LLM backend URL
 
