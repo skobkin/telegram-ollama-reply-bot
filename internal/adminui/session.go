@@ -367,20 +367,6 @@ func (m *Manager) ActiveSession(adminID int64) (*Session, bool) {
 	return session, true
 }
 
-// Close drops the admin's session (detaching it), whichever it currently is.
-func (m *Manager) Close(adminID int64) {
-	m.mu.Lock()
-	old := m.sessions[adminID]
-	delete(m.sessions, adminID)
-	m.mu.Unlock()
-
-	if old != nil {
-		old.mu.Lock()
-		old.detached = true
-		old.mu.Unlock()
-	}
-}
-
 // ClosedSession is what a closed menu leaves in the chat.
 type ClosedSession struct {
 	MenuMsgID   int

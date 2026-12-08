@@ -234,11 +234,13 @@ func TestSessionTTLSlidesOnReadOnlyActions(t *testing.T) {
 	}
 }
 
-func TestCloseDetachesAndDrops(t *testing.T) {
+func TestCloseSessionDetachesAndDrops(t *testing.T) {
 	m := NewManager(nil)
 	session := m.Replace(7, ScreenState{Kind: ScreenDashboard})
 
-	m.Close(7)
+	if _, ok := m.CloseSession(session); !ok {
+		t.Fatalf("the current session must close")
+	}
 
 	if m.Session(7) != nil {
 		t.Fatalf("close must drop the session from the map")
@@ -908,7 +910,7 @@ func TestMatchesPendingInput(t *testing.T) {
 	}
 
 	// No session at all matches nothing.
-	m.Close(7)
+	m.CloseSession(m.Session(7))
 	if m.MatchesPendingInput(7, 55) {
 		t.Fatalf("no session, no match")
 	}

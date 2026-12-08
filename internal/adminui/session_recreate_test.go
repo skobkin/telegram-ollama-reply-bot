@@ -85,7 +85,7 @@ func TestRecreateRenderMissingExpiredDetached(t *testing.T) {
 
 	clock := time.Unix(1700000000, 0)
 	mClock := NewManager(func() time.Time { return clock })
-	mClock.Replace(7, ScreenState{Kind: ScreenDashboard})
+	session := mClock.Replace(7, ScreenState{Kind: ScreenDashboard})
 
 	if err := mClock.RecreateRender(7, func(*Render, *Session) error { return nil }); err != nil {
 		t.Fatalf("live session must re-create, got %v", err)
@@ -96,7 +96,7 @@ func TestRecreateRenderMissingExpiredDetached(t *testing.T) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	mClock.Close(7)
+	mClock.CloseSession(session)
 	if err := mClock.RecreateRender(7, func(*Render, *Session) error { return nil }); !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("closed session must report gone, got %v", err)
 	}
