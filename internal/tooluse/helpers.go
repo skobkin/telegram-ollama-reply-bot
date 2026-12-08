@@ -53,9 +53,10 @@ func normalizeWhitespace(text string) string {
 
 // ExtractHTTPURLs returns the unique http(s) URLs mentioned in a message
 // text. Candidates are whitespace-separated fields with surrounding
-// punctuation trimmed; every returned URL has passed scheme validation and
-// round-trips through url.Parse, which keeps a fragment a fragment. Shared by
-// the link-scanning tools and the auto-summarizer.
+// punctuation trimmed, except brackets that close one inside the URL; every
+// returned URL has passed scheme validation and round-trips through url.Parse,
+// which keeps a fragment a fragment. Shared by the link-scanning tools and the
+// auto-summarizer.
 func ExtractHTTPURLs(text string) []string {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
@@ -64,8 +65,7 @@ func ExtractHTTPURLs(text string) []string {
 
 	result := make([]string, 0, len(fields))
 	for _, field := range fields {
-		candidate := strings.TrimSpace(field)
-		candidate = strings.Trim(candidate, `"'()[]{}<>.,;:!?`)
+		candidate := trimLinkPunctuation(field)
 		if !isValidToolURL(candidate) {
 			continue
 		}
@@ -79,6 +79,25 @@ func ExtractHTTPURLs(text string) []string {
 	}
 
 	return result
+}
+
+// trimLinkPunctuation strips the prose around a link. A trailing bracket stays
+// when the URL itself opened it, as in /wiki/Go_(game).
+func trimLinkPunctuation(field string) string {
+	candidate := strings.TrimLeft(field, linkPunctuation)
+	end := len(strings.TrimRight(candidate, linkPunctuation))
+
+	unclosed := map[byte]int{
+		')': strings.Count(candidate[:end], "(") - strings.Count(candidate[:end], ")"),
+		']': strings.Count(candidate[:end], "[") - strings.Count(candidate[:end], "]"),
+		'}': strings.Count(candidate[:end], "{") - strings.Count(candidate[:end], "}"),
+	}
+	for end < len(candidate) && unclosed[candidate[end]] > 0 {
+		unclosed[candidate[end]]--
+		end++
+	}
+
+	return candidate[:end]
 }
 
 func logToolResult(callCtx CallContext, result toolResult, attrs ...any) {
