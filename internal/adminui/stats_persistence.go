@@ -24,20 +24,20 @@ func WithStatsPersistence(p StatsPersister) ControllerOption {
 // resetNotice completes a reset notice with the durability outcome of the
 // reset generation. A temporary write failure promises a retry; disabled
 // persistence promises none.
-func (c *Controller) resetNotice(ctx context.Context, dataset string, generation uint64, base string) string {
+func (c *Controller) resetNotice(ctx context.Context, dataset string, generation uint64, base string) (NoticeKind, string) {
 	if c.opts.StatsPersistence == nil {
-		return base
+		return NoticeSuccess, base
 	}
 
 	out := c.opts.StatsPersistence.EnsureDurable(ctx, dataset, generation)
 	switch {
 	case out.Durable:
-		return base + " Reset saved."
+		return NoticeSuccess, base + " Reset saved."
 	case out.State.Disabled():
-		return base + " Applied in memory only: persistence for this dataset is disabled (" +
+		return NoticeWarning, base + " Applied in memory only: persistence for this dataset is disabled (" +
 			persistenceReason(out.State) + "). The reset will not be saved. Previously stored data remains unchanged."
 	default:
-		return base + " ⚠️ Applied, but saving it failed; it will be retried. If the bot stops abruptly " +
+		return NoticeWarning, base + " Applied, but saving it failed; it will be retried. If the bot stops abruptly " +
 			"before it is saved, the previous statistics come back."
 	}
 }

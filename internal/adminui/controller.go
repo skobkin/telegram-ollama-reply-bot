@@ -1608,14 +1608,14 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 			return errInvalidArg
 		}
 		generation := c.stats.ResetInteraction()
-		notice = c.resetNotice(ctx, statistics.InteractionDatasetName, generation,
+		kind, notice = c.resetNotice(ctx, statistics.InteractionDatasetName, generation,
 			"Interaction statistics reset — the observation period restarted.")
 	case ConfirmStatsTools:
 		if c.stats == nil {
 			return errInvalidArg
 		}
 		generation := c.stats.ResetToolUsage()
-		notice = c.resetNotice(ctx, statistics.ToolDatasetName, generation,
+		kind, notice = c.resetNotice(ctx, statistics.ToolDatasetName, generation,
 			"Tool statistics reset — the observation period restarted.")
 	case ConfirmStatsGeneral:
 		if c.stats == nil {

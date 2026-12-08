@@ -591,6 +591,14 @@ func TestInteractionResetNoticeReflectsDurability(t *testing.T) {
 			outcome := tap(t, c, session, VerbConfirmYes)
 
 			text := outcome.Render.Built.Text
+			// An unsaved reset is a warning, never a plain success.
+			mark := "⚠️ "
+			if tc.outcome.Durable {
+				mark = "✅ "
+			}
+			if !strings.HasPrefix(text, mark) || strings.Count(text, "⚠️") > 1 {
+				t.Fatalf("notice must start with %q and warn at most once:\n%s", mark, text)
+			}
 			for _, want := range tc.want {
 				if !strings.Contains(text, want) {
 					t.Fatalf("notice must contain %q:\n%s", want, text)
