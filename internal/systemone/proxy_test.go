@@ -157,7 +157,7 @@ func TestSystemOneTrafficFollowsProxyEnvironment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("list models: %v", err)
 		}
-		if len(models) != 1 || models[0] != "laya" {
+		if len(models) != 1 || models[0].ID != "laya" {
 			t.Fatalf("unexpected model list: %v", models)
 		}
 		if backend.hits.Load() != 1 {

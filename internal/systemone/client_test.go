@@ -7,11 +7,14 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 )
 
 // newTestClient builds a client against an httptest backend. Zero-value
@@ -481,15 +484,18 @@ func TestListModels(t *testing.T) {
 		if r.URL.Path != "/v1/models" {
 			t.Errorf("unexpected request path %q", r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"laya"},{"id":"julia-1"},{"id":"gemma4:e4b"}]}`))
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"laya"},{"id":"julia-1"},{"id":"gemma4:e4b","capabilities":{"completion_chat":true}}]}`))
 	}), nil)
 
 	models, err := client.ListModels(context.Background())
 	if err != nil {
 		t.Fatalf("list models: %v", err)
 	}
-	if len(models) != 3 || models[0] != "laya" {
+	if len(models) != 3 || models[0].ID != "laya" {
 		t.Fatalf("unexpected model list: %v", models)
+	}
+	if got := modelcaps.Filter(models, modelcaps.Decisions); !slices.Equal(got, []string{"laya", "julia-1"}) {
+		t.Fatalf("decision models = %v, want the chat-only model left out", got)
 	}
 }
 

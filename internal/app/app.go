@@ -30,6 +30,7 @@ import (
 	"telegram-ollama-reply-bot/internal/stickers"
 	"telegram-ollama-reply-bot/internal/support/httpclient"
 	"telegram-ollama-reply-bot/internal/support/markdown"
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/support/secretscrub"
 	"telegram-ollama-reply-bot/internal/systemone"
@@ -712,8 +713,10 @@ func Run(ctx context.Context) (runErr error) {
 	// serving each feature: the main service for chat/summarize, the
 	// dedicated image service when one is configured (else the shared
 	// connection), the System One client when the decision backend is
-	// configured. The image model setting is hidden while the model-free
-	// MiniMax recognizer is active.
+	// configured, the image generation connection when generation is on. Each
+	// list is narrowed to the models that may serve its feature. The image
+	// model setting is hidden while the model-free MiniMax recognizer is
+	// active.
 	var controllerOpts []core.ControllerOption
 	imageDiscovery := imageLLM
 	if imageDiscovery == nil {
@@ -725,9 +728,31 @@ func Run(ctx context.Context) (runErr error) {
 	// unconfigured — that field's picker falls back to manual entry).
 	var systemOneDiscovery core.ModelDiscovery
 	if systemOneClient.Configured() {
-		systemOneDiscovery = systemOneClient
+		systemOneDiscovery = purposeDiscovery{lister: systemOneClient, purpose: modelcaps.Decisions}
 	}
-	controllerOpts = append(controllerOpts, core.WithModelDiscovery(llmc, imageDiscovery, systemOneDiscovery))
+	controllerOpts = append(controllerOpts, core.WithModelDiscovery(
+		purposeDiscovery{lister: llmc, purpose: modelcaps.Chat},
+		purposeDiscovery{lister: imageDiscovery, purpose: modelcaps.Vision},
+		systemOneDiscovery,
+	))
+	if imageGenerator != nil {
+		imageGenCfg := cfg.LLM
+		imageGenCfg.Backends.OpenAICompat = config.OpenAICompatBackendConfig{
+			BaseURL:  cfg.ImageGeneration.OpenAICompat.BaseURL,
+			APIToken: cfg.ImageGeneration.OpenAICompat.APIToken,
+		}
+		// Listing only: generation requests stay with the imagegen backend.
+		imageGenModels, err := llm.NewService(imageGenCfg, prompts, resolver, llmHTTP, logManager.Logger("llm/imagegen"))
+		if err != nil {
+			logger.Error("failed to initialize image generation model list", "error", err)
+			sentry.CaptureException(err)
+
+			return err
+		}
+		controllerOpts = append(controllerOpts, core.WithImageGenerationDiscovery(
+			purposeDiscovery{lister: imageGenModels, purpose: modelcaps.ImageGeneration},
+		))
+	}
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
 	if cfg.LLM.ImageRecognitionEnabled && cfg.LLM.ImageRecognition.Recognizer == config.ImageRecognizerMiniMaxVLM {

@@ -9,6 +9,7 @@ import (
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/support/errreport"
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"time"
 
@@ -265,7 +266,7 @@ func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (bool, 
 			continue
 		}
 
-		models, err := s.backend.ListModels(ctx)
+		listed, err := s.backend.ListModels(ctx)
 		if err != nil {
 			// Image-feature model-check failures are sanitized before the log
 			// and Sentry: raw transport errors carry the endpoint URL, which
@@ -285,6 +286,13 @@ func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (bool, 
 			result[string(feature)] = false
 
 			continue
+		}
+
+		// Availability only: capability metadata filters the pickers and
+		// never fails the startup check.
+		models := make([]string, 0, len(listed))
+		for _, model := range listed {
+			models = append(models, model.ID)
 		}
 
 		// The chatID is 0 because the startup check covers global defaults
@@ -327,11 +335,11 @@ func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (bool, 
 	return true, result
 }
 
-// ListModels returns the backend's served model list, used by the admin UI
-// model pickers. Transport errors are sanitized before returning: the raw
-// SDK error can embed the endpoint URL, which may carry credentials, and
-// the list feeds UI flows that must never surface it.
-func (s *Service) ListModels(ctx context.Context) ([]string, error) {
+// ListModels returns the backend's served model list with its capability
+// metadata, used by the admin UI model pickers. Transport errors are sanitized
+// before returning: the raw client error can embed the endpoint URL, which may
+// carry credentials, and the list feeds UI flows that must never surface it.
+func (s *Service) ListModels(ctx context.Context) ([]modelcaps.Model, error) {
 	models, err := s.backend.ListModels(ctx)
 	if err != nil {
 		return nil, safeerr.WrapTransport(ErrLlmBackendRequestFailed, err)

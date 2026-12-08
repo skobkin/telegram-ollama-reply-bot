@@ -580,7 +580,7 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 			if len(data.Models) == 0 {
 				rows = append(rows, ButtonRow{b.btn("📋 Backend models", VerbModelList, code)})
 			} else {
-				text.WriteString("\nBackend-served models (availability, not capability — manual entry always works):\n")
+				text.WriteString("\nBackend-served models (filtered by what the backend advertises — manual entry always works):\n")
 				if data.Spec.Name == systemOneModelField && slices.ContainsFunc(data.Models, isRecommendedSystemOneModel) {
 					text.WriteString(recommendedNote)
 				}

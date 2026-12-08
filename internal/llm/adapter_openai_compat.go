@@ -5,15 +5,29 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"strings"
 	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 
 	"github.com/sashabaranov/go-openai"
 )
 
+// maxModelListBytes bounds a model list body. Large aggregators serve
+// hundreds of models with long descriptions, still well under this.
+const maxModelListBytes = 16 << 20
+
 type openAICompatBackend struct {
 	client *openai.Client
 	logger *slog.Logger
+
+	// Model listing is requested directly: the SDK's model type drops the
+	// capability metadata.
+	baseURL string
+	token   string
+	doer    openai.HTTPDoer
 }
 
 // newOpenAICompatBackend builds the OpenAI-compatible backend. httpClient,
@@ -30,8 +44,11 @@ func newOpenAICompatBackend(cfg config.OpenAICompatBackendConfig, httpClient ope
 	}
 
 	return &openAICompatBackend{
-		client: openai.NewClientWithConfig(clientCfg),
-		logger: logger,
+		client:  openai.NewClientWithConfig(clientCfg),
+		logger:  logger,
+		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
+		token:   cfg.APIToken,
+		doer:    clientCfg.HTTPClient,
 	}
 }
 
@@ -94,18 +111,46 @@ func (b *openAICompatBackend) Generate(ctx context.Context, req Request) (Respon
 	}, nil
 }
 
-func (b *openAICompatBackend) ListModels(ctx context.Context) ([]string, error) {
-	resp, err := b.client.ListModels(ctx)
+// ListModels reads GET {base}/models. Errors carry the status only, never the
+// provider body.
+func (b *openAICompatBackend) ListModels(ctx context.Context) ([]modelcaps.Model, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.baseURL+"/models", nil)
+	if err != nil {
+		return nil, fmt.Errorf("build model list request: %w", err)
+	}
+
+	req.Header.Set("Accept", "application/json")
+	if b.token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+
+	resp, err := b.doer.Do(req)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = resp.Body.Close() }()
 
-	models := make([]string, 0, len(resp.Models))
-	for _, model := range resp.Models {
-		models = append(models, model.ID)
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusBadRequest {
+		return nil, fmt.Errorf("model list request failed with http status %d", resp.StatusCode)
 	}
 
-	return models, nil
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxModelListBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read model list: %w", err)
+	}
+
+	if len(raw) > maxModelListBytes {
+		return nil, fmt.Errorf("model list exceeds %d bytes", maxModelListBytes)
+	}
+
+	var body struct {
+		Data []modelcaps.Model `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, fmt.Errorf("decode model list: %w", err)
+	}
+
+	return body.Data, nil
 }
 
 func openAIMessageFromMessage(message Message) openai.ChatCompletionMessage {

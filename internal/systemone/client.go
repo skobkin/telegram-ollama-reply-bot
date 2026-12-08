@@ -15,6 +15,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/support/httpclient"
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/support/urlredact"
 )
@@ -233,10 +234,10 @@ func (c *Client) Evaluate(ctx context.Context, req Request) (map[string]Answer, 
 	return answers, nil
 }
 
-// ListModels fetches the backend's model list for the admin picker.
-// Discovery establishes availability only, never capability: a listed model
-// is not guaranteed to answer decision questions.
-func (c *Client) ListModels(ctx context.Context) ([]string, error) {
+// ListModels fetches the backend's model list for the admin picker, with
+// whatever capability metadata the backend advertises. Neither guarantees that
+// a listed model answers decision questions.
+func (c *Client) ListModels(ctx context.Context) ([]modelcaps.Model, error) {
 	if !c.Configured() {
 		return nil, ErrNotConfigured
 	}
@@ -265,26 +266,22 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	}
 
 	var body struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []modelcaps.Model `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("%w: cannot decode model list", ErrMalformed)
 	}
 
-	models := make([]string, 0, len(body.Data))
 	for _, entry := range body.Data {
 		if strings.TrimSpace(entry.ID) == "" {
 			return nil, fmt.Errorf("%w: model list contains an entry without an id", ErrMalformed)
 		}
-		models = append(models, entry.ID)
 	}
-	if len(models) == 0 {
+	if len(body.Data) == 0 {
 		return nil, fmt.Errorf("%w: model list is empty", ErrMalformed)
 	}
 
-	return models, nil
+	return body.Data, nil
 }
 
 // statusError maps a non-2xx HTTP status to a typed error. 3xx values reach

@@ -6,10 +6,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 
 	"github.com/sashabaranov/go-openai"
 )
@@ -180,5 +182,78 @@ func TestNewOpenAICompatBackendUsesInjectedHTTPClient(t *testing.T) {
 
 	if resp.Message.Text() != "ok" {
 		t.Fatalf("unexpected reply content: %q", resp.Message.Text())
+	}
+}
+
+func TestOpenAICompatBackendListModelsKeepsCapabilities(t *testing.T) {
+	t.Parallel()
+
+	var seen *http.Request
+
+	doer := roundTripDoer(func(r *http.Request) (*http.Response, error) {
+		seen = r
+
+		return jsonHTTPResponse(`{"object":"list","data":[
+			{"id":"embed","architecture":{"input_modalities":["text"]},"capabilities":{"embeddings":true}},
+			{"id":"d1","architecture":{"output_modalities":["decisions"]}},
+			{"id":"plain","object":"model"}
+		]}`)
+	})
+	cfg := config.OpenAICompatBackendConfig{BaseURL: "http://openai-compat.test/v1/", APIToken: "tok"}
+	adapter := newOpenAICompatBackend(cfg, doer, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	models, err := adapter.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+
+	if seen.Method != http.MethodGet || seen.URL.String() != "http://openai-compat.test/v1/models" {
+		t.Fatalf("unexpected request: %s %s", seen.Method, seen.URL)
+	}
+
+	if got := seen.Header.Get("Authorization"); got != "Bearer tok" {
+		t.Fatalf("authorization = %q", got)
+	}
+
+	if got, want := modelcaps.Filter(models, modelcaps.Chat), []string{"plain"}; !slices.Equal(got, want) {
+		t.Fatalf("chat models = %v, want %v", got, want)
+	}
+
+	if got, want := modelcaps.Filter(models, modelcaps.Decisions), []string{"d1", "plain"}; !slices.Equal(got, want) {
+		t.Fatalf("decision models = %v, want %v", got, want)
+	}
+}
+
+func TestOpenAICompatBackendListModelsErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		status int
+		body   string
+	}{
+		"http error":     {http.StatusUnauthorized, `{"error":{"message":"echoed-secret"}}`},
+		"not json":       {http.StatusOK, `<html>`},
+		"oversized body": {http.StatusOK, `{"data":[],"pad":"` + strings.Repeat("a", maxModelListBytes) + `"}`},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			doer := roundTripDoer(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			cfg := config.OpenAICompatBackendConfig{BaseURL: "http://openai-compat.test"}
+			adapter := newOpenAICompatBackend(cfg, doer, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			models, err := adapter.ListModels(context.Background())
+			if err == nil {
+				t.Fatalf("expected an error, got %v", models)
+			}
+
+			if strings.Contains(err.Error(), "echoed-secret") {
+				t.Fatalf("error echoes the provider body: %v", err)
+			}
+		})
 	}
 }

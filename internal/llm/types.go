@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 )
 
 var (
@@ -134,5 +136,5 @@ type backend interface {
 	Name() string
 	Capabilities() Capabilities
 	Generate(ctx context.Context, req Request) (Response, error)
-	ListModels(ctx context.Context) ([]string, error)
+	ListModels(ctx context.Context) ([]modelcaps.Model, error)
 }

@@ -13,6 +13,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/support/modelcaps"
 )
 
 type stubBackend struct {
@@ -32,8 +33,17 @@ func (b *stubBackend) Generate(_ context.Context, req Request) (Response, error)
 
 	return b.response, b.generateErr
 }
-func (b *stubBackend) ListModels(context.Context) ([]string, error) {
-	return b.models, b.listModelsErr
+func (b *stubBackend) ListModels(context.Context) ([]modelcaps.Model, error) {
+	if b.listModelsErr != nil {
+		return nil, b.listModelsErr
+	}
+
+	models := make([]modelcaps.Model, 0, len(b.models))
+	for _, id := range b.models {
+		models = append(models, modelcaps.Model{ID: id})
+	}
+
+	return models, nil
 }
 
 func TestServiceAppliesConfiguredFeatureModels(t *testing.T) {

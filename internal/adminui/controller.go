@@ -214,12 +214,11 @@ type ChatSharedInput struct {
 	Username  string
 }
 
-// ModelDiscovery lists the model IDs a backend serves, for the settings
-// pickers. Discovery establishes availability only, never capability: a
-// listed model is not guaranteed to serve the feature well, so manual entry
-// always stays available. Implemented by *llm.Service and the System One
-// client; errors are reported to the admin as picker unavailability and
-// never echo transport details.
+// ModelDiscovery lists the model IDs offered for one settings picker. The
+// wiring narrows a backend's list by the capabilities it advertises, which is
+// best-effort: a listed model is not guaranteed to serve the feature well, so
+// manual entry always stays available. Errors are reported to the admin as
+// picker unavailability and never echo transport details.
 type ModelDiscovery interface {
 	ListModels(ctx context.Context) ([]string, error)
 }
@@ -239,6 +238,9 @@ type ControllerOptions struct {
 	// client) means the decision backend is unconfigured and pickers show
 	// discovery as unavailable.
 	SystemOneModels ModelDiscovery
+	// ImageGenerationModels serves the image generation model picker. Nil
+	// means no generation backend is configured.
+	ImageGenerationModels ModelDiscovery
 	// HideImageModel hides the image_recognition_model setting while the
 	// active image recognizer takes no model selection (MiniMax). Hiding is
 	// render-time only: a stored global value stays untouched.
@@ -279,6 +281,13 @@ type StatsReportRenderer func(pngreport.Report) ([]byte, error)
 func WithModelDiscovery(chat, image, systemOne ModelDiscovery) ControllerOption {
 	return func(o *ControllerOptions) {
 		o.ChatModels, o.ImageModels, o.SystemOneModels = chat, image, systemOne
+	}
+}
+
+// WithImageGenerationDiscovery wires the image generation model picker.
+func WithImageGenerationDiscovery(discovery ModelDiscovery) ControllerOption {
+	return func(o *ControllerOptions) {
+		o.ImageGenerationModels = discovery
 	}
 }
 
@@ -354,6 +363,8 @@ func (c *Controller) discoveryFor(field string) ModelDiscovery {
 		return c.opts.ImageModels
 	case "systemone_model":
 		return c.opts.SystemOneModels
+	case "image_generation_model":
+		return c.opts.ImageGenerationModels
 	default:
 		return nil
 	}
@@ -1262,7 +1273,7 @@ func (c *Controller) handleModelList(ctx context.Context, s *Session) error {
 		return nil //nolint:nilerr // the notice on the re-rendered editor is the handled outcome
 	}
 	if len(models) == 0 {
-		s.Screen.Notice = "The backend serves no models — enter the model ID manually."
+		s.Screen.Notice = "The backend lists no suitable models — enter the model ID manually."
 		s.MarkRerender()
 
 		return nil
