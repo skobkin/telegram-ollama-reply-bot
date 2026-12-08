@@ -40,6 +40,21 @@ func TestExtractMessageTextAppendsHiddenTextLinkURL(t *testing.T) {
 	}
 }
 
+func TestExtractMessageTextKeepsHiddenLinkThatPrefixesVisibleURL(t *testing.T) {
+	message := tg.Message{
+		Text: "(https://example.com/docs) and this",
+		Entities: []tg.MessageEntity{
+			{Type: tg.EntityTypeTextLink, URL: "https://example.com/doc"},
+			{Type: tg.EntityTypeTextLink, URL: "https://example.com/docs"},
+		},
+	}
+
+	want := "(https://example.com/docs) and this\nhttps://example.com/doc"
+	if got := extractMessageText(message); got != want {
+		t.Fatalf("unexpected text: %q", got)
+	}
+}
+
 func TestExtractMessageTextUsesCaptionEntitiesForHiddenLinks(t *testing.T) {
 	message := tg.Message{
 		Caption: "Attached source",

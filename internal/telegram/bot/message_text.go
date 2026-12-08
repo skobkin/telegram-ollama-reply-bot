@@ -1,7 +1,10 @@
 package bot
 
 import (
+	"slices"
 	"strings"
+
+	"telegram-ollama-reply-bot/internal/tooluse"
 
 	t "github.com/mymmrac/telego"
 )
@@ -22,10 +25,14 @@ func extractMessageText(message t.Message) string {
 		return strings.Join(links, "\n")
 	}
 
+	// Whole links only: a hidden target that is merely a prefix of a visible
+	// URL is a different link and must be kept.
+	visible := append(strings.Fields(body), tooluse.ExtractHTTPURLs(body)...)
+
 	var sb strings.Builder
 	sb.WriteString(body)
 	for _, link := range links {
-		if strings.Contains(body, link) {
+		if slices.Contains(visible, link) {
 			continue
 		}
 		sb.WriteString("\n")
