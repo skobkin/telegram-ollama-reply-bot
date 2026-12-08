@@ -50,7 +50,9 @@ func (a *Adapter) applyRender(ctx *th.Context, adminID int64, render *core.Rende
 		if err != nil {
 			return err
 		}
-		a.manager.AdoptMsgID(session, message.MessageID)
+		if !a.manager.AdoptMsgID(session, message.MessageID) {
+			a.deleteOrphanedMenu(ctx, adminID, message.MessageID)
+		}
 
 		return nil
 	})
@@ -59,6 +61,15 @@ func (a *Adapter) applyRender(ctx *th.Context, adminID int64, render *core.Rende
 		// sanitized kind only.
 		a.logger.Warn("admin ui render failed", "admin_id", adminID,
 			"error", safeerr.WrapTransport(errAdminScreenUpdate, err))
+	}
+}
+
+// deleteOrphanedMenu removes a just-sent menu whose session was closed or
+// replaced while the send was in flight (best-effort).
+func (a *Adapter) deleteOrphanedMenu(ctx context.Context, adminID int64, msgID int) {
+	if err := a.api.DeleteMessage(ctx, &t.DeleteMessageParams{ChatID: tu.ID(adminID), MessageID: msgID}); err != nil {
+		a.logger.Debug("admin ui orphaned menu delete failed", "admin_id", adminID, "message_id", msgID,
+			"error", safeerr.WrapTransport(errAdminMessageCleanup, err))
 	}
 }
 

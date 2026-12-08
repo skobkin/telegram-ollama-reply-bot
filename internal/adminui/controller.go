@@ -114,6 +114,9 @@ type Outcome struct {
 	Message      *TextMessage
 	Verify       *VerifyChat
 	DeleteMsgIDs []int
+	// CloseMenuMsgID is the menu message of a just-closed session. The adapter
+	// deletes it after any render still in flight; zero means nothing closed.
+	CloseMenuMsgID int
 	// Archive requests a long-running sticker ZIP export. The adapter applies
 	// the rest of the outcome first, then runs Controller.RunStickerArchive
 	// outside every session lock and applies the outcome it returns.
@@ -502,6 +505,12 @@ func (c *Controller) HandleCallback(ctx context.Context, adminID int64, msgID in
 		return Outcome{Answer: AnswerUnknown}, nil //nolint:nilerr
 	}
 
+	// Closing is not tied to the sequence number: whatever the menu shows, the
+	// admin wants it gone.
+	if action.Verb == VerbClose {
+		return c.closeMenu(adminID, msgID), nil
+	}
+
 	var effects fx
 	result, err := c.manager.Apply(adminID, action.Seq, func(s *Session) error {
 		if msgID != 0 && s.MsgID != 0 && msgID != s.MsgID {
@@ -526,6 +535,37 @@ func (c *Controller) HandleCallback(ctx context.Context, adminID int64, msgID in
 	default:
 		return c.notice(ctx, adminID, NoticeWarning, "Failed: "+err.Error()), nil
 	}
+}
+
+// closeMenu ends the session whose menu was pressed and reports what has to be
+// removed from the chat.
+func (c *Controller) closeMenu(adminID int64, msgID int) Outcome {
+	gone := Outcome{Answer: AnswerMenuGone}
+
+	session, live := c.manager.ActiveSession(adminID)
+	if !live {
+		return gone
+	}
+	if _, _, menuMsgID, _ := session.DetachedSnapshot(); msgID != 0 && menuMsgID != 0 && msgID != menuMsgID {
+		return gone
+	}
+	closed, ok := c.manager.CloseSession(session)
+	if !ok {
+		return gone
+	}
+
+	outcome := Outcome{Session: session, CloseMenuMsgID: closed.MenuMsgID}
+	if outcome.CloseMenuMsgID == 0 {
+		outcome.CloseMenuMsgID = msgID
+	}
+	if closed.PromptMsgID != 0 {
+		outcome.DeleteMsgIDs = []int{closed.PromptMsgID}
+	}
+	if closed.PickerLive {
+		outcome.DropPicker = MsgPickerClosed
+	}
+
+	return outcome
 }
 
 // HandleReply processes a reply in an admin DM that the adapter classified
@@ -720,7 +760,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if s.Screen.Kind == ScreenDashboard {
 			return clearNotice(s)
 		}
-		s.PushScreen(ScreenState{Kind: ScreenDashboard})
+		s.ResetToRoot()
 		s.MarkRerender()
 
 		return nil

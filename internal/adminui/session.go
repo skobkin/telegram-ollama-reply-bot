@@ -368,7 +368,7 @@ func (m *Manager) ActiveSession(adminID int64) (*Session, bool) {
 	return session, true
 }
 
-// Close drops the admin's session (detaching it), used by /cancel.
+// Close drops the admin's session (detaching it), whichever it currently is.
 func (m *Manager) Close(adminID int64) {
 	m.mu.Lock()
 	old := m.sessions[adminID]
@@ -380,6 +380,43 @@ func (m *Manager) Close(adminID int64) {
 		old.detached = true
 		old.mu.Unlock()
 	}
+}
+
+// ClosedSession is what a closed menu leaves in the chat.
+type ClosedSession struct {
+	MenuMsgID   int
+	PromptMsgID int
+	PickerLive  bool
+}
+
+// CloseSession ends exactly this session: a session that /admin has already
+// replaced is left alone. The leftovers are read in the same critical section
+// that detaches it, so no later adoption or commit can add one unnoticed.
+func (m *Manager) CloseSession(session *Session) (ClosedSession, bool) {
+	if session == nil {
+		return ClosedSession{}, false
+	}
+
+	m.mu.Lock()
+	if m.sessions[session.AdminID] != session {
+		m.mu.Unlock()
+
+		return ClosedSession{}, false
+	}
+	delete(m.sessions, session.AdminID)
+	m.mu.Unlock()
+
+	session.mu.Lock()
+	defer session.mu.Unlock()
+
+	session.detached = true
+	closed := ClosedSession{MenuMsgID: session.MsgID}
+	if p := session.Pending; p != nil {
+		closed.PromptMsgID = p.PromptMsgID
+		closed.PickerLive = p.Kind == PendingChatPicker && p.RequestID != 0
+	}
+
+	return closed, true
 }
 
 // ErrApply reports why an Apply could not run. Apply itself never performs
@@ -469,6 +506,14 @@ func (s *Session) PushScreen(next ScreenState) {
 	}
 	s.Stack = append(s.Stack, s.Screen)
 	s.Screen = next
+	s.dropPending()
+	s.Confirm = nil
+}
+
+// ResetToRoot returns to the dashboard and forgets the back history.
+func (s *Session) ResetToRoot() {
+	s.Stack = nil
+	s.Screen = ScreenState{Kind: ScreenDashboard}
 	s.dropPending()
 	s.Confirm = nil
 }
@@ -739,36 +784,52 @@ func (m *Manager) DeliverPendingInput(adminID int64, send func() error) error {
 	return send()
 }
 
+// AfterRenders runs fn once no visible render of the admin is in flight, and
+// holds further renders back until it returns. Removing a closed menu goes
+// through it, so an edit already under way cannot find the message gone and
+// send the menu again.
+func (m *Manager) AfterRenders(adminID int64, fn func()) {
+	gate := m.gateFor(adminID)
+
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+
+	fn()
+}
+
 // AdoptMsgID records a new screen message ID (after a successful edit,
 // resend, or automatic re-creation) — but only on the session the render
 // belongs to. A Telegram call that completes after /admin replaced the
 // session must never redirect the replacement's menu to the old session's
-// message. No-ops for missing, replaced, detached, or expired sessions.
+// message. Missing, replaced, closed, detached, or expired sessions refuse
+// the adoption and report false: the caller then owns the orphaned message.
 //
 // Presentation-only by design: the sliding TTL is untouched. An automatic
 // menu re-creation adopts its replacement message without extending the
 // session's inactivity window — otherwise recurring chat activity would
 // keep an unused session alive indefinitely. Genuine interactions already
 // slide the TTL through their own Apply commits.
-func (m *Manager) AdoptMsgID(session *Session, msgID int) {
+func (m *Manager) AdoptMsgID(session *Session, msgID int) bool {
 	if session == nil {
-		return
+		return false
 	}
 
 	m.mu.Lock()
 	current := m.sessions[session.AdminID]
 	m.mu.Unlock()
 	if current != session {
-		return
+		return false
 	}
 
 	session.mu.Lock()
 	defer session.mu.Unlock()
 
 	if session.detached || m.now().After(session.ExpiresAt) {
-		return
+		return false
 	}
 	session.MsgID = msgID
+
+	return true
 }
 
 // SetPendingPromptMsgID records the message ID of a sent input prompt as the

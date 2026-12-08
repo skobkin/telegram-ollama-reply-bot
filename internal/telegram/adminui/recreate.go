@@ -425,7 +425,13 @@ func (a *Adapter) resendMenu(ctx context.Context, adminID int64, render *core.Re
 		return err
 	}
 
-	a.manager.AdoptMsgID(session, message.MessageID)
+	if !a.manager.AdoptMsgID(session, message.MessageID) {
+		// Closed or replaced mid-send: take the new menu back and leave the
+		// old one to whoever now owns it.
+		a.deleteOrphanedMenu(ctx, adminID, message.MessageID)
+
+		return nil
+	}
 
 	if render.MsgID != 0 {
 		if delErr := a.api.DeleteMessage(ctx, &t.DeleteMessageParams{ChatID: tu.ID(adminID), MessageID: render.MsgID}); delErr != nil {

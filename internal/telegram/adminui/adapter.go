@@ -236,6 +236,9 @@ func (a *Adapter) notifyRecreate(chatID int64) {
 	}
 }
 
+// msgMenuClosed replaces a closed menu that cannot be deleted.
+const msgMenuClosed = "Menu closed."
+
 // handleCallback acknowledges exactly once and pre-answers: fast validation
 // (no DB, no session lock) answers the toast paths; otherwise the spinner is
 // cleared with an empty answer BEFORE any processing, and outcome feedback is
@@ -258,10 +261,13 @@ func (a *Adapter) handleCallback(ctx *th.Context, query t.CallbackQuery) error {
 		}
 	}
 
-	if !decodesAsAction(query.Data) {
+	action, err := core.DecodeAction(query.Data)
+	if err != nil {
+		// Malformed data is expected hostile input, answered with a toast —
+		// not an operational error.
 		answer(core.AnswerUnknown)
 
-		return nil
+		return nil //nolint:nilerr // handled by the toast
 	}
 	if !a.controller.IsAdmin(query.From.ID) {
 		answer(core.AnswerDenied)
@@ -275,14 +281,15 @@ func (a *Adapter) handleCallback(ctx *th.Context, query t.CallbackQuery) error {
 
 		return nil
 	}
-	session, live := a.manager.ActiveSession(query.From.ID)
-	if !live {
-		answer(core.AnswerMenuGone)
+	if !a.isActiveMenu(query.From.ID, msgID) {
+		if action.Verb != core.VerbClose {
+			answer(core.AnswerMenuGone)
 
-		return nil
-	}
-	if _, _, sessionMsgID, _ := session.DetachedSnapshot(); sessionMsgID != 0 && sessionMsgID != msgID {
-		answer(core.AnswerMenuGone)
+			return nil
+		}
+		// Closing a menu no session owns any more only removes that message.
+		answer(core.AnswerSilent)
+		a.removeMenu(ctx, query.From.ID, msgID)
 
 		return nil
 	}
@@ -301,13 +308,36 @@ func (a *Adapter) handleCallback(ctx *th.Context, query t.CallbackQuery) error {
 	return nil
 }
 
-// decodesAsAction reports whether the callback data parses as an admin UI
-// action (prefix, known verb, sequence). Malformed data is expected hostile
-// input, answered with a toast — not an operational error.
-func decodesAsAction(data string) bool {
-	_, err := core.DecodeAction(data)
+// isActiveMenu reports whether msgID can be the menu of the admin's live
+// session.
+func (a *Adapter) isActiveMenu(adminID int64, msgID int) bool {
+	session, live := a.manager.ActiveSession(adminID)
+	if !live {
+		return false
+	}
+	_, _, sessionMsgID, _ := session.DetachedSnapshot()
 
-	return err == nil
+	return sessionMsgID == 0 || sessionMsgID == msgID
+}
+
+// removeMenu deletes a menu message. Telegram refuses to delete old messages;
+// the menu is then replaced with a line without buttons.
+func (a *Adapter) removeMenu(ctx context.Context, adminID int64, msgID int) {
+	err := a.api.DeleteMessage(ctx, &t.DeleteMessageParams{ChatID: tu.ID(adminID), MessageID: msgID})
+	if err == nil {
+		return
+	}
+	a.logger.Debug("admin ui menu delete failed", "admin_id", adminID, "message_id", msgID,
+		"error", safeerr.WrapTransport(errAdminMessageCleanup, err))
+
+	if _, err := a.api.EditMessageText(ctx, &t.EditMessageTextParams{
+		ChatID:    tu.ID(adminID),
+		MessageID: msgID,
+		Text:      msgMenuClosed,
+	}); err != nil {
+		a.logger.Warn("admin ui cannot close the menu", "admin_id", adminID,
+			"error", safeerr.WrapTransport(errAdminScreenUpdate, err))
+	}
 }
 
 // callbackOrigin validates that the callback arrived on an accessible message
@@ -332,6 +362,12 @@ func callbackOrigin(query t.CallbackQuery) (int, bool) {
 func (a *Adapter) applyOutcome(ctx *th.Context, adminID int64, outcome core.Outcome) {
 	if outcome.Render != nil && outcome.Session != nil {
 		a.applyRender(ctx, adminID, outcome.Render, outcome.Session)
+	}
+
+	if outcome.CloseMenuMsgID != 0 {
+		a.manager.AfterRenders(adminID, func() {
+			a.removeMenu(ctx, adminID, outcome.CloseMenuMsgID)
+		})
 	}
 
 	for _, msgID := range outcome.DeleteMsgIDs {

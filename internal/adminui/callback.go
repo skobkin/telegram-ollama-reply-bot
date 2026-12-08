@@ -24,33 +24,34 @@ const CallbackPrefix = "a:"
 // The sequence number is always last and echoes the session Seq at render
 // time, so stale button presses are detectable.
 const (
-	VerbHome       = "home" // → dashboard
-	VerbCatalog    = "cat"  // args: <page> | <all|groups|private> filter | s (search) | a (add chat)
-	VerbChat       = "chat" // args: <chat_id> → chat card
-	VerbGlobalSet  = "gs"   // → global settings screen
-	VerbChatSet    = "cs"   // → chat settings screen (target chat in state)
-	VerbField      = "fld"  // args: <code> → field editor
-	VerbValue      = "val"  // args: <code>,<value> → apply enum/tri-state value
-	VerbString     = "str"  // args: <code> → request string input via ForceReply
-	VerbClear      = "clr"  // args: <code> → clear override / reset to global value
-	VerbPrompts    = "pr"   // → prompts menu
-	VerbPromptFeat = "pf"   // args: <ch|su|ir> → prompt detail
-	VerbPromptView = "pv"   // args: <feat> → view active prompt body
-	VerbPromptDL   = "pd"   // args: <feat> → download active prompt
-	VerbPromptBL   = "pb"   // args: <feat> → download builtin prompt
-	VerbPromptText = "pt"   // args: <feat> → replace via text input
-	VerbPromptUp   = "pu"   // args: <feat> → upload document
-	VerbPromptRstC = "prc"  // args: <feat> → reset chat prompt (confirm)
-	VerbPromptRstG = "pbg"  // args: <feat> → restore builtin global (confirm)
-	VerbAccess     = "ac"   // [args: <page>] → access screen
-	VerbAllowAdd   = "aw"   // args: <chat_id> → allowlist add
-	VerbAllowRem   = "ar"   // args: <chat_id> → allowlist remove (confirm)
-	VerbAccessPol  = "ap"   // args: <allowlist|allow_all> → switch policy (confirm)
-	VerbResetChat  = "rov"  // → reset ALL chat overrides (confirm)
-	VerbBack       = "back" // pop the navigation stack
-	VerbConfirmYes = "ok"   // confirm the pending confirmation
-	VerbConfirmNo  = "no"   // cancel the pending confirmation
-	VerbStats      = "st"   // → statistics screen
+	VerbHome       = "home"  // → dashboard
+	VerbCatalog    = "cat"   // args: <page> | <all|groups|private> filter | s (search) | a (add chat)
+	VerbChat       = "chat"  // args: <chat_id> → chat card
+	VerbGlobalSet  = "gs"    // → global settings screen
+	VerbChatSet    = "cs"    // → chat settings screen (target chat in state)
+	VerbField      = "fld"   // args: <code> → field editor
+	VerbValue      = "val"   // args: <code>,<value> → apply enum/tri-state value
+	VerbString     = "str"   // args: <code> → request string input via ForceReply
+	VerbClear      = "clr"   // args: <code> → clear override / reset to global value
+	VerbPrompts    = "pr"    // → prompts menu
+	VerbPromptFeat = "pf"    // args: <ch|su|ir> → prompt detail
+	VerbPromptView = "pv"    // args: <feat> → view active prompt body
+	VerbPromptDL   = "pd"    // args: <feat> → download active prompt
+	VerbPromptBL   = "pb"    // args: <feat> → download builtin prompt
+	VerbPromptText = "pt"    // args: <feat> → replace via text input
+	VerbPromptUp   = "pu"    // args: <feat> → upload document
+	VerbPromptRstC = "prc"   // args: <feat> → reset chat prompt (confirm)
+	VerbPromptRstG = "pbg"   // args: <feat> → restore builtin global (confirm)
+	VerbAccess     = "ac"    // [args: <page>] → access screen
+	VerbAllowAdd   = "aw"    // args: <chat_id> → allowlist add
+	VerbAllowRem   = "ar"    // args: <chat_id> → allowlist remove (confirm)
+	VerbAccessPol  = "ap"    // args: <allowlist|allow_all> → switch policy (confirm)
+	VerbResetChat  = "rov"   // → reset ALL chat overrides (confirm)
+	VerbBack       = "back"  // pop the navigation stack
+	VerbClose      = "close" // end the session and delete the menu
+	VerbConfirmYes = "ok"    // confirm the pending confirmation
+	VerbConfirmNo  = "no"    // cancel the pending confirmation
+	VerbStats      = "st"    // → statistics screen
 
 	// Statistics screen actions (#161): export, filter cycling, scope
 	// picking, and confirmation-gated resets.
@@ -94,7 +95,7 @@ var knownVerbs = map[string]bool{
 	VerbClear: true, VerbPrompts: true, VerbPromptFeat: true, VerbPromptView: true,
 	VerbPromptDL: true, VerbPromptBL: true, VerbPromptText: true, VerbPromptUp: true,
 	VerbPromptRstC: true, VerbPromptRstG: true, VerbAccess: true, VerbAllowAdd: true,
-	VerbAllowRem: true, VerbAccessPol: true, VerbResetChat: true, VerbBack: true,
+	VerbAllowRem: true, VerbAccessPol: true, VerbResetChat: true, VerbBack: true, VerbClose: true,
 	VerbConfirmYes: true, VerbConfirmNo: true, VerbStats: true,
 	VerbInteractivity: true, VerbTools: true, VerbModelList: true, VerbModelPage: true,
 	VerbModelPick: true, VerbClearGlobal: true,

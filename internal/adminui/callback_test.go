@@ -73,6 +73,11 @@ func TestCallbackWorstCaseFitsLimit(t *testing.T) {
 		t.Fatalf("worst case model pick too long: %q (%d bytes)", worstPick, len(worstPick))
 	}
 
+	worstClose := EncodeAction(VerbClose, 4294967295)
+	if len(worstClose) > MaxCallbackBytes {
+		t.Fatalf("worst case close callback too long: %q (%d bytes)", worstClose, len(worstClose))
+	}
+
 	// Enabling the longest profile name through the scope confirmation.
 	worstProfile := EncodeAction(VerbValue, 4294967295, "ip", "non_interactive")
 	if len(worstProfile) > MaxCallbackBytes {

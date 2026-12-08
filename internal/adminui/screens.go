@@ -71,10 +71,14 @@ func (b screenBuilder) danger(label, verb string, args ...string) Button {
 	return button
 }
 
-// footerRow is the standard bottom row: back in the navigation stack, then
-// the dashboard shortcut.
+// footerRow is the last row of every screen below the dashboard: back in the
+// navigation stack, the dashboard shortcut, and closing the menu.
 func (b screenBuilder) footerRow() ButtonRow {
-	return ButtonRow{b.btn("‹ Back", VerbBack), b.btn("⌂ Home", VerbHome)}
+	return ButtonRow{b.btn("‹ Back", VerbBack), b.btn("⌂ Home", VerbHome), b.closeButton()}
+}
+
+func (b screenBuilder) closeButton() Button {
+	return b.btn("✕ Close", VerbClose)
 }
 
 // DashboardData feeds the dashboard screen.
@@ -102,13 +106,14 @@ func (b screenBuilder) dashboard(data DashboardData) *Screen {
 	}
 
 	rows = append(rows,
-		ButtonRow{b.btn("Chats", VerbCatalog, "1"), b.btn("Global settings", VerbGlobalSet)},
-		ButtonRow{b.btn("Prompts", VerbPrompts), b.btn("Access", VerbAccess)},
-		ButtonRow{b.btn("Statistics", VerbStats), b.btn("Refresh", VerbHome)},
+		ButtonRow{b.btn("💬 Chats", VerbCatalog, "1"), b.btn("🌍 Global settings", VerbGlobalSet)},
+		ButtonRow{b.btn("📝 Prompts", VerbPrompts), b.btn("🔐 Access", VerbAccess)},
 	)
+	last := ButtonRow{b.btn("📊 Statistics", VerbStats)}
 	if data.Stickers {
-		rows = append(rows, ButtonRow{b.btn("🎟 Stickers", VerbStickers)})
+		last = append(last, b.btn("🎟 Stickers", VerbStickers))
 	}
+	rows = append(rows, last, ButtonRow{b.closeButton()})
 
 	return &Screen{Text: text.String(), Rows: rows}
 }
@@ -1050,11 +1055,12 @@ type InteractionStatsView struct {
 func (b screenBuilder) statistics(data StatisticsData) *Screen {
 	text := "📊 Statistics\n\n" + data.General
 
-	rows := []ButtonRow{
-		{b.btn("Refresh", VerbStats), b.btn("‹ Back", VerbBack)},
-	}
+	var rows []ButtonRow
+	refresh := b.btn("Refresh", VerbStats)
 
-	if data.Interaction != nil {
+	if data.Interaction == nil {
+		rows = append(rows, ButtonRow{refresh})
+	} else {
 		v := data.Interaction
 		interaction := "\n\n🔗 Interaction (" + v.Mode + ", rubric v" + strconv.Itoa(v.RubricVersion) + ")\n"
 		interaction += "Period since " + v.PeriodStartedAt.Format("2006-01-02 15:04") +
@@ -1088,11 +1094,11 @@ func (b screenBuilder) statistics(data StatisticsData) *Screen {
 				b.danger("Reset interaction", VerbStatsResetI),
 				b.danger("Reset general", VerbStatsResetG),
 			},
-			ButtonRow{b.btn("🛠 Tool statistics", VerbToolStats)},
+			ButtonRow{refresh, b.btn("🧰 Tool statistics", VerbToolStats)},
 		)
 	}
 
-	rows = append(rows, ButtonRow{b.btn("⌂ Home", VerbHome)})
+	rows = append(rows, b.footerRow())
 
 	return &Screen{Text: truncateRunes(text, 3800), Rows: rows}
 }
@@ -1118,15 +1124,13 @@ type ToolStatsView struct {
 }
 
 func (b screenBuilder) toolStats(data ToolStatsData) *Screen {
-	rows := []ButtonRow{{b.btn("Refresh", VerbToolStats), b.btn("‹ Back", VerbBack)}}
+	refresh := b.btn("Refresh", VerbToolStats)
 	if data.View == nil {
-		rows = append(rows, ButtonRow{b.btn("⌂ Home", VerbHome)})
-
-		return &Screen{Text: "🛠 Tool statistics\n\nStatistics are not available.", Rows: rows}
+		return &Screen{Text: "🧰 Tool statistics\n\nStatistics are not available.", Rows: []ButtonRow{{refresh}, b.footerRow()}}
 	}
 
 	v := data.View
-	text := "🛠 Tool statistics\n\n"
+	text := "🧰 Tool statistics\n\n"
 	text += "Period since " + v.PeriodStartedAt.Format("2006-01-02 15:04") + " · resets: " + strconv.FormatUint(v.PeriodResets, 10) + "\n"
 	text += "Scope: " + v.ScopeLabel + "\n" + v.Persistence + "\n\n"
 	switch {
@@ -1143,14 +1147,14 @@ func (b screenBuilder) toolStats(data ToolStatsData) *Screen {
 		text += "\n⚠️ " + v.Warning + "\n"
 	}
 
-	rows = append(rows,
-		ButtonRow{
+	rows := []ButtonRow{
+		{
 			b.btn("Scope ▸ "+truncateRunes(v.ScopeLabel, 16), VerbStatsScope),
 			b.btn("⬇ Export JSON + PNG", VerbToolExport),
 		},
-		ButtonRow{b.danger("Reset tool statistics", VerbStatsResetT)},
-		ButtonRow{b.btn("⌂ Home", VerbHome)},
-	)
+		{refresh, b.danger("Reset tool statistics", VerbStatsResetT)},
+		b.footerRow(),
+	}
 
 	return &Screen{Text: truncateRunes(text, 3800), Rows: rows}
 }
@@ -1223,7 +1227,7 @@ func (b screenBuilder) confirm(data ConfirmData) *Screen {
 		confirmButton = b.danger("Confirm (danger)", VerbConfirmYes)
 	}
 
-	rows := []ButtonRow{{confirmButton, b.btn("Cancel", VerbConfirmNo)}}
+	rows := []ButtonRow{{confirmButton, b.btn("Cancel", VerbConfirmNo)}, {b.closeButton()}}
 
 	return &Screen{Text: text, Rows: rows}
 }
