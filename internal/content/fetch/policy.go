@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"strings"
@@ -11,9 +12,10 @@ import (
 // policy is the deny-by-default network policy applied to every connection
 // the fetcher makes. It blocks the non-public IP ranges that make SSRF
 // possible (loopback, private, link-local, cloud metadata, CGNAT, multicast,
-// unspecified and broadcast addresses) plus operator-added CIDR ranges and
-// domains. There is deliberately no allow-list: DENY_* settings extend the
-// built-in ranges, they never replace them.
+// unspecified, broadcast and other special-use addresses) plus
+// operator-added CIDR ranges and domains. There is deliberately no
+// allow-list: DENY_* settings extend the built-in ranges, they never replace
+// them.
 type policy struct {
 	deniedRanges []*net.IPNet
 	denyDomains  []string
@@ -38,12 +40,23 @@ func defaultDeniedRanges() []*net.IPNet {
 		"255.255.255.255/32",
 		// IPv4 multicast.
 		"224.0.0.0/4",
+		// IPv4 IETF protocol assignments, benchmarking, reserved.
+		"192.0.0.0/24",
+		"198.18.0.0/15",
+		"240.0.0.0/4",
 		// IPv6 loopback, link-local, unique-local, multicast, unspecified.
 		"::1/128",
 		"fe80::/10",
 		"fc00::/7",
 		"ff00::/8",
 		"::/128",
+		// IPv6 forms that carry an IPv4 address and have no place in public
+		// fetching: deprecated IPv4-compatible, Teredo, local-use NAT64
+		// (RFC 8215). Well-known NAT64 and 6to4 are checked by the address
+		// they embed instead, see embeddedIPv4.
+		"::/96",
+		"2001::/32",
+		"64:ff9b:1::/48",
 	}
 
 	ranges := make([]*net.IPNet, 0, len(cidrs))
@@ -96,15 +109,16 @@ func parseCIDRs(raw []string) ([]*net.IPNet, error) {
 
 // allowedIP reports whether a resolved address may be dialed. IPv4-mapped
 // IPv6 addresses (::ffff:127.0.0.1) are normalized to their 4-byte form first
-// so they match the IPv4 ranges they really belong to; anything unparseable
-// or empty is denied (fail closed).
+// so they match the IPv4 ranges they really belong to; NAT64 and 6to4
+// addresses must pass both as written and as the IPv4 address they lead to.
+// Anything unparseable or empty is denied (fail closed).
 func (p *policy) allowedIP(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
 
-	// To4() maps 4-in-6 forms (and deprecated IPv4-compatible addresses) to
-	// the 4-byte representation; a genuine IPv6 address stays 16 bytes.
+	// To4() maps only IPv4-mapped addresses to the 4-byte representation;
+	// every other IPv6 address, IPv4-compatible ones included, stays 16 bytes.
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
@@ -115,8 +129,35 @@ func (p *policy) allowedIP(ip net.IP) bool {
 		}
 	}
 
+	if v4 := embeddedIPv4(ip); v4 != nil {
+		return p.allowedIP(v4)
+	}
+
 	return true
 }
+
+// embeddedIPv4 returns the IPv4 address a translating network delivers an
+// IPv6 address to: the well-known NAT64 prefix 64:ff9b::/96 (RFC 6052) and
+// 6to4 2002::/16 (RFC 3056). Other addresses give nil. These prefixes are not
+// denied outright because a host behind DNS64 reaches every IPv4-only site
+// through the first one.
+func embeddedIPv4(ip net.IP) net.IP {
+	if len(ip) != net.IPv6len {
+		return nil
+	}
+
+	switch {
+	case bytes.HasPrefix(ip, nat64Prefix):
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	case ip[0] == 0x20 && ip[1] == 0x02:
+		return net.IPv4(ip[2], ip[3], ip[4], ip[5])
+	}
+
+	return nil
+}
+
+// nat64Prefix is the 96-bit well-known NAT64 prefix.
+var nat64Prefix = []byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}
 
 // allowedHostname reports whether a URL host may be requested. IP-literal
 // hosts are checked against the IP ranges; names are lowercased, converted to

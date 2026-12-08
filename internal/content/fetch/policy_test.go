@@ -31,6 +31,20 @@ func TestPolicyDeniedIPRanges(t *testing.T) {
 		"fd12:3456::1",     // IPv6 unique-local (fd00::/8 inside fc00::/7)
 		"ff02::1",          // IPv6 multicast
 		"::",               // unspecified
+
+		"192.0.0.8",      // IETF protocol assignments
+		"198.18.0.1",     // benchmarking lower bound
+		"198.19.255.255", // benchmarking upper bound
+		"240.0.0.1",      // reserved
+		"::127.0.0.1",    // IPv4-compatible loopback
+		"::a00:1",        // IPv4-compatible private
+		"2001::1",        // Teredo
+		"64:ff9b:1::1",   // local-use NAT64
+
+		"64:ff9b::7f00:1",    // NAT64 around loopback
+		"64:ff9b::a9fe:a9fe", // NAT64 around cloud metadata
+		"2002:a00:1::",       // 6to4 around RFC 1918
+		"2002:7f00:1::1",     // 6to4 around loopback
 	}
 
 	for _, raw := range denied {
@@ -51,6 +65,11 @@ func TestPolicyDeniedIPRanges(t *testing.T) {
 		"100.128.0.0",     // just above CGNAT
 		"2606:4700:4700::1111",
 		"2001:4860:4860::8888",
+		"192.0.1.1",        // just above IETF protocol assignments
+		"198.17.255.255",   // just below benchmarking
+		"198.20.0.0",       // just above benchmarking
+		"64:ff9b::808:808", // NAT64 around a public address (IPv6-only hosts with DNS64)
+		"2002:808:808::",   // 6to4 around a public address
 	}
 
 	for _, raw := range allowed {
@@ -61,6 +80,22 @@ func TestPolicyDeniedIPRanges(t *testing.T) {
 
 	if p.allowedIP(nil) {
 		t.Error("expected nil IP to be denied")
+	}
+}
+
+func TestPolicyUserCIDRsApplyToEmbeddedIPv4(t *testing.T) {
+	t.Parallel()
+
+	denied, err := parseCIDRs([]string{"203.0.113.0/24"})
+	if err != nil {
+		t.Fatalf("parse cidrs: %v", err)
+	}
+	p := &policy{deniedRanges: append(defaultDeniedRanges(), denied...)}
+
+	for _, raw := range []string{"64:ff9b::cb00:7101", "2002:cb00:7101::"} {
+		if p.allowedIP(net.ParseIP(raw)) {
+			t.Errorf("expected %s to be denied by the operator range", raw)
+		}
 	}
 }
 
