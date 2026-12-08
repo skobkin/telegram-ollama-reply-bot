@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	core "telegram-ollama-reply-bot/internal/adminui"
@@ -31,7 +30,6 @@ import (
 	"telegram-ollama-reply-bot/internal/support/httpclient"
 	"telegram-ollama-reply-bot/internal/support/markdown"
 	"telegram-ollama-reply-bot/internal/support/modelcaps"
-	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/support/secretscrub"
 	adminui "telegram-ollama-reply-bot/internal/telegram/adminui"
 	"telegram-ollama-reply-bot/internal/telegram/bot"
@@ -250,45 +248,6 @@ func verifySearcherAuth(ctx context.Context, searcher search.Searcher, logger *s
 // pollingMonitorInterval is how often a stuck Telegram poll is looked for.
 const pollingMonitorInterval = time.Minute
 
-// verifyTelegramIdentity resolves the bot's own identity, logging the
-// outcome. A failed GetMe is sanitized before it is logged or returned:
-// telego's transport errors embed the token-bearing API URL, and the telego
-// logger's redaction does not cover this path. The caller may report the
-// returned error to Sentry and to the startup failure as-is.
-func verifyTelegramIdentity(ctx context.Context, api *tg.Bot, logger *slog.Logger) (*tg.BotFullInfo, error) {
-	botUser, err := api.GetMe(ctx)
-	if err != nil {
-		sanitized := safeerr.WrapTransport(ErrTelegramConnect, err)
-		logger.Error("telegram api connect failed", "error", sanitized)
-
-		return nil, sanitized
-	}
-
-	logger.Info("telegram api connected", "bot_id", botUser.ID, "bot_username", botUser.Username)
-
-	return botUser, nil
-}
-
-// botIdentityFromUser converts the verified startup identity into the
-// tool runtime's actor identity, with the same display-name derivation the
-// bot package uses for its own stored replies.
-func botIdentityFromUser(botUser *tg.BotFullInfo) tooluse.BotIdentity {
-	if botUser == nil {
-		return tooluse.BotIdentity{}
-	}
-
-	name := strings.TrimSpace(botUser.FirstName)
-	if name == "" {
-		name = botUser.Username
-	}
-
-	return tooluse.BotIdentity{
-		UserID:   botUser.ID,
-		Name:     name,
-		Username: botUser.Username,
-	}
-}
-
 // imageModelLogValue returns the value logged as image_model: the configured
 // model on an OpenAI-compatible route, or an empty string when the active
 // recognizer does not use one (the recognizer name is logged separately).
@@ -380,14 +339,15 @@ func Run(ctx context.Context) (runErr error) {
 	transport.LogNetworkRouting(logger, cfg)
 
 	// Telegram identity is resolved before any wiring that needs it: the bot
-	// handle is baked into the prompt renderer below, and bot.Run performs its
-	// own (idempotent) GetMe later.
+	// handle is baked into the prompt renderer below, and bot.Run works with
+	// this same identity.
 	pollingHealth := transport.NewPollingHealth(logManager.Logger("telegram/transport"), bot.PollRequestTimeout)
+	telegramHTTP := transport.NewHTTPClient(pollingHealth)
 	telegramAPI, err := tg.NewBot(cfg.Bot.Telegram.Token, tg.WithLogger(bot.NewLogger(
 		logManager.Logger("telegram/bot").With("source", "telego"),
 		cfg.Bot.Telegram.Token,
 	)), tg.WithAPICaller(transport.NewPollingCaller(
-		transport.NewHTTPClient(pollingHealth),
+		telegramHTTP,
 		bot.PollRequestTimeout,
 		pollingHealth,
 	)))
@@ -398,7 +358,7 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	botUser, err := verifyTelegramIdentity(ctx, telegramAPI, logger)
+	botUser, err := verifyTelegramIdentity(ctx, telegramAPI, logger, startupIdentityPolicy(telegramHTTP.CloseIdleConnections))
 	if err != nil {
 		sentry.CaptureException(err)
 
@@ -712,8 +672,8 @@ func Run(ctx context.Context) (runErr error) {
 		},
 	)
 
-	// The scheduler and tools can record bot messages before Run has resolved
-	// the identity itself; seed it from the one verified at startup.
+	// The bot works with the identity verified at startup. It is set before the
+	// scheduler or the tools can record a bot message, and before Run.
 	botService.SetIdentity(botUser)
 
 	// Interactive admin UI: controller (sessions, screens) plus the Telegram

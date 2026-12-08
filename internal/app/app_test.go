@@ -385,7 +385,7 @@ func TestVerifyTelegramIdentitySanitizesFailures(t *testing.T) {
 	}
 
 	logs := &bytes.Buffer{}
-	_, err = verifyTelegramIdentity(context.Background(), api, slog.New(slog.NewTextHandler(logs, nil)))
+	_, err = verifyTelegramIdentity(context.Background(), api, slog.New(slog.NewTextHandler(logs, nil)), quickPolicy(nil))
 	if err == nil {
 		t.Fatal("expected verifyTelegramIdentity to fail")
 	}
