@@ -2,6 +2,13 @@
 
 ## Unreleased — changes since 0.33.1
 
+### `SYSTEMONE__BASE_URL` takes `/v1`, like the LLM backend URL
+
+No change is required: a server root such as `http://llama-swap:8080` keeps working.
+
+- The documented form is now `http://llama-swap:8080/v1`. Before this release that form produced requests to
+  `/v1/v1/systemone`, which failed with HTTP 404.
+
 ### The model decides more freely when to use tools
 
 No configuration, ENV or database change is needed.

@@ -418,8 +418,9 @@ type ImageOpenAICompatConfig struct {
 // sent. The endpoint is deployment configuration on purpose — runtime model
 // selection lives in SQLite, but endpoint URLs and credentials never do.
 type SystemOneConfig struct {
-	// BaseURL is the decision backend root, e.g. http://llama-swap.internal:8080.
-	// The client appends /v1/systemone and /v1/models.
+	// BaseURL is the decision API base, e.g. http://llama-swap.internal:8080/v1.
+	// The client appends /systemone and /models, adding /v1 first when the URL
+	// does not end with it.
 	BaseURL string `koanf:"base_url"`
 	// APIKey is the optional bearer token. llama-swap deployments typically
 	// require it; a llama.cpp server without --api-key accepts requests

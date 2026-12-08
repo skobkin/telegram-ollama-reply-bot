@@ -30,10 +30,12 @@ var (
 	ErrMalformed     = errors.New("system one backend returned a malformed response")
 )
 
-// Wire endpoints appended to the configured base URL.
+// Wire endpoints. The configured base URL may or may not already include the
+// versionPath segment; see versionedBase.
 const (
-	evaluatePath    = "/v1/systemone"
-	modelsPath      = "/v1/models"
+	versionPath     = "/v1"
+	evaluatePath    = versionPath + "/systemone"
+	modelsPath      = versionPath + "/models"
 	contentTypeJSON = "application/json"
 )
 
@@ -41,8 +43,10 @@ const (
 // instead of importing internal/config so the package stays free of
 // application configuration types; internal/app copies the values over.
 type Config struct {
-	// BaseURL is the decision backend root. Empty means unconfigured: the
-	// client constructs fine but refuses every call with ErrNotConfigured.
+	// BaseURL is the decision API base including /v1, like the other
+	// OpenAI-style endpoints; the server root without it is accepted too.
+	// Empty means unconfigured: the client constructs fine but refuses every
+	// call with ErrNotConfigured.
 	BaseURL string
 	// APIKey is the optional bearer token. Empty sends no Authorization
 	// header (llama.cpp without --api-key requires none).
@@ -110,15 +114,27 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 		return http.ErrUseLastResponse
 	}
 
+	base := versionedBase(parsed)
+
 	return &Client{
-		endpoint:  parsed.JoinPath(evaluatePath),
-		modelsURL: parsed.JoinPath(modelsPath),
+		endpoint:  base.JoinPath("systemone"),
+		modelsURL: base.JoinPath("models"),
 		apiKey:    cfg.APIKey,
 		budget:    cfg.InputBudgetBytes,
 		maxBody:   cfg.MaxResponseBytes,
 		client:    client,
 		logger:    logger,
 	}, nil
+}
+
+// versionedBase returns the base URL ending in the version segment, adding it
+// only when the operator left it out.
+func versionedBase(base *url.URL) *url.URL {
+	if strings.HasSuffix(strings.TrimRight(base.EscapedPath(), "/"), versionPath) {
+		return base
+	}
+
+	return base.JoinPath(versionPath)
 }
 
 // Configured reports whether the client has a decision backend. The engine
