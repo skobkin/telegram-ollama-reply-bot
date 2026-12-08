@@ -54,8 +54,8 @@ func normalizeWhitespace(text string) string {
 // ExtractHTTPURLs returns the unique http(s) URLs mentioned in a message
 // text. Candidates are whitespace-separated fields with surrounding
 // punctuation trimmed; every returned URL has passed scheme validation and
-// round-trips through url.ParseRequestURI. Shared by the link-scanning tools
-// and the auto-summarizer.
+// round-trips through url.Parse, which keeps a fragment a fragment. Shared by
+// the link-scanning tools and the auto-summarizer.
 func ExtractHTTPURLs(text string) []string {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
@@ -70,7 +70,7 @@ func ExtractHTTPURLs(text string) []string {
 			continue
 		}
 
-		parsed, err := url.ParseRequestURI(candidate)
+		parsed, err := url.Parse(candidate)
 		if err != nil {
 			continue
 		}
