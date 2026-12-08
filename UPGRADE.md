@@ -18,6 +18,20 @@ No database change is needed, and no stored model selection is changed.
   rejected.
 - **Admin UI**: the image generation model can now be picked from the backend's list.
 
+### Reworked admin menu
+
+No action is needed: stored settings, prompts and access rules are unchanged.
+
+- Global and per-chat settings share one layout of sections: Persona, Models, Interactivity, Replies & summaries, Tools,
+  Prompts. The chat card, the settings button grids and the Interactivity and Tools submenus are gone.
+- The interactivity mode is now set in the Interactivity section instead of buttons on the chat card.
+- Decision instructions moved to Prompts.
+- `Reset overrides` is replaced by `Reset settings (keep prompts)` and `Reset ALL`. The first one keeps the decision
+  instructions, which the old button removed; use `Reset ALL` to remove them together with the chat's prompt templates.
+- `➕ Add chat` is in Access only.
+- `✕ Close` deletes the panel and stops it from being re-created after new messages; `/admin` opens it again.
+- Buttons of a panel left open across the upgrade may answer "Unknown action"; send `/admin` for a fresh one.
+
 ## 0.33.2 — changes since 0.33.1
 
 ### `SYSTEMONE__BASE_URL` takes `/v1`, like the LLM backend URL
@@ -470,18 +484,18 @@ Capability map:
 |------------|----------|
 | `/admin_help` | `/admin` dashboard |
 | `/chat_list` | Dashboard → Chats |
-| `/config_fields_global`, `/config_fields_chat` | Settings screens list every field inline |
-| `/config_show [chat_id]` | Global/chat settings screens and the chat card |
-| `/config_set_global <field> <value>` | Global settings → field editor (buttons or reply) |
-| `/config_set_chat <chat_id> <field> <value>` | Chat card → Edit settings, or the on-card interactivity buttons |
-| `/config_clear_chat <chat_id> <field\|all>` | Field editor `Inherit`, or the chat card's confirmed `Reset overrides` |
+| `/config_fields_global`, `/config_fields_chat` | Settings sections list every field with its value |
+| `/config_show [chat_id]` | Global or chat settings hub and its sections |
+| `/config_set_global <field> <value>` | Global settings → section → field editor (buttons or reply) |
+| `/config_set_chat <chat_id> <field> <value>` | Chats → chat → section → field editor |
+| `/config_clear_chat <chat_id> <field\|all>` | Field editor `Use global`, or the chat's confirmed resets |
 | `/prompt_features` | Dashboard → Prompts |
 | `/prompt_show <feature> [chat_id]` | Prompt detail → View |
 | `/prompt_set_global <feature> <template>` | Prompt detail → Replace via text |
 | `/prompt_set_chat <chat_id> <feature> <template>` | Prompt detail (chat scope) → Replace via text / Upload |
-| `/prompt_clear_chat <chat_id> <feature>` | Prompt detail (chat scope) → Reset to global |
-| `/whitelist_add <chat_id>` | Chat card → Allowlist add; Access → Add chat (native picker or numeric ID) |
-| `/whitelist_remove <chat_id>` | Access screen or chat card → remove (confirmed) |
+| `/prompt_clear_chat <chat_id> <feature>` | Prompt detail (chat scope) → Use global prompt |
+| `/whitelist_add <chat_id>` | Chat settings → Add to allowlist; Access → Add chat (native picker or numeric ID) |
+| `/whitelist_remove <chat_id>` | Access screen or chat settings → remove (confirmed) |
 | `/whitelist_list` | Access screen |
 
 ## DM restrictions (#62)

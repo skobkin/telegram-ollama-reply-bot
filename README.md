@@ -279,7 +279,7 @@ chat messages.
 
 External search can consume paid provider resources, so administrators can control it per chat without touching the
 provider configuration. Providers, credentials and the backend chain stay in ENV; the permission is a runtime setting
-in the admin UI (`🛠 Tools` submenu):
+in the admin UI (`🛠 Tools` section):
 
 - Global `Web search` (default **on**, so existing deployments keep their behavior) and a per-chat override with three
   states: inherit the global value, enabled, disabled.
@@ -300,7 +300,7 @@ at three levels and spend-bounded:
   `POST {base}/images/generations` endpoint works, not only OpenAI models; for MiniMax use
   `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL=https://api.minimax.io/v1`.
 - **Runtime (admin UI):** a global `Image generation model` (backend list or manual entry, **no environment default** —
-  until one is set the tool stays unavailable) and an `Image generation` permission in the `🛠 Tools` submenu: global default **on** plus a
+  until one is set the tool stays unavailable) and an `Image generation` permission in the `🛠 Tools` section: global default **on** plus a
   per-chat override (inherit / on / off).
 - **Per turn:** at most one billed attempt per turn (a failed attempt counts), a per-chat cooldown
   (`IMAGE_GENERATION__CHAT_COOLDOWN`), and a global concurrency cap.
@@ -329,8 +329,8 @@ The auto-summarizer is an optional per-chat mode: when enabled for a chat, the b
 (the ones it would otherwise ignore), and when such a message contains one or more links to long-form content, it
 fetches the article and posts an automatic summary as a reply to the linking message.
 
-- **Enable it per chat** from the admin UI (chat card or chat settings, `Auto summary`), or flip the global default
-  (`Default auto summary`) and let chats inherit it. The feature is off everywhere by default.
+- **Enable it per chat** from the admin UI (`💬 Replies & summaries` → `Auto summary`), or flip the same setting in
+  the global settings and let chats inherit it. The feature is off everywhere by default.
 - The mode is **independent of the interactivity mode**: a chat with interactivity `disabled` but auto-summary on still
   gets automatic summaries. Messages the bot already answers conversationally (mentions, replies to it, private DMs)
   are never auto-summarized — no double answers. As a consequence, fully interactive private chats never trigger it.
@@ -440,7 +440,7 @@ in forward passes without token generation; the bot uses it in two ways:
 
 Both share the backend configured via the `SYSTEMONE__*` environment variables, or the main LLM backend when
 `SYSTEMONE__BASE_URL` is empty (it must serve `/v1/systemone`); the decision model is selected globally or per chat in
-the admin UI (Interactivity submenu). Profiles range from `non_interactive` (the default —
+the admin UI (`🧠 Interactivity` or `🤖 Models` section). Profiles range from `non_interactive` (the default —
 nothing proactive ever happens) through reactions-only presets to talk-enabled ones with different thresholds.
 Proactive evaluation serializes per chat (at most one decision or action in flight per chat); explicit triggers
 never wait behind it. Decision requests contain the persona prompt, bounded recent history, and the evaluated
@@ -527,33 +527,35 @@ Administration is a Telegram-native interactive panel. Send `/admin` in a privat
 `BOT__ADMIN_IDS` only) to open the dashboard; every screen is inline buttons — no commands to memorize. `/cancel`
 dismisses a pending input and reopens the panel. Sessions are ephemeral and expire after 30 minutes of inactivity.
 
-- **Chats** — searchable catalog (8 per page, filter by groups/private). The chat card shows effective access,
-  interactivity, and settings; interactivity modes switch right on the card, `Inherit global` clears a chat override,
-  and `Reset overrides` (confirmed) clears everything the card overrides.
-- **Auto-summary toggle** — per chat (`Auto summary`, tri-state with inherit) and global (`Default auto summary`),
-  edited like any other boolean field.
-- **Preview settings** — global (`Show reply previews` master switch, `Default preview mode`, `Keep tool history`)
-  and per-chat (`Preview mode` enum with explicit inherit while overridden, `Keep tool history` tri-state). While
-  the master switch is off, chat screens hide the preview rows — stored overrides stay untouched.
-- **Tools** — `Web search` and `Image generation` permissions and `Keep tool history` (global value and per-chat tri-state each) live in one
-  `🛠 Tools` submenu reachable from the chat card and both settings screens; the settings text still lists their
-  effective values. The submenu shows whether a chat inherits or overrides a value and the global value it would
-  inherit. `Keep tool history` follows the preview master switch, and `Web search` and `Image generation` are hidden
-  without a configured search or generation backend.
-- **Models** — global defaults and per-chat overrides for generation, summarize, image-recognition, and System One
-  decision models. Each model field opens a picker fed by the backend that serves that feature, plus an
-  `✏️ Enter model ID…` ForceReply input. See [Model capabilities](#model-capabilities) for what the picker lists. Generation models also offer `Reset to ENV default` (returns to the `LLM__FEATURES__*` route);
-  the System One model instead offers `Clear global default model` — per-chat overrides survive the clear. The global-only
-  `Image generation model` has no environment route, offers a `Clear model` button, and is hidden without a configured
-  generation backend.
-- **Interactivity** — global (`Default interaction profile`, `Decision instructions`) and per-chat
-  (`Interaction profile`, `Decision instructions`) settings in one `🧠 Interactivity` submenu; leaving the global
-  default profile `non_interactive` asks for a scope confirmation that shows how many chats inherit it.
-- **Global settings / chat settings** — one editor per field: enum and boolean fields are buttons; text fields ask for
-  a reply (three attempts on invalid input, then the input is cancelled).
-- **Prompts** — per feature (chat, summarize, image recognition): view, download the active or built-in template,
-  replace via text, or upload a `.txt`/`.md` file (UTF-8, at most 32 KiB). Reset-to-global (chat scope) and
-  restore-built-in (global) are confirmed and visually marked as destructive.
+- **Chats** — searchable catalog (8 per page, filter by groups/private); `🌍 Global` heads the list as a shortcut to
+  the global settings.
+- **Settings** — global and per-chat settings share one layout. The hub shows the interactivity mode and profile, warns
+  when an interactive profile has no decision model, and for a chat also shows its access state and lists what it
+  overrides. Each section lists its settings with their values; in a chat every value is marked `global` or `override`.
+
+  | Section | Global | Per chat |
+  |---|---|---|
+  | `👤 Persona` | character name, language, gender | same |
+  | `🤖 Models` | generation, summarize, image recognition, image generation, System One decision | generation, System One decision |
+  | `🧠 Interactivity` | interactivity mode, interaction profile, System One decision model | same |
+  | `💬 Replies & summaries` | auto summary, show reply previews, preview mode | auto summary, preview mode |
+  | `🛠 Tools` | keep tool history, web search, image generation | same |
+  | `📝 Prompts` | chat, summarize, image recognition, decision instructions | same |
+
+- **Field editor** — enum and on/off settings are buttons; in a chat the first option is `Use global`. Text fields ask
+  for a reply (three attempts on invalid input, then the input is cancelled). Model fields also offer a picker fed by
+  the backend that serves that feature (see [Model capabilities](#model-capabilities)). A stored global model can be
+  reset to its default: the `LLM__FEATURES__*` route, none (image generation) or unconfigured (System One; chats with
+  their own model keep it). Leaving the global default profile `non_interactive` asks for a confirmation that shows
+  how many chats inherit it.
+- **Hidden settings** — web search and image generation are hidden without a configured backend, the image recognition
+  model when the recognizer takes none, and a chat's preview mode and tool history while reply previews are globally
+  off. Stored values are never changed by hiding.
+- **Chat resets** — `Reset settings (keep prompts)` removes the chat's setting overrides; `Reset ALL` also removes its
+  prompt templates and decision instructions. Both are confirmed and neither changes access.
+- **Prompts** — view, download, replace via text, or upload a `.txt`/`.md` file (UTF-8). Templates are limited to
+  32 KiB and can be reset to built-in (global) or to the global prompt (chat). Decision instructions are plain text of
+  at most 4000 bytes. The dashboard's `📝 Prompts` opens the global ones.
 - **Access** — the explicit policy (`allowlist`, the default, or `allow_all`), allowlisted chats with removal
   (confirmed), and Add chat: a native chat picker (the bot does not need to be a member) or a numeric chat ID;
   unreachable chats are added as "unverified".
@@ -561,8 +563,10 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
   [Interaction statistics](#interaction-statistics)): scope picker, profile and decision-model filters, the JSON+PNG
   export, and the confirmed global resets; the **Tool statistics** screen (see
   [Tool usage statistics](#tool-usage-statistics)).
+- **Close** — `✕ Close` deletes the panel and any waiting input prompt, so you can simply chat with the bot; the panel
+  is not brought back until you send `/admin` again.
 
-Access is never conflated with membership: each chat card shows one of four states — `allowlisted`,
+Access is never conflated with membership: each chat's settings hub shows one of four states — `allowlisted`,
 `blocked (allowlist policy)`, `allowlisted (policy already allows all)`, or `allowed via allow_all (not allowlisted)`.
 Switching the policy never modifies allowlist membership, and reminder delivery follows the same policy: reminders for
 denied chats are skipped (schedules advance), while reminders to admin DMs always deliver.

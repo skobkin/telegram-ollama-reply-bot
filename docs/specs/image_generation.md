@@ -85,7 +85,7 @@ Runtime settings (SQLite, admin UI), per the configuration boundary (#139):
 - `image_generation_model` — global only, clearable, picked from the backend's model list (narrowed by advertised
   capabilities) or entered manually. **No environment default:** an empty model keeps the tool unavailable, so enabling a backend never starts spending by itself.
 - `image_generation_enabled` — global default (**on**) and a per-chat tri-state override (inherit / on / off), in the
-  `🛠 Tools` submenu next to web search. The migration (v16) adds both columns plus the nullable chat override.
+  `🛠 Tools` section next to web search. The migration (v16) adds both columns plus the nullable chat override.
 
 Both settings are hidden from the admin UI while no backend is configured (render-time only; stored values are kept).
 The effective permission and model are resolved once when a request starts and stay fixed for that whole run.

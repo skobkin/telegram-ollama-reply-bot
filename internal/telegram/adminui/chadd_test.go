@@ -125,7 +125,7 @@ func TestChatSharedAddsWithVerification(t *testing.T) {
 
 	card := h.api.lastSentText("editMessageText")
 	if !strings.Contains(card, "Shared Group") || !strings.Contains(card, "Added to allowlist.") {
-		t.Fatalf("verified chat card expected, got %q", card)
+		t.Fatalf("verified chat hub expected, got %q", card)
 	}
 }
 
@@ -145,7 +145,7 @@ func TestChatSharedWithoutGetChatAddsUnverified(t *testing.T) {
 
 	card := h.api.lastSentText("editMessageText")
 	if !strings.Contains(card, "unverified") {
-		t.Fatalf("unverified chat card expected, got %q", card)
+		t.Fatalf("unverified chat hub expected, got %q", card)
 	}
 }
 
