@@ -143,7 +143,7 @@ func (d *dispatcher) Subscribe(handler Handler) func() {
 	d.subs[sub] = struct{}{}
 	go sub.run(d)
 
-	return func() { d.unsubscribe(sub, "unsubscribed") }
+	return func() { d.unsubscribe(sub, reasonUnsubscribed) }
 }
 
 // Stop drains pending events for up to stopDrainTimeout, then terminates all
@@ -230,6 +230,10 @@ func (d *dispatcher) Publish(event Event) {
 	}
 }
 
+// reasonUnsubscribed marks the removal a subscriber asked for itself; any
+// other reason is a failure.
+const reasonUnsubscribed = "unsubscribed"
+
 // unsubscribe removes a subscriber and tears it down. It is safe to call
 // from a delivery goroutine (handler panic path) because teardown never
 // waits for the goroutine to exit.
@@ -244,7 +248,11 @@ func (d *dispatcher) unsubscribe(sub *subscriber, reason string) {
 
 	sub.beginClose()
 	sub.signal()
-	d.logger.Error("execution event subscriber removed", "reason", reason)
+	level := slog.LevelError
+	if reason == reasonUnsubscribed {
+		level = slog.LevelDebug
+	}
+	d.logger.Log(context.Background(), level, "execution event subscriber removed", "reason", reason)
 }
 
 // expendable reports whether an event may be dropped or coalesced under

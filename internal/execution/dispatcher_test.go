@@ -1,10 +1,12 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -367,6 +369,33 @@ func TestUnsubscribeStopsDelivery(t *testing.T) {
 
 	if got := len(rec.snapshot()); got != 0 {
 		t.Fatalf("unsubscribed subscriber received %d events", got)
+	}
+}
+
+// Every shutdown unsubscribes its handlers; only a removal the subscriber did
+// not ask for is a failure.
+func TestSubscriberRemovalLogLevel(t *testing.T) {
+	var logs bytes.Buffer
+	d := NewDispatcher(DispatcherConfig{}, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+
+	d.Subscribe(&recorder{})()
+	if got := logs.String(); !strings.Contains(got, "level=DEBUG") || strings.Contains(got, "level=ERROR") {
+		t.Fatalf("a requested removal must log at debug level only: %q", got)
+	}
+
+	logs.Reset()
+	d.Subscribe(&recorder{})
+	d.mu.Lock()
+	var sub *subscriber
+	for s := range d.subs {
+		sub = s
+	}
+	d.mu.Unlock()
+	d.unsubscribe(sub, "handler panic")
+	if got := logs.String(); !strings.Contains(got, "level=ERROR") {
+		t.Fatalf("a forced removal must stay an error: %q", got)
 	}
 }
 
