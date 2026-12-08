@@ -329,32 +329,12 @@ func TestServiceGenerateSanitizesImageFeatureErrors(t *testing.T) {
 			t.Fatalf("logged error leaks raw cause: %q", logBuf.String())
 		}
 	})
-
-	t.Run("chat keeps raw diagnostics", func(t *testing.T) {
-		t.Parallel()
-
-		rawErr := errors.New("chat backend says sk-TESTSECRET")
-
-		logger, logBuf := captureLogger()
-		_, err := newService(rawErr, logger).Generate(context.Background(), Request{
-			Feature:  FeatureChat,
-			Messages: []Message{TextMessage(RoleUser, "hi")},
-		})
-
-		if !strings.Contains(err.Error(), "sk-TESTSECRET") {
-			t.Fatalf("chat errors must keep today's raw surface, got %v", err)
-		}
-		if !strings.Contains(logBuf.String(), "sk-TESTSECRET") {
-			t.Fatalf("chat logging must stay unchanged, got %q", logBuf.String())
-		}
-	})
 }
 
 // TestServiceGenerateSanitizesSilentErrors covers the silent-errors opt-in:
 // unsolicited proactive turns flag their chat requests, and those get the
 // image-recognition treatment — sanitized error, sanitized log, chain clean
-// for Sentry, cancellation still matchable. Unflagged requests are
-// unchanged.
+// for Sentry, cancellation still matchable.
 func TestServiceGenerateSanitizesSilentErrors(t *testing.T) {
 	t.Parallel()
 
@@ -409,20 +389,6 @@ func TestServiceGenerateSanitizesSilentErrors(t *testing.T) {
 
 		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrLlmBackendRequestFailed) {
 			t.Fatalf("expected deadline matchable and typed, got %v", err)
-		}
-	})
-
-	t.Run("unflagged chat request keeps raw diagnostics", func(t *testing.T) {
-		t.Parallel()
-
-		logger, logBuf := captureLogger()
-		_, err := newService(errors.New("chat backend says sk-TESTSECRET"), logger).Generate(context.Background(), Request{
-			Feature:  FeatureChat,
-			Messages: []Message{TextMessage(RoleUser, "hi")},
-		})
-
-		if !strings.Contains(err.Error(), "sk-TESTSECRET") || !strings.Contains(logBuf.String(), "sk-TESTSECRET") {
-			t.Fatalf("unflagged chat diagnostics must stay unchanged, err=%v log=%q", err, logBuf.String())
 		}
 	})
 }
@@ -551,7 +517,7 @@ func assertLLMErrorChainClean(t *testing.T, err error, sentinels ...string) {
 // TestServiceSummarizeSilentSanitizesErrors covers the silent summarize
 // variant: proactive turns summarize history unsolicited, and a backend
 // error echoing the summarized content must not survive into the returned
-// error or the log. Plain Summarize keeps its raw diagnostics.
+// error or the log. The plain variant is classified and just as content-free.
 func TestServiceSummarizeSilentSanitizesErrors(t *testing.T) {
 	t.Parallel()
 
@@ -589,17 +555,18 @@ func TestServiceSummarizeSilentSanitizesErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("plain variant keeps raw diagnostics", func(t *testing.T) {
+	t.Run("plain variant is classified", func(t *testing.T) {
 		t.Parallel()
 
 		logger, logBuf := captureLogger()
 		_, _, err := newService(logger).Summarize(context.Background(), PromptScope{ChatID: 1}, "history text", "")
 
-		if err == nil || !strings.Contains(err.Error(), "SECRET-SUMMARY-TEXT") {
-			t.Fatalf("plain summarize must keep today's raw surface, got %v", err)
+		if !errors.Is(err, ErrLlmBackendRequestFailed) {
+			t.Fatalf("expected typed kind, got %v", err)
 		}
-		if !strings.Contains(logBuf.String(), "SECRET-SUMMARY-TEXT") {
-			t.Fatalf("plain summarize logging must stay unchanged, got %q", logBuf.String())
+		assertLLMErrorChainClean(t, err, "SECRET-SUMMARY-TEXT")
+		if strings.Contains(logBuf.String(), "SECRET-SUMMARY-TEXT") {
+			t.Fatalf("plain summarize logging leaks raw cause: %q", logBuf.String())
 		}
 	})
 }

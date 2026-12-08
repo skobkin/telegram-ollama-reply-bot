@@ -80,8 +80,8 @@ func (s *Service) Generate(ctx context.Context, req Request) (Response, error) {
 		// stdlib context sentinels. The same treatment applies to any
 		// request that opted into silent errors (unsolicited proactive
 		// turns): their provider bodies can echo chat content and nothing
-		// user-initiated is waiting on the details. All other features keep
-		// their existing raw diagnostics.
+		// user-initiated is waiting on the details. All other requests are
+		// classified below, with the raw error at DEBUG only.
 		if req.Feature == FeatureImageRecognition || req.SilentErrors {
 			sanitized := safeerr.WrapTransport(ErrLlmBackendRequestFailed, err)
 			logger.Error(
@@ -96,16 +96,18 @@ func (s *Service) Generate(ctx context.Context, req Request) (Response, error) {
 			return Response{}, sanitized
 		}
 
+		classified := classifyProviderError(err)
 		logger.Error(
 			"backend request failed",
 			"backend", s.backend.Name(),
 			"feature", req.Feature,
 			"model", req.Model,
-			"error", err,
+			"error", classified,
 		)
-		errreport.Capture(err)
+		logger.Debug("backend request failed, raw error", "feature", req.Feature, "model", req.Model, "error", err)
+		errreport.Capture(classified)
 
-		return Response{}, errors.Join(ErrLlmBackendRequestFailed, err)
+		return Response{}, classified
 	}
 
 	return resp, nil
