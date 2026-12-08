@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/state"
 )
 
@@ -126,6 +127,10 @@ type runState struct {
 	// snapshot. Pinned for the whole run: a settings change mid-run only
 	// affects runs that start later.
 	webSearchEnabled bool
+	// urlFetchPolicy is the run's URL fetch policy from the operation
+	// snapshot, pinned like webSearchEnabled. Read it through
+	// CallContext.urlFetchPolicy.
+	urlFetchPolicy adminconfig.URLFetchPolicy
 	// imageGenerationEnabled and imageGenerationModel are the run's image
 	// generation permission and model from the operation snapshot, pinned
 	// like webSearchEnabled ("" model = generate_image unavailable).
@@ -278,6 +283,7 @@ func newRegistry(runtime *Runtime) *Registry {
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: fetchURLContentResultCharBudget,
 			Handler:          runtime.fetchURLContent,
+			Resolve:          fetchURLPresentation,
 		},
 		{
 			Name:             "search_history",

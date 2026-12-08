@@ -34,6 +34,8 @@ func (r *Runtime) searchWeb(ctx context.Context, callCtx CallContext, args json.
 		return toolResult{}, err
 	}
 
+	r.rememberSearchURLs(callCtx, searchResult)
+
 	result := toolResult{
 		Status:  "ok",
 		Summary: "Web search completed",
@@ -42,6 +44,24 @@ func (r *Runtime) searchWeb(ctx context.Context, callCtx CallContext, args json.
 	logToolResult(callCtx, result, "results_count", len(searchResult.Results))
 
 	return result, nil
+}
+
+// rememberSearchURLs records the result URLs as ones the model may open under
+// known_only, in this run and in later ones of the same chat and topic. They
+// are recorded whatever the current policy, so a later switch to known_only
+// does not lose them.
+func (r *Runtime) rememberSearchURLs(callCtx CallContext, result search.Result) {
+	if r.history == nil {
+		return
+	}
+
+	urls := make([]string, 0, len(result.Results))
+	for _, item := range result.Results {
+		if canonical, ok := canonicalFetchURL(item.URL); ok {
+			urls = append(urls, canonical)
+		}
+	}
+	r.history.RememberSearchURLs(callCtx.Scope, urls)
 }
 
 // webSearchPresentation gates search_web on the run's web search permission.

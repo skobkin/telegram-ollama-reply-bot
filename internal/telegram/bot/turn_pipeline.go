@@ -241,6 +241,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 				GenerationModel:        resolved.ChatModel,
 				SystemOneModel:         resolved.SystemOneModel,
 				WebSearchEnabled:       resolved.WebSearchEnabled,
+				URLFetchPolicy:         resolved.URLFetchPolicy,
 				ImageGenerationEnabled: resolved.ImageGenerationEnabled,
 				ImageGenerationModel:   resolved.ImageGenerationModel,
 			},

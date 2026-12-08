@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/execution"
 )
 
@@ -25,11 +26,17 @@ func (r *Runtime) listRecentLinks(_ context.Context, callCtx CallContext, args j
 	}
 
 	snapshot := r.history.Snapshot(callCtx.Scope)
+	// Links the bot wrote cannot be opened under known_only, so they are not
+	// offered as candidates.
+	skipOwn := callCtx.urlFetchPolicy() == adminconfig.URLFetchKnownOnly
 	seen := make(map[string]struct{}, payload.Limit)
 	links := make([]map[string]any, 0, payload.Limit)
 
 	for i := len(snapshot.Messages) - 1; i >= 0 && len(links) < payload.Limit; i-- {
 		msg := snapshot.Messages[i]
+		if skipOwn && msg.IsMe {
+			continue
+		}
 		urls := ExtractHTTPURLs(msg.Text)
 		if len(urls) == 0 {
 			continue

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/chart"
 	"telegram-ollama-reply-bot/internal/content/extractor"
 	"telegram-ollama-reply-bot/internal/content/search"
@@ -454,6 +455,7 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 	run := &runState{
 		systemOneModel:         req.TurnConfig.SystemOneModel,
 		webSearchEnabled:       req.TurnConfig.WebSearchEnabled,
+		urlFetchPolicy:         effectiveURLFetchPolicy(req.TurnConfig.URLFetchPolicy),
 		imageGenerationEnabled: req.TurnConfig.ImageGenerationEnabled,
 		imageGenerationModel:   req.TurnConfig.ImageGenerationModel,
 		proactive:              req.Proactive,
@@ -498,7 +500,7 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 			run.advertised[definition.Name] = definition
 		}
 		modelTools := toLLMToolDefinitions(definitions)
-		toolPolicy := buildToolPolicy(definitions)
+		toolPolicy := buildToolPolicy(definitions, run.urlFetchPolicy)
 		genStart := time.Now()
 		emitter.publish(execution.GenerationStarted{RunContext: emitter.rc, At: genStart, Iteration: i})
 
@@ -800,7 +802,7 @@ func toLLMToolDefinitions(definitions []Definition) []llm.ToolDefinition {
 // advertised in this iteration. Guidance sentences name only those tools. The
 // wording stays free of cost warnings: small models read them as a reason not
 // to call a tool at all.
-func buildToolPolicy(definitions []Definition) string {
+func buildToolPolicy(definitions []Definition, fetchPolicy adminconfig.URLFetchPolicy) string {
 	discretionary := make([]string, 0, len(definitions))
 	explicitOnly := make([]string, 0, len(definitions))
 
@@ -837,6 +839,9 @@ func buildToolPolicy(definitions []Definition) string {
 		guidance := "When a link shared in the chat matters to the current message or discussion, open it with fetch_url_content and respond to what it actually says; never guess a page's content from its URL or title."
 		if advertised(listRecentLinksToolName) {
 			guidance += " Use list_recent_links to find a link mentioned earlier."
+		}
+		if fetchPolicy == adminconfig.URLFetchKnownOnly {
+			guidance += " " + knownOnlyFetchRule
 		}
 		sections = append(sections, guidance)
 	}

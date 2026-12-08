@@ -1,6 +1,10 @@
 package llm
 
-import "context"
+import (
+	"context"
+
+	"telegram-ollama-reply-bot/internal/adminconfig"
+)
 
 // ModelResolver resolves the effective model for a feature from runtime
 // settings (database overrides taking precedence over environment routes).
@@ -31,6 +35,10 @@ type TurnConfig struct {
 	// search_web even when a search backend is configured, so a caller that
 	// forgets to set it can never spend paid search quota unintentionally.
 	WebSearchEnabled bool
+	// URLFetchPolicy limits which URLs the model may open in this operation.
+	// The zero value means the restricted default (known_only), so a caller
+	// that forgets to set it never allows arbitrary URLs.
+	URLFetchPolicy adminconfig.URLFetchPolicy
 	// ImageGenerationEnabled is the effective image generation permission
 	// for this operation. Like WebSearchEnabled it is fail-closed: the zero
 	// value hides and rejects generate_image even when a generation backend

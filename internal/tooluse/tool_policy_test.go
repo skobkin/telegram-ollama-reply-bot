@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"telegram-ollama-reply-bot/internal/adminconfig"
 )
 
 const (
@@ -17,7 +19,7 @@ func policyFor(names ...string) string {
 		definitions = append(definitions, Definition{Name: name, InvocationPolicy: InvocationPolicyDiscretionary})
 	}
 
-	return buildToolPolicy(definitions)
+	return buildToolPolicy(definitions, adminconfig.URLFetchUnrestricted)
 }
 
 // discretionary_paid stays a valid MCP setting, but the model must not be
@@ -28,7 +30,7 @@ func TestPolicyGroupsPaidToolsWithDiscretionaryOnes(t *testing.T) {
 		{Name: "billed", InvocationPolicy: InvocationPolicyDiscretionaryPaid},
 		{Name: "action", InvocationPolicy: InvocationPolicyExplicitRequestOnly},
 		{Name: "unset"},
-	})
+	}, adminconfig.URLFetchUnrestricted)
 
 	for _, want := range []string{
 		policyFreeHeader + "\n- plain\n- billed\n\n",

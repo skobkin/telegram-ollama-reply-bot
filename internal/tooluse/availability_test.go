@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
 )
@@ -55,12 +56,12 @@ func TestDynamicAvailabilityRecheckedWithinBatchAndIteration(t *testing.T) {
 
 // The sticker sentence is paid for only in turns that can actually send one.
 func TestPolicyMentionsStickersOnlyWhenSendStickerIsAdvertised(t *testing.T) {
-	with := buildToolPolicy([]Definition{{Name: sendStickerToolName, InvocationPolicy: InvocationPolicyDiscretionary}})
+	with := buildToolPolicy([]Definition{{Name: sendStickerToolName, InvocationPolicy: InvocationPolicyDiscretionary}}, adminconfig.DefaultURLFetchPolicy)
 	if !strings.Contains(with, "call send_sticker") {
 		t.Fatalf("policy lacks the sticker sentence: %s", with)
 	}
 
-	without := buildToolPolicy([]Definition{{Name: "probe", InvocationPolicy: InvocationPolicyDiscretionary}})
+	without := buildToolPolicy([]Definition{{Name: "probe", InvocationPolicy: InvocationPolicyDiscretionary}}, adminconfig.DefaultURLFetchPolicy)
 	if strings.Contains(without, "sticker") {
 		t.Fatalf("policy mentions stickers without the tool: %s", without)
 	}
