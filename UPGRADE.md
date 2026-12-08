@@ -1,5 +1,22 @@
 # Upgrade Notes
 
+## Unreleased — changes since 0.33.1
+
+### The model decides more freely when to use tools
+
+No configuration, ENV or database change is needed.
+
+- **Behavior change**: `fetch_url_content` and `list_chat_schedule` no longer wait for an explicit user request, so the
+  bot may open links shared in the chat, and search results, on its own — proactive replies included. Fetching keeps
+  the existing SSRF policy; use `CONTENT__FETCH__DENY_DOMAINS` or `CONTENT__FETCH__DENY_CIDRS` to narrow it further.
+- **Behavior change**: the tool policy no longer tells the model that any tool is paid, and now says when to search and
+  when to open a link. Expect more `search_web` calls; check your search provider's quota. Web search can still be
+  turned off globally or per chat under `🛠 Tools`.
+- **MCP**: `discretionary_paid` is still accepted but is now presented exactly like `discretionary`. If you used it to
+  hold back a costly tool, switch that tool to `explicit_request_only`.
+- Polls, quizzes, dice, and adding or removing reminders still require a user request.
+- **Custom chat prompts** need no change: the new guidance arrives through `{{.ToolPolicy}}`.
+
 ## 0.30.0 (unreleased) — changes since 0.29.1
 
 ### System One score answers and D1 compatibility

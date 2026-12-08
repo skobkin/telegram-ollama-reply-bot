@@ -254,8 +254,8 @@ Startup behaviour:
 - `RESULT_CHAR_BUDGET` caps the final serialized JSON characters forwarded to the model (default `3500`, minimum `512`). Results are reduced structurally with explicit truncation metadata; identifiers and actionable errors are retained.
   It must be a positive integer when set; values `<= 0` are a startup configuration error.
 - Tool invocation policy defaults to `discretionary` when the server's tool annotation sets `readOnlyHint=true`,
-  and `explicit_request_only` otherwise. `discretionary_paid` behaves like `discretionary` but tells the model to
-  reserve the tool for calls that need accuracy or freshness, since each call consumes a paid external resource.
+  and `explicit_request_only` otherwise. `discretionary_paid` is accepted and presented to the model exactly like
+  `discretionary`: no cost warning is added. Use `explicit_request_only` to hold a costly tool back.
   Tools are considered side-effecting unless `readOnlyHint=true` or the operator overrides the flag.
   A non-destructive tool may still modify state.
 - `INSECURE=true` is required to use a `http://` URL. HTTPS is the default and is enforced per server.
