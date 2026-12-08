@@ -164,7 +164,10 @@ func TestImageGenerationModelEditor(t *testing.T) {
 		t.Fatalf("a stored model must be clearable: %q", screenButtons(editor.Render.Built))
 	}
 
-	tap(t, c, session, VerbClearGlobal, "gm")
+	cleared := tap(t, c, session, VerbClearGlobal, "gm")
+	if !strings.Contains(cleared.Render.Built.Text, "Image generation model cleared.") {
+		t.Fatalf("the notice must not mention an environment route: %q", cleared.Render.Built.Text)
+	}
 	store.assertCalls(t, "SetGlobalField:image_generation_model=")
 	if store.global.ImageGenerationModel != "" {
 		t.Fatalf("expected the model to be cleared, got %q", store.global.ImageGenerationModel)

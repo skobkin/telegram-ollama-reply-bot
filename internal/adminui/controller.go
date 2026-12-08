@@ -1238,6 +1238,8 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 			s.Screen.Notice = "Global default model cleared — chats with explicit overrides keep theirs."
 		case "decision_instructions":
 			s.Screen.Notice = "Decision instructions cleared."
+		case "image_generation_model":
+			s.Screen.Notice = "Image generation model cleared."
 		default:
 			s.Screen.Notice = "Reset to the environment route default."
 		}
