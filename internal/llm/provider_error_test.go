@@ -74,6 +74,12 @@ func TestServiceGenerateClassifiesProviderErrors(t *testing.T) {
 			want: "llm back-end request failed: status 502",
 		},
 		{
+			// go-openai's shape for a body such as {"error":"..."}.
+			name: "partly parsed body",
+			err:  &openai.RequestError{HTTPStatusCode: 429, Err: &openai.APIError{Message: echoedPrompt}, Body: []byte(echoedPrompt)},
+			want: "llm back-end request failed: status 429",
+		},
+		{
 			name: "transport error",
 			err:  &url.Error{Op: "Post", URL: "http://llm.internal/v1?key=sk-TESTSECRET", Err: errors.New(echoedPrompt)},
 			want: "llm back-end request failed: request failed",

@@ -39,11 +39,17 @@ func classifyProviderError(err error) error {
 		result.sentinel = context.DeadlineExceeded
 	}
 
-	var apiErr *openai.APIError
+	// A body the client cannot fully parse arrives as a RequestError wrapping
+	// an APIError without a status, so both are consulted.
 	var requestErr *openai.RequestError
-	switch {
-	case errors.As(err, &apiErr):
-		result.status = apiErr.HTTPStatusCode
+	if errors.As(err, &requestErr) {
+		result.status = requestErr.HTTPStatusCode
+	}
+	var apiErr *openai.APIError
+	if errors.As(err, &apiErr) {
+		if apiErr.HTTPStatusCode != 0 {
+			result.status = apiErr.HTTPStatusCode
+		}
 		result.kind = identifierOf(apiErr.Type)
 		switch code := apiErr.Code.(type) {
 		case string:
@@ -51,8 +57,6 @@ func classifyProviderError(err error) error {
 		case int:
 			result.code = strconv.Itoa(code)
 		}
-	case errors.As(err, &requestErr):
-		result.status = requestErr.HTTPStatusCode
 	}
 
 	return result
