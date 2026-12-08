@@ -2,11 +2,13 @@ package bot
 
 import (
 	"context"
+	"errors"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 
 	t "github.com/mymmrac/telego"
+	ta "github.com/mymmrac/telego/telegoapi"
 )
 
 // Telegram's privacy mode keeps a bot from receiving ordinary group messages
@@ -25,8 +27,14 @@ func (b *Bot) enforceBotSettings(ctx context.Context, me *t.BotFullInfo) {
 	// Only this setting: unset fields keep their @BotFather values.
 	err := b.api.SetMySettings(ctx, &t.SetMySettingsParams{CanReadAllGroupMessages: &enabled})
 	if err != nil {
-		// The request URL embeds the bot token.
-		logger.Warn("cannot disable telegram privacy mode", "error", safeerr.WrapTransport(errBotSettings, err))
+		// The request URL embeds the bot token, so only Telegram's numeric
+		// code is kept from the cause.
+		attrs := []any{"error", safeerr.WrapTransport(errBotSettings, err)}
+		var apiErr *ta.Error
+		if errors.As(err, &apiErr) {
+			attrs = append(attrs, "error_code", apiErr.ErrorCode)
+		}
+		logger.Warn("cannot disable telegram privacy mode", attrs...)
 
 		return
 	}

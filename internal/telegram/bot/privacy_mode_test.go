@@ -97,7 +97,7 @@ func TestEnforceReadingAllGroupMessages(t *testing.T) {
 			if strings.Contains(logs.String(), strings.Repeat("A", 35)) {
 				t.Fatalf("log leaks the token: %q", logs.String())
 			}
-			if tc.reject && !strings.Contains(logs.String(), "level=WARN") {
+			if tc.reject && (!strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "error_code=400")) {
 				t.Fatalf("a refusal must be logged: %q", logs.String())
 			}
 		})
