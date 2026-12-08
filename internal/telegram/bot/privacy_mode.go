@@ -34,7 +34,7 @@ func (b *Bot) enforceBotSettings(ctx context.Context) {
 		// code is kept from the cause.
 		attrs := []any{"error", safeerr.WrapTransport(errBotSettings, err)}
 		var apiErr *ta.Error
-		if errors.As(err, &apiErr) {
+		if errors.As(err, &apiErr) && apiErr != nil {
 			attrs = append(attrs, "error_code", apiErr.ErrorCode)
 		}
 		logger.Warn("cannot disable telegram privacy mode", attrs...)

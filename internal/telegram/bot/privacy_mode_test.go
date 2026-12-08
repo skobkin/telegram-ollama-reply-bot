@@ -21,6 +21,8 @@ type settingsAPI struct {
 	mu     sync.Mutex
 	bodies []string
 	reject bool
+	// noError answers JSON carrying neither a result nor an API error.
+	noError bool
 }
 
 func newPrivacyTestBot(t *testing.T, enforce, reject bool) (*Bot, *settingsAPI, *strings.Builder) {
@@ -36,6 +38,11 @@ func newPrivacyTestBot(t *testing.T, enforce, reject bool) (*Bot, *settingsAPI, 
 		recorder.mu.Lock()
 		defer recorder.mu.Unlock()
 		recorder.bodies = append(recorder.bodies, string(body))
+		if recorder.noError {
+			_, _ = io.WriteString(w, `{}`)
+
+			return
+		}
 		if recorder.reject {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request"}`)
@@ -101,6 +108,24 @@ func TestEnforceReadingAllGroupMessages(t *testing.T) {
 				t.Fatalf("a refusal must be logged: %q", logs.String())
 			}
 		})
+	}
+}
+
+// An intercepting proxy may answer JSON that carries no API error at all.
+func TestEnforceBotSettingsSurvivesAnswerWithoutError(t *testing.T) {
+	t.Parallel()
+
+	b, api, logs := newPrivacyTestBot(t, true, false)
+	api.noError = true
+	b.SetIdentity(&tg.BotFullInfo{ID: 999})
+
+	b.enforceBotSettings(context.Background())
+
+	if b.identity().CanReadAllGroupMessages {
+		t.Fatal("privacy mode must stay recorded as on")
+	}
+	if !strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("the failure must be logged: %q", logs.String())
 	}
 }
 
