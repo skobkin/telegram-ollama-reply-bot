@@ -47,6 +47,8 @@ func globalFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "web_search_enabled", boolToSQLite(parsed), err
+	case "url_fetch_policy":
+		return urlFetchPolicyAssignment(value)
 	case "image_generation_enabled":
 		parsed, err := parseBoolValue(value)
 
@@ -102,6 +104,8 @@ func chatFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "web_search_enabled", boolToSQLite(parsed), err
+	case "url_fetch_policy":
+		return urlFetchPolicyAssignment(value)
 	case "image_generation_enabled":
 		parsed, err := parseBoolValue(value)
 
@@ -138,6 +142,8 @@ func chatFieldClearValue(field string) (string, any, error) {
 		return "keep_tool_history", nil, nil
 	case "web_search_enabled":
 		return "web_search_enabled", nil, nil
+	case "url_fetch_policy":
+		return "url_fetch_policy", "", nil
 	case "image_generation_enabled":
 		return "image_generation_enabled", nil, nil
 	case "chat_model", "systemone_model", "interaction_profile", "decision_instructions":
@@ -145,6 +151,16 @@ func chatFieldClearValue(field string) (string, any, error) {
 	default:
 		return "", nil, fmt.Errorf("unsupported chat field %q", field)
 	}
+}
+
+// urlFetchPolicyAssignment validates a URL fetch policy for either scope.
+// Inheriting is done by clearing the chat override, never by storing "".
+func urlFetchPolicyAssignment(value string) (string, any, error) {
+	if !adminconfig.IsValidURLFetchPolicy(adminconfig.URLFetchPolicy(value)) {
+		return "", nil, fmt.Errorf("unsupported URL fetch policy %q; supported values: %v", value, adminconfig.URLFetchPolicies())
+	}
+
+	return "url_fetch_policy", value, nil
 }
 
 func parseBoolValue(value string) (bool, error) {
@@ -241,6 +257,8 @@ func globalFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE global_settings SET keep_tool_history = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "web_search_enabled":
 		return `UPDATE global_settings SET web_search_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
+	case "url_fetch_policy":
+		return `UPDATE global_settings SET url_fetch_policy = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "image_generation_enabled":
 		return `UPDATE global_settings SET image_generation_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "image_generation_model":
@@ -280,6 +298,8 @@ func chatFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE chat_settings SET keep_tool_history = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "web_search_enabled":
 		return `UPDATE chat_settings SET web_search_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
+	case "url_fetch_policy":
+		return `UPDATE chat_settings SET url_fetch_policy = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "image_generation_enabled":
 		return `UPDATE chat_settings SET image_generation_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "chat_model":

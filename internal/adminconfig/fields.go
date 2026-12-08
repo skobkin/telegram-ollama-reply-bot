@@ -70,6 +70,7 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "default_preview_mode", Label: "Preview mode", Kind: KindEnum, Enum: GlobalPreviewModeEnumOptions()},
 		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBool},
 		{Name: "web_search_enabled", Label: "Web search", Kind: KindBool},
+		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions()},
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBool},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "summarize_model", Label: "Summarize model", Kind: KindString, MaxLen: 128, Clearable: true},
@@ -92,6 +93,7 @@ func ChatFieldSpecs() []FieldSpec {
 		{Name: "preview_mode", Label: "Preview mode", Kind: KindEnum, Enum: ChatPreviewModeEnumOptions()},
 		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBoolTriState},
 		{Name: "web_search_enabled", Label: "Web search", Kind: KindBoolTriState},
+		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions()},
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBoolTriState},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128},
 		{Name: "systemone_model", Label: "System One decision model", Kind: KindString, MaxLen: 128},
@@ -144,6 +146,18 @@ func InteractionProfileEnumOptions() []EnumOption {
 	options := make([]EnumOption, 0, len(profiles))
 	for _, profile := range profiles {
 		options = append(options, EnumOption{Value: string(profile), Label: InteractionProfileLabel(profile)})
+	}
+
+	return options
+}
+
+// URLFetchPolicyEnumOptions derives enum options from the supported URL
+// fetch policies, shared by the global default and the chat override.
+func URLFetchPolicyEnumOptions() []EnumOption {
+	policies := URLFetchPolicies()
+	options := make([]EnumOption, 0, len(policies))
+	for _, policy := range policies {
+		options = append(options, EnumOption{Value: string(policy), Label: URLFetchPolicyLabel(policy)})
 	}
 
 	return options
@@ -249,5 +263,19 @@ func PreviewModeShortLabel(mode PreviewMode) string {
 		return "All tools"
 	default:
 		return string(mode)
+	}
+}
+
+// URLFetchPolicyLabel returns the human-readable label of a URL fetch policy.
+func URLFetchPolicyLabel(policy URLFetchPolicy) string {
+	switch policy {
+	case URLFetchUnrestricted:
+		return "Any URL"
+	case URLFetchKnownOnly:
+		return "Known links only"
+	case URLFetchOff:
+		return "Off"
+	default:
+		return string(policy)
 	}
 }

@@ -35,7 +35,8 @@ func (s *Service) GlobalFields() []string {
 	return []string{
 		"character_name", "language", "gender", "default_interactivity_mode",
 		"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode",
-		"keep_tool_history", "web_search_enabled", "image_generation_enabled", "chat_model", "summarize_model",
+		"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled", "chat_model",
+		"summarize_model",
 		"image_recognition_model", "image_generation_model",
 		"systemone_model", "default_interaction_profile", "decision_instructions",
 	}
@@ -44,7 +45,7 @@ func (s *Service) GlobalFields() []string {
 func (s *Service) ChatFields() []string {
 	return []string{
 		"character_name", "language", "gender", "interactivity_mode",
-		"auto_summary_enabled", "preview_mode", "keep_tool_history", "web_search_enabled",
+		"auto_summary_enabled", "preview_mode", "keep_tool_history", "web_search_enabled", "url_fetch_policy",
 		"image_generation_enabled", "chat_model", "systemone_model", "interaction_profile", "decision_instructions",
 	}
 }
@@ -102,6 +103,11 @@ func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (Resolved
 		profile = ProfileNonInteractive
 	}
 
+	fetchPolicy := global.URLFetchPolicy
+	if fetchPolicy == "" {
+		fetchPolicy = DefaultURLFetchPolicy
+	}
+
 	resolved := ResolvedChatConfig{
 		CharacterName:          global.CharacterName,
 		Language:               global.Language,
@@ -111,6 +117,7 @@ func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (Resolved
 		PreviewMode:            previewMode,
 		KeepToolHistory:        global.KeepToolHistory,
 		WebSearchEnabled:       global.WebSearchEnabled,
+		URLFetchPolicy:         fetchPolicy,
 		ImageGenerationEnabled: global.ImageGenerationEnabled,
 		ChatModel:              global.ChatModel,
 		SummarizeModel:         global.SummarizeModel,
@@ -159,6 +166,9 @@ func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	}
 	if chat.WebSearchEnabled != nil {
 		resolved.WebSearchEnabled = *chat.WebSearchEnabled
+	}
+	if chat.URLFetchPolicy != "" {
+		resolved.URLFetchPolicy = chat.URLFetchPolicy
 	}
 	if chat.ImageGenerationEnabled != nil {
 		resolved.ImageGenerationEnabled = *chat.ImageGenerationEnabled

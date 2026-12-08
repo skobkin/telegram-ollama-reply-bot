@@ -2,6 +2,7 @@ package adminconfig
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -140,6 +141,33 @@ func IsValidGlobalPreviewMode(mode PreviewMode) bool {
 	return false
 }
 
+// URLFetchPolicy limits which URLs the model may open with its fetch tool.
+// It does not affect fetches the bot makes itself (/summarize, auto summary).
+type URLFetchPolicy string
+
+const (
+	// URLFetchUnrestricted allows any URL that passes the network checks.
+	URLFetchUnrestricted URLFetchPolicy = "unrestricted"
+	// URLFetchKnownOnly allows only URLs that already appear in a source the
+	// model did not write: chat messages of users and web search results.
+	URLFetchKnownOnly URLFetchPolicy = "known_only"
+	// URLFetchOff withholds the fetch tool from the model.
+	URLFetchOff URLFetchPolicy = "off"
+)
+
+// DefaultURLFetchPolicy applies when no policy is stored.
+const DefaultURLFetchPolicy = URLFetchKnownOnly
+
+// URLFetchPolicies lists the supported URL fetch policies.
+func URLFetchPolicies() []URLFetchPolicy {
+	return []URLFetchPolicy{URLFetchUnrestricted, URLFetchKnownOnly, URLFetchOff}
+}
+
+// IsValidURLFetchPolicy reports whether the value is a supported policy.
+func IsValidURLFetchPolicy(policy URLFetchPolicy) bool {
+	return slices.Contains(URLFetchPolicies(), policy)
+}
+
 // AccessPolicy decides which chats the bot serves beyond admin DMs.
 type AccessPolicy string
 
@@ -204,6 +232,9 @@ type GlobalSettings struct {
 	// external web search. It only matters when a search backend is configured
 	// in the environment; it can never create a search capability.
 	WebSearchEnabled bool
+	// URLFetchPolicy is the global default for which URLs the model may open.
+	// "" resolves to DefaultURLFetchPolicy.
+	URLFetchPolicy URLFetchPolicy
 	// ImageGenerationEnabled is the global default for whether the model may
 	// generate images. It only matters when a generation backend is
 	// configured in the environment (IMAGE_GENERATION__BACKEND); it can never
@@ -260,6 +291,9 @@ type ChatSettings struct {
 	// WebSearchEnabled overrides the global web search permission. nil means
 	// inherit the global default.
 	WebSearchEnabled *bool
+	// URLFetchPolicy overrides the global URL fetch policy. "" means inherit
+	// the global default.
+	URLFetchPolicy URLFetchPolicy
 	// ImageGenerationEnabled overrides the global image generation
 	// permission. nil means inherit the global default.
 	ImageGenerationEnabled *bool
@@ -316,6 +350,9 @@ type ResolvedChatConfig struct {
 	// WebSearchEnabled is the effective web search permission: the chat
 	// override, else the global default.
 	WebSearchEnabled bool
+	// URLFetchPolicy is the effective URL fetch policy: the chat override,
+	// else the global default. Never empty.
+	URLFetchPolicy URLFetchPolicy
 	// ImageGenerationEnabled is the effective image generation permission:
 	// the chat override, else the global default.
 	ImageGenerationEnabled bool

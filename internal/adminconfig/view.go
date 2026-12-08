@@ -106,6 +106,14 @@ func effectiveChatField(spec FieldSpec, global GlobalSettings, chat ChatSettings
 		if found && chat.WebSearchEnabled != nil {
 			field.Effective, field.Source, field.Overridden = strconv.FormatBool(*chat.WebSearchEnabled), SourceChatOverride, true
 		}
+	case "url_fetch_policy":
+		field.GlobalValue = string(global.URLFetchPolicy)
+		if field.GlobalValue == "" {
+			field.GlobalValue = string(DefaultURLFetchPolicy)
+		}
+		if found && chat.URLFetchPolicy != "" {
+			field.Effective, field.Source, field.Overridden = string(chat.URLFetchPolicy), SourceChatOverride, true
+		}
 	case "image_generation_enabled":
 		field.GlobalValue = strconv.FormatBool(global.ImageGenerationEnabled)
 		if found && chat.ImageGenerationEnabled != nil {

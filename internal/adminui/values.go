@@ -92,6 +92,8 @@ func globalSettingsValue(settings adminconfig.GlobalSettings, spec adminconfig.F
 		return strconv.FormatBool(settings.KeepToolHistory)
 	case "web_search_enabled":
 		return strconv.FormatBool(settings.WebSearchEnabled)
+	case "url_fetch_policy":
+		return string(settings.URLFetchPolicy)
 	case "image_generation_enabled":
 		return strconv.FormatBool(settings.ImageGenerationEnabled)
 	case "chat_model":

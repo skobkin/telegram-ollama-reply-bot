@@ -23,7 +23,7 @@ func (s *Store) GetGlobalSettings(ctx context.Context) (adminconfig.GlobalSettin
 SELECT character_name, language, gender, default_interactivity_mode, default_auto_summary_enabled,
        show_reply_previews, default_preview_mode, keep_tool_history, web_search_enabled, chat_model, summarize_model,
        image_recognition_model, systemone_model, default_interaction_profile, decision_instructions,
-       image_generation_enabled, image_generation_model,
+       image_generation_enabled, image_generation_model, url_fetch_policy,
        updated_at, updated_by
 FROM global_settings
 WHERE id = 1
@@ -45,6 +45,7 @@ WHERE id = 1
 		&settings.DecisionInstructions,
 		&imageGenerationEnabled,
 		&settings.ImageGenerationModel,
+		&settings.URLFetchPolicy,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)
@@ -96,7 +97,7 @@ func (s *Store) GetChatSettings(ctx context.Context, chatID int64) (adminconfig.
 	err := s.db.QueryRowContext(ctx, `
 SELECT chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled,
        preview_mode, keep_tool_history, web_search_enabled, chat_model, systemone_model, interaction_profile,
-       decision_instructions, image_generation_enabled, updated_at, updated_by
+       decision_instructions, image_generation_enabled, url_fetch_policy, updated_at, updated_by
 FROM chat_settings
 WHERE chat_id = ?
 `, chatID).Scan(
@@ -114,6 +115,7 @@ WHERE chat_id = ?
 		&settings.InteractionProfile,
 		&settings.DecisionInstructions,
 		&imageGenerationEnabled,
+		&settings.URLFetchPolicy,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)
@@ -195,7 +197,7 @@ func (s *Store) ClearChatField(ctx context.Context, chatID int64, field string, 
 UPDATE chat_settings SET
 	character_name = '', language = '', gender = '', interactivity_mode = '',
 	auto_summary_enabled = NULL, preview_mode = '', keep_tool_history = NULL,
-	web_search_enabled = NULL, image_generation_enabled = NULL,
+	web_search_enabled = NULL, image_generation_enabled = NULL, url_fetch_policy = '',
 	chat_model = '', systemone_model = '', interaction_profile = '',
 	updated_at = CURRENT_TIMESTAMP, updated_by = ?
 WHERE chat_id = ?

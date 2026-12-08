@@ -125,6 +125,8 @@ func (s *recordingStore) SetGlobalField(_ context.Context, field, value string, 
 		s.global.KeepToolHistory = value == "true"
 	case "web_search_enabled":
 		s.global.WebSearchEnabled = value == "true"
+	case "url_fetch_policy":
+		s.global.URLFetchPolicy = adminconfig.URLFetchPolicy(value)
 	case "image_generation_enabled":
 		s.global.ImageGenerationEnabled = value == "true"
 	case "image_generation_model":
@@ -160,6 +162,7 @@ func (s *recordingStore) GetChatSettings(_ context.Context, chatID int64) (admin
 	settings.Language = fields["language"]
 	settings.Gender = fields["gender"]
 	settings.ChatModel = fields["chat_model"]
+	settings.URLFetchPolicy = adminconfig.URLFetchPolicy(fields["url_fetch_policy"])
 	settings.SystemOneModel = fields["systemone_model"]
 	settings.InteractionProfile = adminconfig.InteractionProfile(fields["interaction_profile"])
 	settings.DecisionInstructions = fields["decision_instructions"]

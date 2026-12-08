@@ -153,6 +153,26 @@ func TestSectionsHideWhatTheDeploymentCannotUse(t *testing.T) {
 			t.Errorf("chat %s must be hidden while previews are off", hidden)
 		}
 	}
+	// The URL fetch policy needs no backend, so it is all the Tools section
+	// has left here.
+	tools := tap(t, c, session, VerbSection, "tl").Render.Built
+	if buttons := screenButtons(tools); !strings.Contains(buttons, "URL fetching") || strings.Contains(buttons, "Web search") {
+		t.Errorf("tools section:\n%s", buttons)
+	}
+}
+
+// No real section can end up empty today, so the notice is checked on one
+// reduced to a setting the preview master switch hides.
+func TestEmptySectionSaysSo(t *testing.T) {
+	index := slices.IndexFunc(settingsSections, func(s settingsSection) bool { return s.code == "tl" })
+	original := settingsSections[index]
+	t.Cleanup(func() { settingsSections[index] = original })
+	settingsSections[index].chat = []string{"preview_mode"}
+
+	c, _ := newTestController(t)
+	session := mustOpen(t, c)
+	openChatHub(t, c, session)
+
 	empty := tap(t, c, session, VerbSection, "tl").Render.Built
 	if !strings.Contains(empty.Text, "No settings are available here right now.") {
 		t.Errorf("empty section: %q", empty.Text)

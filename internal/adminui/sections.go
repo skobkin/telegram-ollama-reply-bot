@@ -53,8 +53,8 @@ var settingsSections = []settingsSection{
 	{
 		code:   "tl",
 		title:  "🛠 Tools",
-		global: []string{"keep_tool_history", "web_search_enabled", "image_generation_enabled"},
-		chat:   []string{"keep_tool_history", "web_search_enabled", "image_generation_enabled"},
+		global: []string{"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled"},
+		chat:   []string{"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled"},
 	},
 }
 
@@ -77,6 +77,7 @@ var previewFieldNames = map[string]bool{
 // toolsFieldNotes explains settings whose effect is not obvious from the label.
 var toolsFieldNotes = map[string]string{
 	"web_search_enabled":       "External search can consume paid provider resources. It applies only while a search backend is configured on the server.",
+	"url_fetch_policy":         "Which links the model may open by itself. Known links only means links from users' messages and web search results.",
 	"image_generation_enabled": "Image generation is billed per image. It applies only while a generation backend and a generation model are configured.",
 	"keep_tool_history":        "Appends completed tool calls to replies while live previews are enabled.",
 }
