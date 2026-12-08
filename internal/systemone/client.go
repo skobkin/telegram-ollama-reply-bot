@@ -171,6 +171,16 @@ func (c *Client) Evaluate(ctx context.Context, req Request) (map[string]Answer, 
 		return nil, fmt.Errorf("%w: serialized request of %d bytes exceeds the %d byte input budget", ErrInvalidRequest, len(body), c.budget)
 	}
 
+	// Every outcome of a sent request reports its size, never its content:
+	// backend latency and context limits depend on it.
+	logger = logger.With("model", req.Model, "questions", len(req.Questions), "request_bytes", len(body))
+	logFailure := func(err error) {
+		logger.Warn("system one request failed",
+			"duration_ms", time.Since(started).Milliseconds(),
+			"error", err,
+		)
+	}
+
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot build request", ErrUnavailable)
@@ -182,12 +192,17 @@ func (c *Client) Evaluate(ctx context.Context, req Request) (map[string]Answer, 
 
 	resp, err := c.client.Do(httpReq)
 	if err != nil {
-		return nil, safeerr.WrapTransport(ErrUnavailable, err)
+		err = safeerr.WrapTransport(ErrUnavailable, err)
+		logFailure(err)
+
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	raw, readErr := readBody(resp.Body, c.maxBody)
 	if readErr != nil {
+		logFailure(readErr)
+
 		return nil, readErr
 	}
 
@@ -195,8 +210,6 @@ func (c *Client) Evaluate(ctx context.Context, req Request) (map[string]Answer, 
 		err := statusError(resp.StatusCode)
 		logger.Warn("system one request failed",
 			"http_status", resp.StatusCode,
-			"model", req.Model,
-			"questions", len(req.Questions),
 			"duration_ms", time.Since(started).Milliseconds(),
 		)
 
@@ -206,8 +219,6 @@ func (c *Client) Evaluate(ctx context.Context, req Request) (map[string]Answer, 
 	answers, err := decodeAnswers(raw, req.Questions)
 	if err != nil {
 		logger.Warn("system one response rejected",
-			"model", req.Model,
-			"questions", len(req.Questions),
 			"duration_ms", time.Since(started).Milliseconds(),
 			"error", err,
 		)
@@ -216,8 +227,6 @@ func (c *Client) Evaluate(ctx context.Context, req Request) (map[string]Answer, 
 	}
 
 	logger.Debug("system one request answered",
-		"model", req.Model,
-		"questions", len(req.Questions),
 		"duration_ms", time.Since(started).Milliseconds(),
 	)
 
