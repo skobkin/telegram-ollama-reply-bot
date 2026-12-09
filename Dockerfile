@@ -31,4 +31,5 @@ ENV LLM__BACKENDS__OPENAI_COMPAT__BASE_URL="" \
     BOT__TELEGRAM__TOKEN="" \
     PERSISTENT__STORE_PATH="/data/db.sqlite"
 
-CMD ["/app/app"]
+ENTRYPOINT ["/app/app"]
+CMD ["bot"]

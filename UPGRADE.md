@@ -169,6 +169,20 @@ hold its chat's queue is now recognition + decision + action instead of the proc
 decision timeout for a slow backend, expect messages in a busy chat to wait longer behind one another. No setting
 changes are needed.
 
+### Subcommands (#150)
+
+No database change is needed. This is a breaking change to how the binary starts.
+
+- **Breaking**: the binary now requires a subcommand, `bot` or `historyd`. Without one it prints usage and exits with
+  code 2. `bot` is the Telegram bot as before; `historyd` is the optional history daemon.
+- **No action needed** if you run the image with `docker run image` or a compose service without `command:`: the image
+  now has `ENTRYPOINT ["/app/app"]` and `CMD ["bot"]`, so the default is unchanged.
+- **Action needed** if you set a custom `command:` or `entrypoint:`, or pass `/app/app` after the image name: the
+  `command:` (or the arguments after the image name) is now handed to `/app/app` as its arguments, so replace it with
+  `["bot"]` or drop it. A custom `entrypoint:` that runs `/app/app` must add `bot` as its first argument.
+- **Action needed** if you start a release-archive binary (or `go run ./cmd/bot`) yourself, for example from systemd:
+  append `bot` to the command line, such as `telegram-llm-bot bot`.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

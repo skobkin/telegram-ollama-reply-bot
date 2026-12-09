@@ -694,7 +694,11 @@ incomplete; with llama-swap, set the model's `capabilities` in its configuration
 
 ```shell
 go build -o /tmp/telegram-ollama-reply-bot ./cmd/bot
+/tmp/telegram-ollama-reply-bot bot
 ```
+
+The binary requires a subcommand: `bot` runs the Telegram bot. Started without one (or with an unknown one) it prints
+usage and exits with code 2; `help` prints the usage and exits 0. `go run ./cmd/bot bot` works the same way.
 
 ### Lint
 
@@ -724,6 +728,9 @@ docker run \
 The image runs as the non-root user `10001:10001`, which owns `/data`, so a fresh named volume works as is. A volume or
 bind mount created by an older (root) image must be handed over (`chown -R 10001:10001`); otherwise the bot stops at boot
 with an error naming the fix. Setting `user: "0:0"` keeps running as root, with a startup warning. See `UPGRADE.md`.
+
+The image has `ENTRYPOINT ["/app/app"]` and `CMD ["bot"]`, so the command above starts the bot. A compose `command:`
+or a `docker run` argument replaces `bot`; keep a subcommand in it.
 
 The conversational LLM uses only the OpenAI-compatible API. For Ollama deployments, use Ollama's `/v1` OpenAI-compatible endpoint rather than the native Ollama API.
 
