@@ -162,26 +162,8 @@ func TestLoadUsesDefaultPersistentStorePath(t *testing.T) {
 	}
 }
 
-func TestLoadDefaultsSearchBackendToNone(t *testing.T) {
+func TestLoadReadsSearchProviderKeys(t *testing.T) {
 	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-
-	if cfg.Search.Backend != SearchBackendNone {
-		t.Fatalf("unexpected search backend: %q", cfg.Search.Backend)
-	}
-	if len(cfg.Search.Chain) != 0 {
-		t.Fatalf("expected empty search chain, got %v", cfg.Search.Chain)
-	}
-}
-
-func TestLoadUsesProviderOrientedSearchConfig(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
-	t.Setenv("SEARCH__BACKEND", SearchBackendChain)
-	t.Setenv("SEARCH__CHAIN", " tavily , kagi ")
 	t.Setenv("PROVIDERS__TAVILY__API_KEY", "tavily-secret")
 	t.Setenv("PROVIDERS__KAGI__API_KEY", "kagi-secret")
 
@@ -190,15 +172,6 @@ func TestLoadUsesProviderOrientedSearchConfig(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 
-	if cfg.Search.Backend != SearchBackendChain {
-		t.Fatalf("unexpected search backend: %q", cfg.Search.Backend)
-	}
-	if got, want := len(cfg.Search.Chain), 2; got != want {
-		t.Fatalf("unexpected search chain length: got %d want %d", got, want)
-	}
-	if cfg.Search.Chain[0] != SearchBackendTavily || cfg.Search.Chain[1] != SearchBackendKagi {
-		t.Fatalf("unexpected search chain: %v", cfg.Search.Chain)
-	}
 	if cfg.Providers.Tavily.APIKey != "tavily-secret" {
 		t.Fatalf("unexpected tavily api key")
 	}

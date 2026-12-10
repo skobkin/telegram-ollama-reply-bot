@@ -1325,11 +1325,11 @@ func TestSearchWebToolIsConditionalAndReturnsProvider(t *testing.T) {
 		&stubLLM{},
 		memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations(),
 		&stubExtractor{},
-		&stubSearcher{result: search.Result{
+		search.Static(&stubSearcher{result: search.Result{
 			Provider: "kagi",
 			Query:    "golang",
 			Results:  []search.ResultItem{{Title: "Go", URL: "https://go.dev"}},
-		}},
+		}}),
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -1343,7 +1343,7 @@ func TestSearchWebToolIsConditionalAndReturnsProvider(t *testing.T) {
 		t.Fatalf("unexpected invocation policy: %q", definition.InvocationPolicy)
 	}
 
-	result, err := definition.Handler(context.Background(), CallContext{}, json.RawMessage(`{"query":"golang","max_results":3}`))
+	result, err := definition.Handler(context.Background(), CallContext{run: &runState{webSearchEnabled: true}}, json.RawMessage(`{"query":"golang","max_results":3}`))
 	if err != nil {
 		t.Fatalf("search_web handler error = %v", err)
 	}

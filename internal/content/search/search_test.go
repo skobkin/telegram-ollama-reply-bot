@@ -147,22 +147,68 @@ func TestChainSearcherFallsBackAndAggregatesErrors(t *testing.T) {
 	}
 }
 
-func TestNewFromConfigDisablesSearchAndValidatesExplicitBackends(t *testing.T) {
+// Only providers with a key are built; the rest are not offered at all.
+func TestNewRouterBuildsProvidersWithAKey(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.Config{Search: config.SearchConfig{Backend: config.SearchBackendNone}}
-	searcher, err := NewFromConfig(cfg, http.DefaultClient, testLogger())
-	if err != nil {
-		t.Fatalf("NewFromConfig() error = %v", err)
-	}
-	if searcher != nil {
-		t.Fatalf("expected nil searcher, got %#v", searcher)
+	none := NewRouter(config.ProvidersConfig{}, http.DefaultClient, testLogger())
+	if got := none.Available(); len(got) != 0 {
+		t.Fatalf("no keys must offer no providers, got %v", got)
 	}
 
-	cfg = config.Config{Search: config.SearchConfig{Backend: config.SearchBackendTavily}}
-	_, err = NewFromConfig(cfg, http.DefaultClient, testLogger())
-	if kind := provider.KindOf(err); kind != provider.ErrorKindMisconfigured {
-		t.Fatalf("unexpected error kind: %s", kind)
+	kagiKey := " " + strings.Repeat("k", 8) + " " // padded: keys are trimmed
+	kagiOnly := NewRouter(config.ProvidersConfig{Kagi: config.KagiProviderConfig{APIKey: kagiKey}}, http.DefaultClient, testLogger())
+	if got := kagiOnly.Available(); len(got) != 1 || got[0] != "kagi" {
+		t.Fatalf("available = %v, want [kagi]", got)
+	}
+	if kagiOnly.For([]string{"tavily"}) != nil {
+		t.Fatal("a provider without a key must not be used")
+	}
+
+	both := NewRouter(config.ProvidersConfig{
+		Tavily: config.TavilyProviderConfig{APIKey: "t"},
+		Kagi:   config.KagiProviderConfig{APIKey: "k"},
+	}, http.DefaultClient, testLogger())
+	if got := strings.Join(both.Available(), ","); got != "tavily,kagi" {
+		t.Fatalf("available = %s, want tavily,kagi", got)
+	}
+}
+
+// Each request uses the providers it names that have a key, in its order:
+// one is called directly, several fall back through a chain.
+func TestRouterForUsesTheRequestedProviders(t *testing.T) {
+	t.Parallel()
+
+	tavily := stubSearcher{result: Result{Provider: "tavily"}}
+	kagi := stubSearcher{err: provider.NewError("kagi", provider.ErrorKindAuthFailed)}
+	router := &Router{providers: []namedSearcher{{name: "tavily", searcher: tavily}, {name: "kagi", searcher: kagi}}, logger: testLogger()}
+
+	if router.For(nil) != nil || router.For([]string{"unknown"}) != nil {
+		t.Fatal("an empty or unknown provider list means search is off")
+	}
+	if got, ok := router.For([]string{"tavily", "unknown"}).(stubSearcher); !ok || got.result.Provider != "tavily" {
+		t.Fatalf("a single provider must be called directly, got %#v", router.For([]string{"tavily"}))
+	}
+
+	chain, ok := router.For([]string{"kagi", "tavily"}).(*ChainSearcher)
+	if !ok || len(chain.searchers) != 2 || chain.searchers[0].name != "kagi" || chain.searchers[1].name != "tavily" {
+		t.Fatalf("several providers must form a chain in the requested order, got %#v", chain)
+	}
+	result, err := chain.Search(context.Background(), Request{Query: "q"})
+	if err != nil || result.Provider != "tavily" {
+		t.Fatalf("the chain must fall back to tavily: %+v, %v", result, err)
+	}
+}
+
+func TestStaticSourceIgnoresTheProviderList(t *testing.T) {
+	t.Parallel()
+
+	if Static(nil) != nil {
+		t.Fatal("a static source without a searcher must be nil")
+	}
+	fixed := stubSearcher{result: Result{Provider: "fixed"}}
+	if got, ok := Static(fixed).For(nil).(stubSearcher); !ok || got.result.Provider != "fixed" {
+		t.Fatal("a static source always returns its searcher")
 	}
 }
 

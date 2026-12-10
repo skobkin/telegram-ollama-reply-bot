@@ -386,7 +386,7 @@ func newRegistry(runtime *Runtime) *Registry {
 		},
 	}
 
-	if runtime.searcher != nil {
+	if runtime.searchSource != nil {
 		definitions = append(definitions, Definition{
 			Name:             searchWebToolName,
 			Description:      "Search the public web for fresh results with titles, URLs, short excerpts and, when known, publication dates. Your own knowledge is dated and may be wrong about specifics: use this whenever a user asks to look up, find, google or check something, when the talk touches current events, prices, releases, people, products or any fact you are not sure of, or when you are simply curious. Several focused queries beat one vague one.",
@@ -397,7 +397,7 @@ func newRegistry(runtime *Runtime) *Registry {
 			Handler:          runtime.searchWeb,
 			// Resolve runs before advertisement and again before dispatch,
 			// so a disabled chat neither sees the tool nor can call it.
-			Resolve: webSearchPresentation,
+			Resolve: runtime.webSearchPresentation,
 		})
 	}
 

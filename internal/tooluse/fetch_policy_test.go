@@ -58,7 +58,7 @@ func newFetchFixture(searcher search.Searcher) fetchFixture {
 		extractor: &recordingExtractor{},
 		llm:       &stubLLM{},
 	}
-	f.runtime = New(f.llm, f.history, f.extractor, searcher, &stubActionSender{}, nil, discard, Config{})
+	f.runtime = New(f.llm, f.history, f.extractor, search.Static(searcher), &stubActionSender{}, nil, discard, Config{})
 
 	return f
 }

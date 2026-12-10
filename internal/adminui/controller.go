@@ -252,10 +252,10 @@ type ControllerOptions struct {
 	// active image recognizer takes no model selection (MiniMax). Hiding is
 	// render-time only: a stored global value stays untouched.
 	HideImageModel bool
-	// HideWebSearch hides the web search setting while no search backend is
-	// configured in the environment: the setting can only narrow an existing
-	// capability, so offering it would be misleading. Hiding is render-time
-	// only: stored values stay untouched.
+	// HideWebSearch hides the web search settings (permission and providers)
+	// while no search provider has an API key in the environment: they can
+	// only narrow an existing capability, so offering them would be
+	// misleading. Hiding is render-time only: stored values stay untouched.
 	HideWebSearch bool
 	// HideImageGeneration hides the image generation settings (permission and
 	// model) while no generation backend is configured in the environment.

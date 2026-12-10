@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/search"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state/memory"
@@ -27,11 +29,15 @@ func (s *countingSearcher) Search(context.Context, search.Request) (search.Resul
 }
 
 func newSearchGateRuntime(stub *stubLLM, searcher search.Searcher) *Runtime {
+	return newSearchSourceRuntime(stub, search.Static(searcher))
+}
+
+func newSearchSourceRuntime(stub *stubLLM, source search.Source) *Runtime {
 	return New(
 		stub,
 		memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations(),
 		&stubExtractor{},
-		searcher,
+		source,
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -171,20 +177,87 @@ func TestSearchWebPermissionCannotCreateCapability(t *testing.T) {
 	}
 }
 
+// recordingSource records the provider lists it is asked for and returns its
+// searcher when one of them is usable.
+type recordingSource struct {
+	mu       sync.Mutex
+	searcher search.Searcher
+	usable   map[string]bool
+	asked    [][]string
+}
+
+func (s *recordingSource) For(providers []string) search.Searcher {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.asked = append(s.asked, providers)
+	for _, name := range providers {
+		if s.usable[name] {
+			return s.searcher
+		}
+	}
+
+	return nil
+}
+
+// The run's provider list picks the searcher; a list with no usable provider
+// hides the tool for that run.
+func TestSearchWebUsesTheRunProviders(t *testing.T) {
+	stub := &stubLLM{responses: []llm.Response{
+		{Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+			{ID: "call-1", Name: "search_web", Arguments: json.RawMessage(`{"query":"golang"}`)},
+		}}},
+		{Message: llm.TextMessage(llm.RoleAssistant, "done")},
+	}}
+	searcher := &countingSearcher{}
+	source := &recordingSource{searcher: searcher, usable: map[string]bool{"kagi": true}}
+	runtime := newSearchSourceRuntime(stub, source)
+
+	settings := adminconfig.DefaultRuntimeSettings()
+	settings.SearchProviders = []string{"kagi"}
+	req := searchGateRequest(true)
+	req.TurnConfig.Runtime = &settings
+	if _, err := runtime.ReplyWithTools(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := searcher.calls.Load(); got != 1 {
+		t.Fatalf("search calls = %d, want 1", got)
+	}
+	source.mu.Lock()
+	last := source.asked[len(source.asked)-1]
+	source.mu.Unlock()
+	if len(last) != 1 || last[0] != "kagi" {
+		t.Fatalf("the run's providers must pick the searcher, asked for %v", last)
+	}
+
+	stub.responses = []llm.Response{{Message: llm.TextMessage(llm.RoleAssistant, "done")}}
+	settings.SearchProviders = []string{"tavily"}
+	result, err := runtime.ReplyWithTools(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range result.AdvertisedTools {
+		if name == searchWebToolName {
+			t.Fatal("a provider list with no usable provider must hide search_web")
+		}
+	}
+}
+
 // The gate fails closed: a run without the permission (nil run state or an
 // unset flag) never sees the tool.
 func TestWebSearchPresentationFailsClosed(t *testing.T) {
 	t.Parallel()
 
 	presentation := Presentation{Description: "d", Parameters: json.RawMessage(`{}`)}
+	r := &Runtime{searchSource: search.Static(&countingSearcher{})}
 
-	if _, ok := webSearchPresentation(CallContext{}, presentation); ok {
+	if _, ok := r.webSearchPresentation(CallContext{}, presentation); ok {
 		t.Error("nil run state must not expose search_web")
 	}
-	if _, ok := webSearchPresentation(CallContext{run: &runState{}}, presentation); ok {
+	if _, ok := r.webSearchPresentation(CallContext{run: &runState{}}, presentation); ok {
 		t.Error("unset permission must not expose search_web")
 	}
-	got, ok := webSearchPresentation(CallContext{run: &runState{webSearchEnabled: true}}, presentation)
+	got, ok := r.webSearchPresentation(CallContext{run: &runState{webSearchEnabled: true}}, presentation)
 	if !ok || got.Description != "d" || string(got.Parameters) != `{}` {
 		t.Errorf("enabled run must expose search_web unchanged, got %+v ok=%v", got, ok)
 	}

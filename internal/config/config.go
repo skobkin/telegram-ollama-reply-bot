@@ -35,7 +35,6 @@ type Config struct {
 	Logging     LoggingConfig     `koanf:"log"`
 	Persistence PersistenceConfig `koanf:"persistent"`
 	Providers   ProvidersConfig   `koanf:"providers"`
-	Search      SearchConfig      `koanf:"search"`
 	Content     ContentConfig     `koanf:"content"`
 	MCP         MCPConfig         `koanf:"mcp"`
 	SystemOne   SystemOneConfig   `koanf:"systemone"`
@@ -54,11 +53,6 @@ const (
 	// DefaultMiniMaxVLMBaseURL is the MiniMax global endpoint; China-region
 	// keys must use https://api.minimaxi.com instead.
 	DefaultMiniMaxVLMBaseURL = "https://api.minimax.io"
-
-	SearchBackendNone   = "none"
-	SearchBackendTavily = "tavily"
-	SearchBackendKagi   = "kagi"
-	SearchBackendChain  = "chain"
 
 	// Extraction backend names. Which of them run, and in what order, is the
 	// content_extractors runtime setting.
@@ -123,12 +117,6 @@ type TavilyProviderConfig struct {
 // KagiProviderConfig contains Kagi credentials.
 type KagiProviderConfig struct {
 	APIKey string `koanf:"api_key"`
-}
-
-// SearchConfig contains search capability routing.
-type SearchConfig struct {
-	Backend string   `koanf:"backend"`
-	Chain   []string `koanf:"chain"`
 }
 
 // ContentConfig contains the web content fetch policy.
@@ -637,7 +625,6 @@ func applyDefaults(k *koanf.Koanf) error {
 		"state.image_cache_ttl":                      "24h",
 		"log.level":                                  "info",
 		"persistent.store_path":                      "/data/db.sqlite",
-		"search.backend":                             SearchBackendNone,
 		"systemone.max_response_bytes":               int64(4 << 20),
 		"image_generation.max_image_bytes":           int64(10_000_000),
 	}

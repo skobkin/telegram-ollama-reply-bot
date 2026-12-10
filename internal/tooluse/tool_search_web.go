@@ -9,7 +9,8 @@ import (
 )
 
 func (r *Runtime) searchWeb(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
-	if r.searcher == nil {
+	searcher := r.runSearcher(callCtx.run)
+	if searcher == nil {
 		return toolResult{}, NewToolError("tool_unavailable", ErrorUnavailable, "Web search is unavailable.", false, "")
 	}
 
@@ -26,7 +27,7 @@ func (r *Runtime) searchWeb(ctx context.Context, callCtx CallContext, args json.
 		return toolResult{}, invalidArguments("query is required")
 	}
 
-	searchResult, err := r.searcher.Search(ctx, search.Request{
+	searchResult, err := searcher.Search(ctx, search.Request{
 		Query:      payload.Query,
 		MaxResults: payload.MaxResults,
 	})
@@ -67,10 +68,21 @@ func (r *Runtime) rememberSearchURLs(callCtx CallContext, result search.Result) 
 // webSearchPresentation gates search_web on the run's web search permission.
 // The permission can only narrow availability: the tool is registered at all
 // only when a search backend is configured in the environment.
-func webSearchPresentation(call CallContext, p Presentation) (Presentation, bool) {
-	if call.run == nil || !call.run.webSearchEnabled {
+func (r *Runtime) webSearchPresentation(call CallContext, p Presentation) (Presentation, bool) {
+	if call.run == nil || !call.run.webSearchEnabled || r.runSearcher(call.run) == nil {
 		return p, false
 	}
 
 	return p, true
+}
+
+// runSearcher returns the searcher for the run's provider list (its settings
+// snapshot), or nil when search is off for the run: no source, no run, or no
+// listed provider with an API key.
+func (r *Runtime) runSearcher(run *runState) search.Searcher {
+	if r.searchSource == nil || run == nil {
+		return nil
+	}
+
+	return r.searchSource.For(run.runtime.SearchProviders)
 }

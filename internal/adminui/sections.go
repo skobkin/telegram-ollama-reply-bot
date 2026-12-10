@@ -137,7 +137,7 @@ func (c *Controller) fieldHidden(name string, global, previewsOn bool) bool {
 		return true
 	case name == "image_recognition_model":
 		return c.opts.HideImageModel
-	case name == "web_search_enabled":
+	case name == "web_search_enabled", name == "search_providers":
 		return c.opts.HideWebSearch
 	case name == "image_generation_enabled", name == "image_generation_model",
 		name == "image_generation_cooldown", name == "image_generation_timeout",

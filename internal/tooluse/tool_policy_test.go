@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/content/search"
 )
 
 const (
@@ -82,7 +83,7 @@ func TestPolicyGuidanceNamesOnlyAdvertisedTools(t *testing.T) {
 // Only tools that visibly act in the chat wait for a user request; reading and
 // searching are left to the model.
 func TestBuiltinToolsRequiringExplicitRequest(t *testing.T) {
-	registry := newRegistry(&Runtime{searcher: &stubSearcher{}})
+	registry := newRegistry(&Runtime{searchSource: search.Static(&stubSearcher{})})
 
 	var explicit []string
 	for _, definition := range registry.DefaultDefinitions() {

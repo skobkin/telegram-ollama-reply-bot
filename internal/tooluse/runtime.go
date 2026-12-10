@@ -248,7 +248,7 @@ type Runtime struct {
 	llm            llmService
 	history        state.ConversationStore
 	extractor      extractor.Extractor
-	searcher       search.Searcher
+	searchSource   search.Source
 	actions        TelegramActionSender
 	imageAnalyzer  ImageAnalyzer
 	decisionClient decisionExecutor
@@ -289,20 +289,20 @@ type registeredCloser struct {
 	closer func() error
 }
 
-func New(llmService llmService, history state.ConversationStore, extractor extractor.Extractor, searcher search.Searcher, actions TelegramActionSender, reminderService *reminders.Service, logger *slog.Logger, cfg Config) *Runtime {
+func New(llmService llmService, history state.ConversationStore, extractor extractor.Extractor, searchSource search.Source, actions TelegramActionSender, reminderService *reminders.Service, logger *slog.Logger, cfg Config) *Runtime {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	runtime := &Runtime{
-		llm:       llmService,
-		history:   history,
-		extractor: extractor,
-		searcher:  searcher,
-		actions:   actions,
-		reminders: reminderService,
-		logger:    logger,
-		config:    cfg,
+		llm:          llmService,
+		history:      history,
+		extractor:    extractor,
+		searchSource: searchSource,
+		actions:      actions,
+		reminders:    reminderService,
+		logger:       logger,
+		config:       cfg,
 	}
 	runtime.registry = newRegistry(runtime)
 

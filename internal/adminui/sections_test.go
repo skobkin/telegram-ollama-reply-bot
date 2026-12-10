@@ -153,7 +153,7 @@ func TestSectionsHideWhatTheDeploymentCannotUse(t *testing.T) {
 
 	tap(t, c, session, VerbGlobalSet)
 	global := sectionFields(t, c, session, true)
-	for _, hidden := range []string{"image_recognition_model", "web_search_enabled", "image_generation_enabled", "image_generation_model"} {
+	for _, hidden := range []string{"image_recognition_model", "web_search_enabled", "search_providers", "image_generation_enabled", "image_generation_model"} {
 		if slices.Contains(global, hidden) {
 			t.Errorf("global %s must be hidden", hidden)
 		}

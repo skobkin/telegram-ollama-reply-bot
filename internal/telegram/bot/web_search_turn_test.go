@@ -31,7 +31,7 @@ func TestConversationTurnPassesWebSearchPermissionToToolRuntime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newProactiveTestBot(t, nil)
-			p.bot.tools = tooluse.New(p.llm, p.history, nil, permissionTestSearcher{}, apiActionSender{api: p.apiBot}, nil, p.bot.logger, tooluse.Config{
+			p.bot.tools = tooluse.New(p.llm, p.history, nil, search.Static(permissionTestSearcher{}), apiActionSender{api: p.apiBot}, nil, p.bot.logger, tooluse.Config{
 				BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName},
 			})
 			p.llm.responses = []llm.Response{{Message: llm.TextMessage(llm.RoleAssistant, "done")}}

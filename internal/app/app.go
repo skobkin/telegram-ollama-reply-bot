@@ -215,11 +215,11 @@ func verifyRecognizerAuth(ctx context.Context, recognizer vision.Recognizer, log
 	return nil
 }
 
-// verifySearcherAuth validates the configured search backend's credentials
-// when it implements authValidator. Definitive rejections (auth failed,
-// credits exhausted) return an error to abort the boot; transient failures
-// only log, and a searcher without a validator (or a disabled backend) is
-// skipped.
+// verifySearcherAuth validates the credentials of the selected search
+// providers that have a key, when the searcher implements authValidator.
+// Definitive rejections (auth failed, credits exhausted) return an error to
+// abort the boot; transient failures only log, and a searcher without a
+// validator (or none, when search is off) is skipped.
 func verifySearcherAuth(ctx context.Context, searcher search.Searcher, logger *slog.Logger) error {
 	if searcher == nil {
 		return nil
@@ -532,14 +532,18 @@ func Run(ctx context.Context) (runErr error) {
 	}
 
 	ext := extractor.NewPipeline(contentFetcher, extractBackends, logManager.Logger("content/extractor"))
-	searcher, err := search.NewFromConfig(*cfg, httpclient.New(), logManager.Logger("content/search"))
+	// Every provider with an API key is built; each request uses the ones
+	// the search_providers setting lists. The boot probe covers the
+	// providers selected now that have a key: to start past a provider that
+	// rejects its key, remove the key.
+	searchRouter := search.NewRouter(cfg.Providers, httpclient.New(), logManager.Logger("content/search"))
+	searchSource, searchOpts := searchWiring(searchRouter)
+	bootRuntime, err := adminService.ResolveRuntime(ctx)
 	if err != nil {
-		logger.Error("failed to initialize search capability", "error", err)
-		sentry.CaptureException(err)
-
-		return err
+		logger.Warn("cannot read runtime settings for the search probe, using defaults", "error", err)
+		bootRuntime = adminconfig.DefaultRuntimeSettings()
 	}
-	if err := verifySearcherAuth(ctx, searcher, logger); err != nil {
+	if err := verifySearcherAuth(ctx, searchRouter.For(bootRuntime.SearchProviders), logger); err != nil {
 		logger.Error("search provider rejected credentials", "error", err)
 		sentry.CaptureException(err)
 
@@ -596,7 +600,7 @@ func Run(ctx context.Context) (runErr error) {
 		llmc,
 		stores.Conversations(),
 		ext,
-		searcher,
+		searchSource,
 		eventAPI,
 		reminderService,
 		logManager.Logger("tooluse"),
@@ -730,11 +734,9 @@ func Run(ctx context.Context) (runErr error) {
 	if cfg.LLM.ImageRecognitionEnabled && cfg.LLM.ImageRecognition.Recognizer == config.ImageRecognizerMiniMaxVLM {
 		controllerOpts = append(controllerOpts, core.WithHiddenImageModel())
 	}
-	if searcher == nil {
-		// The web search permission only narrows a configured backend; with
-		// none, the setting would be a no-op that suggests otherwise.
-		controllerOpts = append(controllerOpts, core.WithHiddenWebSearch())
-	}
+	// Providers without an API key are shown as unavailable; with none at
+	// all, the web search settings would be no-ops and are hidden.
+	controllerOpts = append(controllerOpts, searchOpts...)
 	if imageGenerator == nil {
 		// Same for image generation: the permission and the model only
 		// narrow a configured backend.

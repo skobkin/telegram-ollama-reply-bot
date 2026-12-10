@@ -1,78 +1,100 @@
 package search
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
-	"telegram-ollama-reply-bot/internal/provider"
 )
 
-func NewFromConfig(cfg config.Config, client *http.Client, logger *slog.Logger) (Searcher, error) {
+// Source picks the searcher for a request's provider list. The list comes
+// from the caller's settings snapshot, so an admin change applies to the
+// next search.
+type Source interface {
+	// For returns the searcher for providers, in their order, or nil when
+	// none of them can be used: search is off for that request.
+	For(providers []string) Searcher
+}
+
+// Router is the Source of a deployment: it holds every provider whose API
+// key is configured and builds each request's searcher from them.
+type Router struct {
+	providers []namedSearcher
+	logger    *slog.Logger
+}
+
+// NewRouter builds every provider that has an API key, in the order the
+// search_providers setting lists them. Providers without a key are left out:
+// the admin menu shows them as unavailable and requests skip them.
+func NewRouter(cfg config.ProvidersConfig, client *http.Client, logger *slog.Logger) *Router {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if client == nil {
-		return nil, fmt.Errorf("search http client is required")
+
+	router := &Router{logger: logger}
+	if key := strings.TrimSpace(cfg.Tavily.APIKey); key != "" {
+		router.providers = append(router.providers, namedSearcher{
+			name:     adminconfig.SearchProviderTavily,
+			searcher: NewTavilySearcher(client, key, logger.With("provider", adminconfig.SearchProviderTavily)),
+		})
+	}
+	if key := strings.TrimSpace(cfg.Kagi.APIKey); key != "" {
+		router.providers = append(router.providers, namedSearcher{
+			name:     adminconfig.SearchProviderKagi,
+			searcher: NewKagiSearcher(client, key, logger.With("provider", adminconfig.SearchProviderKagi)),
+		})
 	}
 
-	switch strings.TrimSpace(cfg.Search.Backend) {
-	case "", config.SearchBackendNone:
-		return nil, nil
-	case config.SearchBackendTavily:
-		if strings.TrimSpace(cfg.Providers.Tavily.APIKey) == "" {
-			return nil, provider.NewError(config.SearchBackendTavily, provider.ErrorKindMisconfigured)
-		}
+	return router
+}
 
-		return NewTavilySearcher(client, cfg.Providers.Tavily.APIKey, logger.With("provider", config.SearchBackendTavily)), nil
-	case config.SearchBackendKagi:
-		if strings.TrimSpace(cfg.Providers.Kagi.APIKey) == "" {
-			return nil, provider.NewError(config.SearchBackendKagi, provider.ErrorKindMisconfigured)
-		}
+// Available lists the providers that have an API key.
+func (r *Router) Available() []string {
+	names := make([]string, 0, len(r.providers))
+	for _, p := range r.providers {
+		names = append(names, p.name)
+	}
 
-		return NewKagiSearcher(client, cfg.Providers.Kagi.APIKey, logger.With("provider", config.SearchBackendKagi)), nil
-	case config.SearchBackendChain:
-		return newChainSearcher(cfg, client, logger)
+	return names
+}
+
+// For returns the searcher for the named providers that have a key, in the
+// given order: one is called directly, several fall back through a chain.
+// Names without a key are skipped; with none left, For returns nil.
+func (r *Router) For(providers []string) Searcher {
+	selected := make([]namedSearcher, 0, len(providers))
+	for _, name := range providers {
+		for _, p := range r.providers {
+			if p.name == name {
+				selected = append(selected, p)
+
+				break
+			}
+		}
+	}
+
+	switch len(selected) {
+	case 0:
+		return nil
+	case 1:
+		return selected[0].searcher
 	default:
-		return nil, fmt.Errorf("unknown search backend %q", cfg.Search.Backend)
+		return &ChainSearcher{searchers: selected, logger: r.logger.With("provider", "chain")}
 	}
 }
 
-func newChainSearcher(cfg config.Config, client *http.Client, logger *slog.Logger) (Searcher, error) {
-	if len(cfg.Search.Chain) == 0 {
-		return nil, provider.NewError(config.SearchBackendChain, provider.ErrorKindMisconfigured)
+// Static returns a Source that always uses searcher, whatever the provider
+// list; nil when searcher is nil. It serves fixed setups such as tests.
+func Static(searcher Searcher) Source {
+	if searcher == nil {
+		return nil
 	}
 
-	searchers := make([]namedSearcher, 0, len(cfg.Search.Chain))
-	for _, backend := range cfg.Search.Chain {
-		switch backend {
-		case config.SearchBackendTavily:
-			if strings.TrimSpace(cfg.Providers.Tavily.APIKey) == "" {
-				return nil, provider.NewError(config.SearchBackendTavily, provider.ErrorKindMisconfigured)
-			}
-
-			searchers = append(searchers, namedSearcher{
-				name:     backend,
-				searcher: NewTavilySearcher(client, cfg.Providers.Tavily.APIKey, logger.With("provider", backend)),
-			})
-		case config.SearchBackendKagi:
-			if strings.TrimSpace(cfg.Providers.Kagi.APIKey) == "" {
-				return nil, provider.NewError(config.SearchBackendKagi, provider.ErrorKindMisconfigured)
-			}
-
-			searchers = append(searchers, namedSearcher{
-				name:     backend,
-				searcher: NewKagiSearcher(client, cfg.Providers.Kagi.APIKey, logger.With("provider", backend)),
-			})
-		default:
-			return nil, fmt.Errorf("unsupported search backend %q in chain", backend)
-		}
-	}
-
-	return &ChainSearcher{
-		searchers: searchers,
-		logger:    logger.With("provider", config.SearchBackendChain),
-	}, nil
+	return staticSource{searcher: searcher}
 }
+
+type staticSource struct{ searcher Searcher }
+
+func (s staticSource) For([]string) Searcher { return s.searcher }
