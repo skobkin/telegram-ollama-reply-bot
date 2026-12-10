@@ -171,7 +171,8 @@ func autoSummaryTargetURLs(message t.Message, enabled, conversationalTrigger boo
 // must never delay the update loop. The handler context dies with the
 // handler, so the job derives its contexts from the bot root instead.
 func (b *Bot) maybeAutoSummarize(handlerCtx *th.Context, message t.Message, resolved adminconfig.ResolvedChatConfig) {
-	urls := autoSummaryTargetURLs(message, resolved.AutoSummaryEnabled, false, b.cfg.AutoSummary.MaxLinksPerMessage)
+	runtime := resolved.Runtime
+	urls := autoSummaryTargetURLs(message, resolved.AutoSummaryEnabled, false, runtime.AutoSummaryMaxLinks)
 	if len(urls) == 0 {
 		return
 	}
@@ -182,7 +183,7 @@ func (b *Bot) maybeAutoSummarize(handlerCtx *th.Context, message t.Message, reso
 
 	pending := make([]string, 0, len(urls))
 	for _, url := range urls {
-		if reserved := b.autoSummaryURLs.reserve(chatID, url, now, b.cfg.AutoSummary.URLCooldown); !reserved {
+		if reserved := b.autoSummaryURLs.reserve(chatID, url, now, runtime.AutoSummaryURLCooldown); !reserved {
 			logger.Debug("auto-summary url on cooldown", "chat_id", chatID, "url_host", autoSummaryURLHost(url))
 
 			continue
@@ -206,7 +207,7 @@ func (b *Bot) maybeAutoSummarize(handlerCtx *th.Context, message t.Message, reso
 
 	go func() {
 		defer b.autoSummaryURLs.endChat(chatID)
-		b.runAutoSummaryJob(logger, message, pending, resolved.Runtime)
+		b.runAutoSummaryJob(logger, message, pending, runtime)
 	}()
 }
 
@@ -259,7 +260,7 @@ func (b *Bot) autoSummarizeLink(baseCtx context.Context, logger *slog.Logger, me
 		}
 		contentLength := utf8.RuneCountInString(strings.TrimSpace(content))
 
-		if contentLength < b.cfg.AutoSummary.MinTextLength {
+		if contentLength < runtime.AutoSummaryMinTextLength {
 			logger.Info("auto-summary skipped: content too short",
 				"chat_id", chatID, "url_host", autoSummaryURLHost(url), "text_length", contentLength)
 			processed = true

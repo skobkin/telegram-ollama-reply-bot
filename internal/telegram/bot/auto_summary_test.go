@@ -331,14 +331,7 @@ func (s *autoSummaryHistorySpy) botReplies() []state.Message {
 
 // autoSummaryConfig builds the operational config used by the pipeline tests.
 func autoSummaryConfig() config.BotConfig {
-	return config.BotConfig{
-		AdminIDs: []int64{7},
-		AutoSummary: config.AutoSummaryConfig{
-			MinTextLength:      100,
-			URLCooldown:        time.Hour,
-			MaxLinksPerMessage: 3,
-		},
-	}
+	return config.BotConfig{AdminIDs: []int64{7}}
 }
 
 // autoSummaryAdminStore wraps adminStoreStub for the auto-summary pipeline
@@ -354,9 +347,15 @@ func (s *autoSummaryAdminStore) GetAccessPolicy(context.Context) (adminconfig.Ac
 }
 
 func newAutoSummaryAdminStore(enabled bool) *autoSummaryAdminStore {
+	// The pipeline tests summarize short fixtures and repost within an hour.
+	runtime := adminconfig.DefaultRuntimeSettings()
+	runtime.AutoSummaryMinTextLength = 100
+	runtime.AutoSummaryURLCooldown = time.Hour
+	runtime.AutoSummaryMaxLinks = 3
 	global := adminconfig.GlobalSettings{
 		DefaultInteractivityMode:  adminconfig.InteractivityMentionsOnly,
 		DefaultAutoSummaryEnabled: enabled,
+		Runtime:                   &runtime,
 	}
 
 	return &autoSummaryAdminStore{adminStoreStub{GlobalSettings: global}}
@@ -540,6 +539,35 @@ func TestAutoSummaryPipelineCapsLinksPerMessage(t *testing.T) {
 	waitFor(t, func() bool { return extractorStub.callCount() == 3 })
 	if extractorStub.callCount() > 3 {
 		t.Fatalf("link cap exceeded: %d fetches", extractorStub.callCount())
+	}
+}
+
+// The auto-summary limits come from the settings of each message: a change
+// applies to the next link without a restart.
+func TestAutoSummaryLimitsFollowTheSettings(t *testing.T) {
+	extractorStub := &stubExtractor{article: extractor.Article{Text: strings.Repeat("word ", 300)}}
+	summarizer := &stubSummarizer{reply: "Auto summary"}
+	history := &autoSummaryHistorySpy{}
+	p := newAutoSummaryPipelineBot(t, extractorStub, summarizer, history)
+
+	store := newAutoSummaryAdminStore(true)
+	store.Runtime.AutoSummaryMaxLinks = 1
+	store.Runtime.AutoSummaryMinTextLength = 2000 // the article is ~1500 characters
+	p.bot.admin = adminconfig.NewService(store, nil, nil)
+
+	p.deliver(t, pipelineGroupUpdate(2, "https://example.com/one https://example.com/two"))
+	waitFor(t, func() bool { return extractorStub.callCount() == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if extractorStub.callCount() != 1 || summarizer.callCount() != 0 {
+		t.Fatalf("one link and no summary expected: extractor=%d summarizer=%d", extractorStub.callCount(), summarizer.callCount())
+	}
+
+	store.Runtime.AutoSummaryMaxLinks = 2
+	store.Runtime.AutoSummaryMinTextLength = 100
+	p.deliver(t, pipelineGroupUpdate(2, "https://example.com/three https://example.com/four"))
+	waitFor(t, func() bool { return summarizer.callCount() == 2 })
+	if extractorStub.callCount() != 3 {
+		t.Fatalf("both new links must be fetched: %d", extractorStub.callCount())
 	}
 }
 
