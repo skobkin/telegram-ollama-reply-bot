@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/content/extractor"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/tooluse"
@@ -242,7 +243,7 @@ func (b *Bot) autoSummarizeLink(baseCtx context.Context, logger *slog.Logger, me
 	processed := false
 
 	err := b.runWithTimeout(baseCtx, tu.ID(chatID), runtime.ProcessingTimeout, func(ctx context.Context) error {
-		article, err := b.extractor.GetArticleFromURL(ctx, url)
+		article, err := b.extractor.GetArticleFromURL(ctx, url, extractor.OptionsFor(runtime))
 		if err != nil {
 			// The extractor stack reports real defects itself; routine outcomes
 			// (policy block, nothing extractable) stay log-only.

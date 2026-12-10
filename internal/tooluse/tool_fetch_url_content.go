@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/content/extractor"
 )
 
 // knownOnlyFetchRule is the one wording of the known_only restriction, shared
@@ -34,7 +35,11 @@ func (r *Runtime) fetchURLContent(ctx context.Context, callCtx CallContext, args
 		return toolResult{}, err
 	}
 
-	article, err := r.extractor.GetArticleFromURL(ctx, target)
+	settings := adminconfig.DefaultRuntimeSettings()
+	if callCtx.run != nil {
+		settings = callCtx.run.runtime
+	}
+	article, err := r.extractor.GetArticleFromURL(ctx, target, extractor.OptionsFor(settings))
 	if err != nil {
 		return toolResult{}, err
 	}

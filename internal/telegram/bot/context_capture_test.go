@@ -118,6 +118,29 @@ func TestCommandReplySendCancelledIsNotReportedToSentry(t *testing.T) {
 	}
 }
 
+// /summarize fetches with the current settings: limits and extractor order.
+func TestSummarizeFetchesWithTheSettings(t *testing.T) {
+	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, &dmCatalogSpy{})
+	stub := &stubExtractor{article: extractor.Article{Title: "T", Text: strings.Repeat("word ", 50), URL: "https://example.com/a"}}
+	p.bot.extractor = stub
+	p.bot.sanitizer = markdown.NewTgMarkdownV2Sanitizer()
+	p.bot.llm = summarizerFunc(func(context.Context) error { return nil })
+	store := newAutoSummaryAdminStore(false)
+	store.Runtime.ContentExtractors = []string{adminconfig.ExtractorTrafilatura}
+	store.Runtime.FetchMaxBodyBytes = 1 << 20
+	p.bot.admin = adminconfig.NewService(store, nil, nil)
+
+	if err := p.bh.BaseGroup().HandleUpdate(context.Background(), p.bot.api, pipelinePrivateUpdate(7, "/summarize https://example.com/a")); err != nil {
+		t.Fatalf("HandleUpdate: %v", err)
+	}
+
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.calls != 1 || len(stub.lastOpts.Backends) != 1 || stub.lastOpts.Backends[0] != adminconfig.ExtractorTrafilatura || stub.lastOpts.Fetch.MaxBodyBytes != 1<<20 {
+		t.Fatalf("calls = %d, options = %+v", stub.calls, stub.lastOpts)
+	}
+}
+
 // A genuine summarizer failure is still reported.
 func TestSummarizeBackendFailureIsStillReportedToSentry(t *testing.T) {
 	counter := bindSentryEventCounter(t)

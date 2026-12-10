@@ -510,13 +510,11 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
+	// The fetch limits and extractor order are runtime settings applied per
+	// request; only the deny lists are fixed here.
 	contentFetcher, err := fetch.New(fetch.Options{
-		Timeout:      cfg.Content.Fetch.Timeout,
-		MaxBodyBytes: cfg.Content.Fetch.MaxBodyBytes,
-		MaxRedirects: cfg.Content.Fetch.MaxRedirects,
-		UserAgent:    cfg.Content.Fetch.UserAgent,
-		DenyDomains:  cfg.Content.Fetch.DenyDomains,
-		DenyCIDRs:    cfg.Content.Fetch.DenyCIDRs,
+		DenyDomains: cfg.Content.Fetch.DenyDomains,
+		DenyCIDRs:   cfg.Content.Fetch.DenyCIDRs,
 	}, logManager.Logger("content/fetch"))
 	if err != nil {
 		logger.Error("failed to initialize content fetcher", "error", err)
@@ -525,7 +523,7 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	extractBackends, err := extractor.NewBackends(cfg.Content.Extract.Backends, logManager.Logger("content/extractor"))
+	extractBackends, err := extractor.NewAllBackends(logManager.Logger("content/extractor"))
 	if err != nil {
 		logger.Error("failed to initialize extraction backends", "error", err)
 		sentry.CaptureException(err)

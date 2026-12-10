@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Fixture values are deliberately not credential-shaped to stay out of
@@ -61,9 +60,6 @@ func TestDecimalHookErrorClassifiesWithoutEchoing(t *testing.T) {
 // quoted back, while the environment variable keeps the failure actionable.
 func TestContentValidationErrorsDoNotEchoEntries(t *testing.T) {
 	cfg := ContentConfig{}
-	cfg.Fetch.Timeout = time.Second
-	cfg.Fetch.MaxBodyBytes = 1
-	cfg.Fetch.MaxRedirects = 1
 	cfg.Fetch.DenyCIDRs = []string{mispastedFixture}
 
 	err := cfg.Validate()
@@ -76,22 +72,6 @@ func TestContentValidationErrorsDoNotEchoEntries(t *testing.T) {
 	}
 
 	if !strings.Contains(err.Error(), "CONTENT__FETCH__DENY_CIDRS") {
-		t.Fatalf("validation lost the setting name: %v", err)
-	}
-
-	cfg.Fetch.DenyCIDRs = nil
-	cfg.Extract.Backends = []string{mispastedFixture}
-
-	err = cfg.Validate()
-	if err == nil {
-		t.Fatal("expected a validation error")
-	}
-
-	if strings.Contains(err.Error(), mispastedFixture) {
-		t.Fatalf("validation echoed the mispasted entry: %v", err)
-	}
-
-	if !strings.Contains(err.Error(), "CONTENT__EXTRACT__BACKENDS") {
 		t.Fatalf("validation lost the setting name: %v", err)
 	}
 }

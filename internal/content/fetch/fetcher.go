@@ -40,9 +40,8 @@ import (
 	"golang.org/x/net/http/httpproxy"
 )
 
-// Defaults applied when an Options field is left at its zero value. The
-// config layer seeds the same values as env-var defaults; these keep direct
-// construction (tests, embedders) safe.
+// Defaults applied when a Limits field is left at its zero value. They match
+// the runtime settings' defaults and keep direct use (tests, embedders) safe.
 const (
 	DefaultTimeout      = 10 * time.Second
 	DefaultMaxBodyBytes = int64(2 << 20) // 2 MiB
@@ -68,15 +67,47 @@ var (
 	ErrRedirectLimit = errors.New("too many redirects")
 )
 
-// Options configures a Fetcher. Zero values fall back to the package
-// defaults; DenyCIDRs entries must parse as CIDRs or New returns an error.
+// Options configures a Fetcher's fixed policy. DenyCIDRs entries must parse
+// as CIDRs or New returns an error.
 type Options struct {
-	Timeout      time.Duration
+	DenyDomains []string
+	DenyCIDRs   []string
+}
+
+// Limits bounds one fetch. They come from the caller's settings snapshot, so
+// a change applies to the next fetch. Zero fields fall back to the package
+// defaults.
+type Limits struct {
+	// Timeout is the whole-exchange budget (dial to last body byte).
+	Timeout time.Duration
+	// MaxBodyBytes caps the decoded response body.
 	MaxBodyBytes int64
+	// MaxRedirects caps redirect hops; exceeding it fails the fetch.
 	MaxRedirects int
-	UserAgent    string
-	DenyDomains  []string
-	DenyCIDRs    []string
+	// UserAgent is sent with the request and every redirect hop.
+	UserAgent string
+}
+
+func (l Limits) withDefaults() Limits {
+	return Limits{
+		Timeout:      firstNonZero(l.Timeout, DefaultTimeout),
+		MaxBodyBytes: firstNonZero(l.MaxBodyBytes, DefaultMaxBodyBytes),
+		MaxRedirects: firstNonZero(l.MaxRedirects, DefaultMaxRedirects),
+		UserAgent:    firstNonZero(l.UserAgent, DefaultUserAgent),
+	}
+}
+
+// requestLimitsKey carries the fetch's limits on the request context, where
+// checkRedirect reads them: the client is shared by every fetch, so the
+// per-request redirect budget cannot live on it.
+type requestLimitsKey struct{}
+
+func limitsFromRequest(req *http.Request) Limits {
+	if limits, ok := req.Context().Value(requestLimitsKey{}).(Limits); ok {
+		return limits
+	}
+
+	return Limits{}.withDefaults()
 }
 
 // Page is the result of a successful fetch: the UTF-8 decoded document plus
@@ -105,17 +136,11 @@ type Fetcher struct {
 	resolver   ipResolver
 	proxyAddrs map[string]struct{}
 
-	userAgent    string
-	timeout      time.Duration
-	maxBodyBytes int64
-	maxRedirects int
-
 	logger *slog.Logger
 }
 
 // New builds a Fetcher from options. It fails when operator-provided CIDRs
-// cannot parse; everything else falls back to defaults. A nil logger is
-// replaced with a package-scoped default.
+// cannot parse. A nil logger is replaced with a package-scoped default.
 func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 	if logger == nil {
 		logger = slog.Default().With("pkg", "content/fetch")
@@ -138,12 +163,8 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 			deniedRanges: append(defaultDeniedRanges(), deniedCIDRs...),
 			denyDomains:  denyDomains,
 		},
-		resolver:     net.DefaultResolver,
-		userAgent:    firstNonZero(opts.UserAgent, DefaultUserAgent),
-		timeout:      firstNonZero(opts.Timeout, DefaultTimeout),
-		maxBodyBytes: firstNonZero(opts.MaxBodyBytes, DefaultMaxBodyBytes),
-		maxRedirects: firstNonZero(opts.MaxRedirects, DefaultMaxRedirects),
-		logger:       logger,
+		resolver: net.DefaultResolver,
+		logger:   logger,
 	}
 
 	proxyConfig := httpproxy.FromEnvironment()
@@ -185,19 +206,22 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 	}
 	transport.DialContext = f.dialContext
 
+	// No client-wide timeout: each fetch bounds itself with its own limits.
 	f.client = &http.Client{
 		Transport:     transport,
-		Timeout:       f.timeout,
 		CheckRedirect: f.checkRedirect,
 	}
 
 	return f, nil
 }
 
-// Fetch downloads rawURL once and returns the decoded page. Errors are
-// sanitized sentinels (ErrUnsupported, ErrBlocked, ErrBodyTooLarge,
-// ErrRedirectLimit) or context errors; network detail stays in the logs.
-func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
+// Fetch downloads rawURL once within limits and returns the decoded page.
+// Errors are sanitized sentinels (ErrUnsupported, ErrBlocked,
+// ErrBodyTooLarge, ErrRedirectLimit) or context errors; network detail stays
+// in the logs.
+func (f *Fetcher) Fetch(ctx context.Context, rawURL string, limits Limits) (*Page, error) {
+	limits = limits.withDefaults()
+
 	parsed, err := validateURLShape(rawURL)
 	if err != nil {
 		f.logger.DebugContext(ctx, "url rejected", "error", err)
@@ -211,13 +235,19 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 
 	f.logger.InfoContext(ctx, "fetching page", "host", host)
 
+	// The deadline spans the whole exchange: the body is read below, inside
+	// it. Redirect hops inherit the request context and with it the limits.
+	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
+	defer cancel()
+	ctx = context.WithValue(ctx, requestLimitsKey{}, limits)
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		f.logger.Debug("request construction failed", "host", host, "error", err)
 
 		return nil, fmt.Errorf("%w: malformed request url", ErrUnsupported)
 	}
-	req.Header.Set("User-Agent", f.userAgent)
+	req.Header.Set("User-Agent", limits.UserAgent)
 	req.Header.Set("Accept", "text/html, application/xhtml+xml")
 
 	resp, err := f.client.Do(req)
@@ -258,7 +288,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 		return nil, fmt.Errorf("fetch failed: charset decoding error")
 	}
 
-	body, err := f.readLimited(decoded)
+	body, err := readLimited(decoded, limits.MaxBodyBytes)
 	if err != nil {
 		f.logger.Debug("body read failed", "host", host, "error", err)
 
@@ -324,13 +354,14 @@ func (f *Fetcher) checkHopURL(u *url.URL) error {
 
 // checkRedirect is the http.Client redirect policy: re-validate every hop
 // against the same rules as the initial URL, and fail the fetch once more
-// than maxRedirects redirects would be followed — the last response is never
-// quietly returned. via holds the already-followed requests, so len(via) ==
-// maxRedirects is still the legitimate destination request after the final
-// allowed redirect.
+// than the request's MaxRedirects redirects would be followed — the last
+// response is never quietly returned. via holds the already-followed
+// requests, so len(via) == MaxRedirects is still the legitimate destination
+// request after the final allowed redirect.
 func (f *Fetcher) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > f.maxRedirects {
-		return fmt.Errorf("%w (max %d)", ErrRedirectLimit, f.maxRedirects)
+	limits := limitsFromRequest(req)
+	if len(via) > limits.MaxRedirects {
+		return fmt.Errorf("%w (max %d)", ErrRedirectLimit, limits.MaxRedirects)
 	}
 
 	return f.checkHopURL(req.URL)
@@ -410,8 +441,8 @@ func (f *Fetcher) dialContext(ctx context.Context, network, addr string) (net.Co
 // readLimited reads at most maxBodyBytes from r, failing with
 // ErrBodyTooLarge when the stream is longer. Context cancellation and
 // deadline errors pass through unchanged so callers can react to them.
-func (f *Fetcher) readLimited(r io.Reader) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r, f.maxBodyBytes+1))
+func readLimited(r io.Reader, maxBodyBytes int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxBodyBytes+1))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
@@ -419,7 +450,7 @@ func (f *Fetcher) readLimited(r io.Reader) ([]byte, error) {
 
 		return nil, fmt.Errorf("fetch failed: body read error")
 	}
-	if int64(len(body)) > f.maxBodyBytes {
+	if int64(len(body)) > maxBodyBytes {
 		return nil, ErrBodyTooLarge
 	}
 

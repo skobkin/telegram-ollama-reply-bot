@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/content/fetch"
 )
@@ -214,7 +216,7 @@ func TestPipelineWikipediaFixtureAccepted(t *testing.T) {
 
 	pipeline := NewPipeline(stubFetcher{page: wikipediaPage(t)}, backends, testLogger())
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://en.wikipedia.org/wiki/Docker_(software)")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://en.wikipedia.org/wiki/Docker_(software)", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -227,6 +229,75 @@ func TestPipelineWikipediaFixtureAccepted(t *testing.T) {
 }
 
 // --- pipeline selection tests ----------------------------------------------
+
+// Each call names the extractors to run and their order, from the settings
+// snapshot; the pipeline built them all once. Unknown names are skipped.
+func TestPipelineRunsTheRequestedBackendsInOrder(t *testing.T) {
+	t.Parallel()
+
+	var junkCalls, firstCalls, secondCalls atomic.Int32
+	pipeline := NewPipeline(
+		stubFetcher{},
+		[]Backend{
+			stubBackend{name: "first", calls: &firstCalls, content: cleanContent()},
+			stubBackend{name: "junk", calls: &junkCalls, content: linkFarmContent()},
+			stubBackend{name: "second", calls: &secondCalls, content: cleanContent()},
+		},
+		testLogger(),
+	)
+
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article",
+		Options{Backends: []string{"junk", "unknown", "second"}})
+	if err != nil {
+		t.Fatalf("GetArticleFromURL returned error: %v", err)
+	}
+	if article.Backend != "second" {
+		t.Fatalf("expected the requested order to pick second, got %q", article.Backend)
+	}
+	if firstCalls.Load() != 0 || junkCalls.Load() != 1 {
+		t.Fatalf("only the requested backends may run: first=%d junk=%d", firstCalls.Load(), junkCalls.Load())
+	}
+
+	if _, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article",
+		Options{Backends: []string{"unknown"}}); !errors.Is(err, ErrExtractFailed) {
+		t.Fatalf("no usable backend must fail the extraction, got %v", err)
+	}
+}
+
+func TestPipelinePassesTheFetchLimits(t *testing.T) {
+	t.Parallel()
+
+	var seen fetch.Limits
+	pipeline := NewPipeline(stubFetcher{limits: &seen}, []Backend{stubBackend{content: cleanContent()}}, testLogger())
+	want := fetch.Limits{Timeout: 3 * time.Second, MaxBodyBytes: 4096, MaxRedirects: 2, UserAgent: "ua/1"}
+
+	if _, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{Fetch: want}); err != nil {
+		t.Fatalf("GetArticleFromURL returned error: %v", err)
+	}
+	if seen != want {
+		t.Fatalf("fetch limits = %+v, want %+v", seen, want)
+	}
+}
+
+func TestOptionsForMapsTheSettings(t *testing.T) {
+	t.Parallel()
+
+	settings := adminconfig.DefaultRuntimeSettings()
+	settings.ContentExtractors = []string{"trafilatura", "readability"}
+	settings.FetchTimeout = 7 * time.Second
+	settings.FetchMaxBodyBytes = 1 << 20
+	settings.FetchMaxRedirects = 9
+	settings.FetchUserAgent = "agent/2"
+
+	got := OptionsFor(settings)
+	if strings.Join(got.Backends, ",") != "trafilatura,readability" {
+		t.Fatalf("backends = %v", got.Backends)
+	}
+	want := fetch.Limits{Timeout: 7 * time.Second, MaxBodyBytes: 1 << 20, MaxRedirects: 9, UserAgent: "agent/2"}
+	if got.Fetch != want {
+		t.Fatalf("fetch limits = %+v, want %+v", got.Fetch, want)
+	}
+}
 
 func TestPipelineFirstAcceptableBackendWins(t *testing.T) {
 	t.Parallel()
@@ -241,7 +312,7 @@ func TestPipelineFirstAcceptableBackendWins(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -266,7 +337,7 @@ func TestPipelineFallsThroughLowQualityResult(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -296,7 +367,7 @@ func TestPipelineSkipsDeclaredEmptyContent(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -320,7 +391,7 @@ func TestPipelineRescuesBestScoreWhenNothingAcceptable(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -353,7 +424,7 @@ func TestPipelineRescueTieBreaksInVotedOrder(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://en.wikipedia.org/wiki/Tie")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://en.wikipedia.org/wiki/Tie", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -372,7 +443,7 @@ func TestPipelineAllEmptyFails(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if !errors.Is(err, ErrExtractFailed) {
 		t.Fatalf("expected ErrExtractFailed, got %v", err)
 	}
@@ -393,7 +464,7 @@ func TestPipelineBackendErrorsAreSkipped(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -422,7 +493,7 @@ func TestPipelineReordersBackendsForWikiPage(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://en.wikipedia.org/wiki/Container")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://en.wikipedia.org/wiki/Container", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -453,7 +524,7 @@ func TestPipelineReordersBackendsForLongPage(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://arstechnica.com/long-review")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://arstechnica.com/long-review", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -475,7 +546,7 @@ func TestPipelineFetchErrorFailsWithoutBackends(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if !errors.Is(err, ErrExtractFailed) {
 		t.Fatalf("expected ErrExtractFailed, got %v", err)
 	}
@@ -500,12 +571,32 @@ func TestPipelineHonorsContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := pipeline.GetArticleFromURL(ctx, "https://example.com/article")
+	_, err := pipeline.GetArticleFromURL(ctx, "https://example.com/article", Options{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("backends must not run after cancellation, got %d calls", got)
+	}
+}
+
+// The app builds every extractor the settings can name, so a selection made
+// in the admin menu always finds its backend.
+func TestNewAllBackendsCoversTheSettingsChoices(t *testing.T) {
+	t.Parallel()
+
+	backends, err := NewAllBackends(testLogger())
+	if err != nil {
+		t.Fatalf("NewAllBackends: %v", err)
+	}
+	options := adminconfig.ExtractorEnumOptions()
+	if len(backends) != len(options) {
+		t.Fatalf("built %d backends for %d choices", len(backends), len(options))
+	}
+	for i, option := range options {
+		if backends[i].Name() != option.Value {
+			t.Fatalf("backend %d is %q, want %q", i, backends[i].Name(), option.Value)
+		}
 	}
 }
 
@@ -522,7 +613,7 @@ func TestPipelineRendersMarkdownForWinner(t *testing.T) {
 		testLogger(),
 	)
 
-	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	article, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if err != nil {
 		t.Fatalf("GetArticleFromURL returned error: %v", err)
 	}
@@ -543,7 +634,7 @@ func TestPipelineEmptyBackendListFails(t *testing.T) {
 
 	pipeline := NewPipeline(stubFetcher{}, nil, testLogger())
 
-	_, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+	_, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 	if !errors.Is(err, ErrExtractFailed) {
 		t.Fatalf("expected ErrExtractFailed for empty pipeline, got %v", err)
 	}
@@ -588,9 +679,14 @@ func TestNewBackendsRejectsUnknownName(t *testing.T) {
 type stubFetcher struct {
 	page *fetch.Page
 	err  error
+	// limits, when set, records the limits of the last fetch.
+	limits *fetch.Limits
 }
 
-func (s stubFetcher) Fetch(_ context.Context, rawURL string) (*fetch.Page, error) {
+func (s stubFetcher) Fetch(_ context.Context, rawURL string, limits fetch.Limits) (*fetch.Page, error) {
+	if s.limits != nil {
+		*s.limits = limits
+	}
 	if s.err != nil {
 		return nil, s.err
 	}

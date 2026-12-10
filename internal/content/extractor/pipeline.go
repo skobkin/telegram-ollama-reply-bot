@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/support/errreport"
@@ -19,7 +21,31 @@ var ErrExtractFailed = errors.New("extraction failed")
 // Fetcher is the fetch dependency of the pipeline; *fetch.Fetcher satisfies
 // it, tests can inject stubs.
 type Fetcher interface {
-	Fetch(ctx context.Context, rawURL string) (*fetch.Page, error)
+	Fetch(ctx context.Context, rawURL string, limits fetch.Limits) (*fetch.Page, error)
+}
+
+// Options shapes one extraction. They come from the caller's settings
+// snapshot, so an admin change applies to the next request.
+type Options struct {
+	// Backends names the extractors to run, in preferred order. Names the
+	// pipeline was not built with are skipped; empty means every built
+	// backend in build order.
+	Backends []string
+	// Fetch bounds the page download.
+	Fetch fetch.Limits
+}
+
+// OptionsFor builds the extraction options from a settings snapshot.
+func OptionsFor(settings adminconfig.RuntimeSettings) Options {
+	return Options{
+		Backends: settings.ContentExtractors,
+		Fetch: fetch.Limits{
+			Timeout:      settings.FetchTimeout,
+			MaxBodyBytes: settings.FetchMaxBodyBytes,
+			MaxRedirects: settings.FetchMaxRedirects,
+			UserAgent:    settings.FetchUserAgent,
+		},
+	}
 }
 
 // Article is the extraction result delivered to consumers.
@@ -40,12 +66,12 @@ type Article struct {
 // everything needed to return the article — fetching (via the shared SSRF
 // policy fetcher) and content extraction (via the configured backends).
 type Extractor interface {
-	GetArticleFromURL(ctx context.Context, url string) (Article, error)
+	GetArticleFromURL(ctx context.Context, url string, opts Options) (Article, error)
 }
 
-// Pipeline fetches once and runs the configured extraction backends in order
-// over the fetched page. The configured order is the registered set, the
-// base order, and the tiebreak: built-in evaluators re-rank it per page from
+// Pipeline fetches once and runs the requested extraction backends in order
+// over the fetched page. The requested order is the candidate set, the base
+// order, and the tiebreak: built-in evaluators re-rank it per page from
 // cheap post-fetch signals (selector.go). The first result passing the
 // quality gate wins; when none does, the highest-scoring non-empty result is
 // delivered as a rescue instead of failing, with exact score ties resolved
@@ -72,8 +98,8 @@ func NewPipeline(fetcher Fetcher, backends []Backend, logger *slog.Logger) *Pipe
 }
 
 // GetArticleFromURL fetches the URL once through the shared policy fetcher
-// and extracts the article with the configured backend pipeline.
-func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string) (Article, error) {
+// and extracts the article with the requested backends.
+func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string, opts Options) (Article, error) {
 	logger := p.logger
 	if ctx != nil {
 		logger = logging.FromContext(ctx, p.logger).With("backend", "pipeline")
@@ -81,11 +107,12 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string) (Article, 
 
 	logger.Info("extracting article", "url", url)
 
-	if len(p.backends) == 0 {
+	backends := p.requested(opts.Backends)
+	if len(backends) == 0 {
 		return Article{}, ErrExtractFailed
 	}
 
-	page, err := p.fetcher.Fetch(ctx, url)
+	page, err := p.fetcher.Fetch(ctx, url, opts.Fetch)
 	if err != nil {
 		logger.Warn("page fetch failed", "url", url, "error", err)
 		// A fetch failure is reported once, here, where its cause is known;
@@ -106,7 +133,7 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string) (Article, 
 		bestName  string
 	)
 
-	order := p.selector.order(extractFeatures(page), p.backends)
+	order := p.selector.order(extractFeatures(page), backends)
 	// Guarded: slog evaluates arguments before the level check, and
 	// order.names() would otherwise allocate on every request.
 	if logger.Enabled(ctx, slog.LevelDebug) {
@@ -193,4 +220,25 @@ func (p *Pipeline) buildArticle(
 		URL:      finalURL,
 		Backend:  backendName,
 	}, nil
+}
+
+// requested returns the built backends named in names, in that order; empty
+// names means every built backend.
+func (p *Pipeline) requested(names []string) []Backend {
+	if len(names) == 0 {
+		return p.backends
+	}
+
+	selected := make([]Backend, 0, len(names))
+	for _, name := range names {
+		for _, backend := range p.backends {
+			if backend.Name() == name {
+				selected = append(selected, backend)
+
+				break
+			}
+		}
+	}
+
+	return selected
 }

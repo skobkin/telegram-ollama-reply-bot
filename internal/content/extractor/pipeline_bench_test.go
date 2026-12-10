@@ -148,7 +148,7 @@ func BenchmarkPipeline(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		if _, err := pipeline.GetArticleFromURL(ctx, "https://example.com/article"); err != nil {
+		if _, err := pipeline.GetArticleFromURL(ctx, "https://example.com/article", Options{}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -175,7 +175,7 @@ func BenchmarkPipelineWikipedia(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		if _, err := pipeline.GetArticleFromURL(ctx, "https://en.wikipedia.org/wiki/Docker_(software)"); err != nil {
+		if _, err := pipeline.GetArticleFromURL(ctx, "https://en.wikipedia.org/wiki/Docker_(software)", Options{}); err != nil {
 			b.Fatal(err)
 		}
 	}

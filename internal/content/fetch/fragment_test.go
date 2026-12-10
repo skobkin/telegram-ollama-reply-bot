@@ -30,7 +30,7 @@ func TestFetchAcceptsURLsWithFragments(t *testing.T) {
 			}))
 			defer server.Close()
 
-			if _, err := newTestFetcher(t, nil).Fetch(context.Background(), server.URL+tc.suffix); err != nil {
+			if _, err := newTestFetcher(t, nil).Fetch(context.Background(), server.URL+tc.suffix, Limits{}); err != nil {
 				t.Fatalf("Fetch returned error: %v", err)
 			}
 

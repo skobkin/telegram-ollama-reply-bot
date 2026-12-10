@@ -22,11 +22,13 @@ import (
 // recordingExtractor records the URLs that actually left the process.
 type recordingExtractor struct {
 	urls    []string
+	opts    []extractor.Options
 	article extractor.Article
 }
 
-func (e *recordingExtractor) GetArticleFromURL(_ context.Context, url string) (extractor.Article, error) {
+func (e *recordingExtractor) GetArticleFromURL(_ context.Context, url string, opts extractor.Options) (extractor.Article, error) {
 	e.urls = append(e.urls, url)
+	e.opts = append(e.opts, opts)
 
 	return e.article, nil
 }
@@ -71,6 +73,34 @@ func (f fetchFixture) fetch(call CallContext, policy adminconfig.URLFetchPolicy,
 	_, err = f.runtime.fetchURLContent(context.Background(), call, args)
 
 	return err
+}
+
+// The fetch limits and extractor order come from the run's settings snapshot.
+func TestFetchURLContentUsesTheRunSnapshot(t *testing.T) {
+	t.Parallel()
+
+	f := newFetchFixture(nil)
+	settings := adminconfig.DefaultRuntimeSettings()
+	settings.ContentExtractors = []string{adminconfig.ExtractorTrafilatura}
+	settings.FetchMaxRedirects = 9
+	settings.FetchUserAgent = "snapshot-agent/1"
+
+	args, err := json.Marshal(map[string]string{"url": "https://example.com/a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := CallContext{run: &runState{urlFetchPolicy: adminconfig.URLFetchUnrestricted, runtime: settings}}
+	if _, err := f.runtime.fetchURLContent(context.Background(), call, args); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+
+	if len(f.extractor.opts) != 1 {
+		t.Fatalf("extractor calls = %d", len(f.extractor.opts))
+	}
+	got := f.extractor.opts[0]
+	if len(got.Backends) != 1 || got.Backends[0] != adminconfig.ExtractorTrafilatura || got.Fetch.MaxRedirects != 9 || got.Fetch.UserAgent != "snapshot-agent/1" {
+		t.Fatalf("options = %+v", got)
+	}
 }
 
 func requireRefused(t *testing.T, err error) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/content/extractor"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/support/errreport"
@@ -50,7 +51,8 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 		return nil
 	}
 
-	article, err := b.extractor.GetArticleFromURL(ctx.Context(), url)
+	settings := b.runtimeSettings(ctx.Context())
+	article, err := b.extractor.GetArticleFromURL(ctx.Context(), url, extractor.OptionsFor(settings))
 	if err != nil {
 		// The extractor stack reports real defects itself; routine outcomes
 		// (policy block, nothing extractable) stay log-only.
@@ -79,7 +81,7 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 	var summarizeReply string
 	var summarizeUsage *llm.TokenUsage
 
-	timeout := b.runtimeSettings(ctx.Context()).ProcessingTimeout
+	timeout := settings.ProcessingTimeout
 	err = b.runWithTimeout(ctx.Context(), chatID, timeout, func(ctx context.Context) error {
 		llmCtx, cancel := b.withProcessingDeadline(ctx, timeout)
 		defer cancel()

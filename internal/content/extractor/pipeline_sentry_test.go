@@ -70,7 +70,7 @@ func TestPipelineFetchFailureSentryReporting(t *testing.T) {
 				testLogger(),
 			)
 
-			_, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article")
+			_, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/article", Options{})
 			if !errors.Is(err, ErrExtractFailed) {
 				t.Fatalf("expected ErrExtractFailed, got %v", err)
 			}
@@ -96,7 +96,7 @@ func TestPipelineAllBackendsAbstainingIsNotReported(t *testing.T) {
 		testLogger(),
 	)
 
-	_, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/js-only")
+	_, err := pipeline.GetArticleFromURL(context.Background(), "https://example.com/js-only", Options{})
 	if !errors.Is(err, ErrExtractFailed) {
 		t.Fatalf("expected ErrExtractFailed, got %v", err)
 	}

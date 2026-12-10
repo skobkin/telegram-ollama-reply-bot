@@ -24,7 +24,7 @@ import (
 func newTestFetcher(t *testing.T, mutate func(opts *Options, f *Fetcher)) *Fetcher {
 	t.Helper()
 
-	opts := Options{Timeout: 5 * time.Second, MaxBodyBytes: 1 << 20, MaxRedirects: 5}
+	opts := Options{}
 	f, err := New(opts, testLogger())
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
@@ -97,11 +97,9 @@ func TestFetchHappyPath(t *testing.T) {
 	}))
 	defer server.Close()
 
-	f := newTestFetcher(t, func(_ *Options, f *Fetcher) {
-		f.userAgent = "test-agent/1.0"
-	})
+	f := newTestFetcher(t, nil)
 
-	page, err := f.Fetch(context.Background(), server.URL)
+	page, err := f.Fetch(context.Background(), server.URL, Limits{UserAgent: "test-agent/1.0"})
 	if err != nil {
 		t.Fatalf("Fetch returned error: %v", err)
 	}
@@ -133,7 +131,7 @@ func TestFetchBlocksLoopbackByDefaultPolicy(t *testing.T) {
 		t.Fatalf("New returned error: %v", err)
 	}
 
-	_, err = f.Fetch(context.Background(), server.URL)
+	_, err = f.Fetch(context.Background(), server.URL, Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for loopback destination, got %v", err)
 	}
@@ -148,7 +146,7 @@ func TestFetchResolvesPrivateIP(t *testing.T) {
 		}}
 	})
 
-	_, err := f.Fetch(context.Background(), "http://private.example/page")
+	_, err := f.Fetch(context.Background(), "http://private.example/page", Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for private resolution, got %v", err)
 	}
@@ -168,7 +166,7 @@ func TestFetchRejectsMixedResolution(t *testing.T) {
 		}}
 	})
 
-	_, err := f.Fetch(context.Background(), "http://rebinding.example/page")
+	_, err := f.Fetch(context.Background(), "http://rebinding.example/page", Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for mixed public/private resolution, got %v", err)
 	}
@@ -199,7 +197,7 @@ func TestFetchBlocksPrivateRedirectTarget(t *testing.T) {
 	// the redirect policy and then again at dial time.
 	target = "http://private.example/landing"
 
-	_, err := f.Fetch(context.Background(), server.URL+"/redirect")
+	_, err := f.Fetch(context.Background(), server.URL+"/redirect", Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for private redirect target, got %v", err)
 	}
@@ -225,7 +223,7 @@ func TestFetchFollowsAllowedRedirects(t *testing.T) {
 
 	f := newTestFetcher(t, nil)
 
-	page, err := f.Fetch(context.Background(), server.URL+"/hop1")
+	page, err := f.Fetch(context.Background(), server.URL+"/hop1", Limits{})
 	if err != nil {
 		t.Fatalf("Fetch returned error: %v", err)
 	}
@@ -253,17 +251,16 @@ func TestFetchRedirectChainLimit(t *testing.T) {
 	}))
 	defer server.Close()
 
-	f := newTestFetcher(t, func(_ *Options, f *Fetcher) {
-		f.maxRedirects = 5
-	})
+	f := newTestFetcher(t, nil)
+	limits := Limits{MaxRedirects: 5}
 
 	// "/5" issues exactly 5 redirects (/5 -> /4 -> ... -> /0): allowed.
-	if _, err := f.Fetch(context.Background(), server.URL+"/5"); err != nil {
+	if _, err := f.Fetch(context.Background(), server.URL+"/5", limits); err != nil {
 		t.Fatalf("chain of exactly maxRedirects redirects should succeed, got %v", err)
 	}
 
 	// "/6" issues 6 redirects: the fetch must fail, not return the last page.
-	_, err := f.Fetch(context.Background(), server.URL+"/6")
+	_, err := f.Fetch(context.Background(), server.URL+"/6", limits)
 	if !errors.Is(err, ErrRedirectLimit) {
 		t.Fatalf("expected ErrRedirectLimit for over-budget chain, got %v", err)
 	}
@@ -288,7 +285,7 @@ func TestFetchRejectsUnsupportedURLs(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := f.Fetch(context.Background(), tc.url)
+			_, err := f.Fetch(context.Background(), tc.url, Limits{})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("expected %v, got %v", tc.want, err)
 			}
@@ -307,9 +304,65 @@ func TestFetchRejectsNonHTMLContent(t *testing.T) {
 
 	f := newTestFetcher(t, nil)
 
-	_, err := f.Fetch(context.Background(), server.URL)
+	_, err := f.Fetch(context.Background(), server.URL, Limits{})
 	if !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("expected ErrUnsupported for json response, got %v", err)
+	}
+}
+
+// One fetcher serves every request with that request's limits: a settings
+// change applies to the next fetch without rebuilding the client.
+func TestFetchLimitsApplyPerRequest(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu     sync.Mutex
+		seenUA []string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seenUA = append(seenUA, r.Header.Get("User-Agent"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/big":
+			_, _ = io.WriteString(w, strings.Repeat("a", 4096))
+		case "/0":
+			_, _ = io.WriteString(w, "<html><body>landed</body></html>")
+		default:
+			var next int
+			_, _ = fmt.Sscanf(r.URL.Path, "/%d", &next)
+			http.Redirect(w, r, fmt.Sprintf("/%d", next-1), http.StatusFound)
+		}
+	}))
+	defer server.Close()
+
+	f := newTestFetcher(t, nil)
+	ctx := context.Background()
+
+	if _, err := f.Fetch(ctx, server.URL+"/big", Limits{MaxBodyBytes: 1024}); !errors.Is(err, ErrBodyTooLarge) {
+		t.Fatalf("a 1 KiB cap must refuse 4 KiB, got %v", err)
+	}
+	if _, err := f.Fetch(ctx, server.URL+"/big", Limits{MaxBodyBytes: 8192}); err != nil {
+		t.Fatalf("an 8 KiB cap must accept 4 KiB, got %v", err)
+	}
+	if _, err := f.Fetch(ctx, server.URL+"/3", Limits{MaxRedirects: 2}); !errors.Is(err, ErrRedirectLimit) {
+		t.Fatalf("a limit of 2 must refuse 3 redirects, got %v", err)
+	}
+	if _, err := f.Fetch(ctx, server.URL+"/3", Limits{MaxRedirects: 3}); err != nil {
+		t.Fatalf("a limit of 3 must follow 3 redirects, got %v", err)
+	}
+
+	mu.Lock()
+	seenUA = nil
+	mu.Unlock()
+	if _, err := f.Fetch(ctx, server.URL+"/1", Limits{UserAgent: "per-request/1.0"}); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenUA) != 2 || seenUA[0] != "per-request/1.0" || seenUA[1] != "per-request/1.0" {
+		t.Fatalf("every hop must carry the request's user agent, got %q", seenUA)
 	}
 }
 
@@ -322,11 +375,9 @@ func TestFetchBodyTooLarge(t *testing.T) {
 	}))
 	defer server.Close()
 
-	f := newTestFetcher(t, func(_ *Options, f *Fetcher) {
-		f.maxBodyBytes = 1024
-	})
+	f := newTestFetcher(t, nil)
 
-	_, err := f.Fetch(context.Background(), server.URL)
+	_, err := f.Fetch(context.Background(), server.URL, Limits{MaxBodyBytes: 1024})
 	if !errors.Is(err, ErrBodyTooLarge) {
 		t.Fatalf("expected ErrBodyTooLarge, got %v", err)
 	}
@@ -342,11 +393,9 @@ func TestFetchBodyExactlyAtLimit(t *testing.T) {
 	}))
 	defer server.Close()
 
-	f := newTestFetcher(t, func(_ *Options, f *Fetcher) {
-		f.maxBodyBytes = bodySize
-	})
+	f := newTestFetcher(t, nil)
 
-	page, err := f.Fetch(context.Background(), server.URL)
+	page, err := f.Fetch(context.Background(), server.URL, Limits{MaxBodyBytes: bodySize})
 	if err != nil {
 		t.Fatalf("expected fetch at exact limit to succeed, got %v", err)
 	}
@@ -373,7 +422,7 @@ func TestFetchDecodesWindows1252(t *testing.T) {
 
 	f := newTestFetcher(t, nil)
 
-	page, err := f.Fetch(context.Background(), server.URL)
+	page, err := f.Fetch(context.Background(), server.URL, Limits{})
 	if err != nil {
 		t.Fatalf("Fetch returned error: %v", err)
 	}
@@ -393,13 +442,13 @@ func TestFetchTimesOut(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 
-	f, err := New(Options{Timeout: 100 * time.Millisecond}, testLogger())
+	f, err := New(Options{}, testLogger())
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
 	}
 	f.policy = &policy{} // permit loopback; deny nothing
 
-	_, err = f.Fetch(context.Background(), server.URL)
+	_, err = f.Fetch(context.Background(), server.URL, Limits{Timeout: 100 * time.Millisecond})
 	if err == nil {
 		t.Fatal("expected timeout error, got nil")
 	}
@@ -428,7 +477,7 @@ func TestFetchContextCanceled(t *testing.T) {
 		cancel()
 	}()
 
-	_, err := f.Fetch(ctx, server.URL)
+	_, err := f.Fetch(ctx, server.URL, Limits{})
 	if err == nil {
 		t.Fatal("expected cancellation error, got nil")
 	}
@@ -456,7 +505,7 @@ func TestFetchProxyRouting(t *testing.T) {
 	// Env must be set before New reads it.
 	t.Setenv("HTTP_PROXY", proxy.URL)
 
-	f, err := New(Options{Timeout: 5 * time.Second}, testLogger())
+	f, err := New(Options{}, testLogger())
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
 	}
@@ -470,7 +519,7 @@ func TestFetchProxyRouting(t *testing.T) {
 		}),
 	}
 
-	page, err := f.Fetch(context.Background(), "http://public.example/page")
+	page, err := f.Fetch(context.Background(), "http://public.example/page", Limits{})
 	if err != nil {
 		t.Fatalf("Fetch through proxy returned error: %v", err)
 	}
@@ -506,7 +555,7 @@ func TestFetchProxyDenyDomainStillEnforced(t *testing.T) {
 		denyDomains:  []string{"denied.example"},
 	}
 
-	_, err = f.Fetch(context.Background(), "http://denied.example/page")
+	_, err = f.Fetch(context.Background(), "http://denied.example/page", Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for denied domain behind proxy, got %v", err)
 	}
@@ -539,7 +588,7 @@ func TestFetchNoProxyRoutesDirectAndKeepsPolicy(t *testing.T) {
 
 	// NO_PROXY sends the destination to the direct-dial path, where the IP
 	// policy applies: a private resolution is still blocked.
-	_, err = f.Fetch(context.Background(), "http://private.example/page")
+	_, err = f.Fetch(context.Background(), "http://private.example/page", Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for private destination on the direct path, got %v", err)
 	}

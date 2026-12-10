@@ -230,15 +230,17 @@ func TestAutoSummaryTrackerSingleFlight(t *testing.T) {
 
 // stubExtractor implements extractor.Extractor, recording call counts.
 type stubExtractor struct {
-	mu      sync.Mutex
-	calls   int
-	article extractor.Article
-	err     error
+	mu       sync.Mutex
+	calls    int
+	lastOpts extractor.Options
+	article  extractor.Article
+	err      error
 }
 
-func (s *stubExtractor) GetArticleFromURL(context.Context, string) (extractor.Article, error) {
+func (s *stubExtractor) GetArticleFromURL(_ context.Context, _ string, opts extractor.Options) (extractor.Article, error) {
 	s.mu.Lock()
 	s.calls++
+	s.lastOpts = opts
 	article, err := s.article, s.err
 	s.mu.Unlock()
 
@@ -564,10 +566,18 @@ func TestAutoSummaryLimitsFollowTheSettings(t *testing.T) {
 
 	store.Runtime.AutoSummaryMaxLinks = 2
 	store.Runtime.AutoSummaryMinTextLength = 100
+	store.Runtime.ContentExtractors = []string{adminconfig.ExtractorDomDistiller}
+	store.Runtime.FetchTimeout = 3 * time.Second
 	p.deliver(t, pipelineGroupUpdate(2, "https://example.com/three https://example.com/four"))
 	waitFor(t, func() bool { return summarizer.callCount() == 2 })
 	if extractorStub.callCount() != 3 {
 		t.Fatalf("both new links must be fetched: %d", extractorStub.callCount())
+	}
+	extractorStub.mu.Lock()
+	opts := extractorStub.lastOpts
+	extractorStub.mu.Unlock()
+	if len(opts.Backends) != 1 || opts.Backends[0] != adminconfig.ExtractorDomDistiller || opts.Fetch.Timeout != 3*time.Second {
+		t.Fatalf("the fetch settings must reach the extractor: %+v", opts)
 	}
 }
 

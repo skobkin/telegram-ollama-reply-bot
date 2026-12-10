@@ -85,7 +85,7 @@ type stubExtractor struct {
 	err     error
 }
 
-func (s *stubExtractor) GetArticleFromURL(context.Context, string) (extractor.Article, error) {
+func (s *stubExtractor) GetArticleFromURL(context.Context, string, extractor.Options) (extractor.Article, error) {
 	return s.article, s.err
 }
 

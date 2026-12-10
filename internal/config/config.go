@@ -60,16 +60,11 @@ const (
 	SearchBackendKagi   = "kagi"
 	SearchBackendChain  = "chain"
 
-	// Extraction backend selection values (CONTENT__EXTRACT__BACKENDS).
+	// Extraction backend names. Which of them run, and in what order, is the
+	// content_extractors runtime setting.
 	ExtractionBackendReadability  = "readability"
 	ExtractionBackendTrafilatura  = "trafilatura"
 	ExtractionBackendDomDistiller = "domdistiller"
-
-	// DefaultContentUserAgent is the User-Agent the content fetcher presents
-	// to article sites. A desktop-browser-like string avoids the outright
-	// blocks and cloaked responses some sites serve to non-browser agents;
-	// it is configurable via CONTENT__FETCH__USER_AGENT.
-	DefaultContentUserAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 )
 
 // LLMConfig contains configuration for the LLM service.
@@ -136,33 +131,23 @@ type SearchConfig struct {
 	Chain   []string `koanf:"chain"`
 }
 
-// ContentConfig contains web content fetching and extraction settings.
+// ContentConfig contains the web content fetch policy.
 //
-// Fetch controls the shared HTTP fetcher that downloads article pages for
-// both the /summarize command and the fetch_url_content tool. Fetching is
-// SSRF-protected by default: internal, link-local (including cloud metadata),
-// and otherwise non-public destinations are refused in addition to anything
-// matched by DenyDomains/DenyCIDRs — the deny lists extend the built-in
-// policy, they never replace it, and there is no allow-list. Proxies come
-// from the standard HTTP_PROXY/HTTPS_PROXY/NO_PROXY environment variables.
-//
-// Extract selects and orders the extraction backends that run over each
-// fetched page.
+// Fetch holds the deny lists of the shared HTTP fetcher that downloads
+// article pages for both the /summarize command and the fetch_url_content
+// tool. Fetching is SSRF-protected by default: internal, link-local
+// (including cloud metadata), and otherwise non-public destinations are
+// refused in addition to anything matched by DenyDomains/DenyCIDRs — the deny
+// lists extend the built-in policy, they never replace it, and there is no
+// allow-list. Proxies come from the standard HTTP_PROXY/HTTPS_PROXY/NO_PROXY
+// environment variables. The fetch limits, user agent and extractor order
+// are runtime settings (admin menu, 🛠 Tools ▸ 🔍 Web).
 type ContentConfig struct {
-	Fetch   ContentFetchConfig   `koanf:"fetch"`
-	Extract ContentExtractConfig `koanf:"extract"`
+	Fetch ContentFetchConfig `koanf:"fetch"`
 }
 
 // ContentFetchConfig is the CONTENT__FETCH__* section.
 type ContentFetchConfig struct {
-	// Timeout is the whole-exchange budget per fetch (dial to last body byte).
-	Timeout time.Duration `koanf:"timeout"`
-	// MaxBodyBytes caps the decoded response body per fetched page.
-	MaxBodyBytes int64 `koanf:"max_body_bytes"`
-	// MaxRedirects caps redirect hops per fetch; exceeding it fails the fetch.
-	MaxRedirects int `koanf:"max_redirects"`
-	// UserAgent is sent with every fetch request.
-	UserAgent string `koanf:"user_agent"`
 	// DenyDomains blocks hosts (including their subdomains, case-insensitive,
 	// IDN-normalized) in addition to the built-in policy.
 	DenyDomains []string `koanf:"deny_domains"`
@@ -171,38 +156,11 @@ type ContentFetchConfig struct {
 	DenyCIDRs []string `koanf:"deny_cidrs"`
 }
 
-// ContentExtractConfig is the CONTENT__EXTRACT__* section.
-type ContentExtractConfig struct {
-	// Backends names the extraction backends. The configured order is the
-	// registered set, the base order, and the tiebreak: built-in evaluators
-	// may re-rank it per page before extraction (internal/content/extractor).
-	Backends []string `koanf:"backends"`
-}
-
 // Validate checks the content section for semantic problems so a mistyped
 // value refuses the boot instead of misbehaving at request time. Values are
 // always populated here: Load() seeds defaults before validating, and the
 // error messages name the config path and its environment variable.
 func (c ContentConfig) Validate() error {
-	if c.Fetch.Timeout <= 0 {
-		return fmt.Errorf(
-			"content.fetch.timeout must be positive (env CONTENT__FETCH__TIMEOUT), got %s",
-			c.Fetch.Timeout,
-		)
-	}
-	if c.Fetch.MaxBodyBytes <= 0 {
-		return fmt.Errorf(
-			"content.fetch.max_body_bytes must be positive (env CONTENT__FETCH__MAX_BODY_BYTES), got %d",
-			c.Fetch.MaxBodyBytes,
-		)
-	}
-	if c.Fetch.MaxRedirects <= 0 {
-		return fmt.Errorf(
-			"content.fetch.max_redirects must be positive (env CONTENT__FETCH__MAX_REDIRECTS), got %d",
-			c.Fetch.MaxRedirects,
-		)
-	}
-
 	for _, raw := range c.Fetch.DenyCIDRs {
 		if _, _, err := net.ParseCIDR(strings.TrimSpace(raw)); err != nil {
 			// The failing value is never echoed: configuration errors reach
@@ -212,23 +170,6 @@ func (c ContentConfig) Validate() error {
 			// actionable.
 			return fmt.Errorf(
 				"content.fetch.deny_cidrs contains an entry that is not a valid CIDR or address (env CONTENT__FETCH__DENY_CIDRS)",
-			)
-		}
-	}
-
-	if len(c.Extract.Backends) == 0 {
-		return fmt.Errorf(
-			"content.extract.backends must list at least one backend (env CONTENT__EXTRACT__BACKENDS)",
-		)
-	}
-	for _, backend := range c.Extract.Backends {
-		switch backend {
-		case ExtractionBackendReadability, ExtractionBackendTrafilatura, ExtractionBackendDomDistiller:
-			// Known backend.
-		default:
-			return fmt.Errorf(
-				"content.extract.backends contains an entry that is not a known backend (use %s, %s, or %s; env CONTENT__EXTRACT__BACKENDS)",
-				ExtractionBackendReadability, ExtractionBackendTrafilatura, ExtractionBackendDomDistiller,
 			)
 		}
 	}
@@ -697,11 +638,6 @@ func applyDefaults(k *koanf.Koanf) error {
 		"log.level":                                  "info",
 		"persistent.store_path":                      "/data/db.sqlite",
 		"search.backend":                             SearchBackendNone,
-		"content.fetch.timeout":                      "10s",
-		"content.fetch.max_body_bytes":               int64(2 << 20),
-		"content.fetch.max_redirects":                5,
-		"content.fetch.user_agent":                   DefaultContentUserAgent,
-		"content.extract.backends":                   "readability,trafilatura,domdistiller",
 		"systemone.max_response_bytes":               int64(4 << 20),
 		"image_generation.max_image_bytes":           int64(10_000_000),
 	}

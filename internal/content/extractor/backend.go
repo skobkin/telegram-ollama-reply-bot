@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	nurl "net/url"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/content/fetch"
 )
@@ -73,6 +74,19 @@ func NewBackends(names []string, logger *slog.Logger) ([]Backend, error) {
 	}
 
 	return backends, nil
+}
+
+// NewAllBackends builds every backend the content_extractors setting can
+// name, in the setting's listing order. Each request then picks its own
+// subset and order (Options.Backends).
+func NewAllBackends(logger *slog.Logger) ([]Backend, error) {
+	options := adminconfig.ExtractorEnumOptions()
+	names := make([]string, 0, len(options))
+	for _, option := range options {
+		names = append(names, option.Value)
+	}
+
+	return NewBackends(names, logger)
 }
 
 func newBackend(name string, logger *slog.Logger) (Backend, error) {
