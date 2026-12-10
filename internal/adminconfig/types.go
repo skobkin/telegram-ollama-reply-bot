@@ -267,8 +267,25 @@ type GlobalSettings struct {
 	// DecisionInstructions carries operator guidance for the decision engine
 	// (topics to engage with, expected social behavior). "" means unset.
 	DecisionInstructions string
-	UpdatedAt            time.Time
-	UpdatedBy            int64
+	// ImageRecognitionEnabled is the global default for describing images.
+	// It only matters while a recognizer is available in this deployment.
+	ImageRecognitionEnabled bool
+	// Runtime holds the operational limits and choices. nil (test stores that
+	// never set it) means DefaultRuntimeSettings; the SQLite store always
+	// fills it.
+	Runtime   *RuntimeSettings
+	UpdatedAt time.Time
+	UpdatedBy int64
+}
+
+// RuntimeOrDefault returns the stored runtime settings, or the defaults when
+// none are set.
+func (g GlobalSettings) RuntimeOrDefault() RuntimeSettings {
+	if g.Runtime == nil {
+		return DefaultRuntimeSettings()
+	}
+
+	return *g.Runtime
 }
 
 type ChatSettings struct {
@@ -297,6 +314,9 @@ type ChatSettings struct {
 	// ImageGenerationEnabled overrides the global image generation
 	// permission. nil means inherit the global default.
 	ImageGenerationEnabled *bool
+	// ImageRecognitionEnabled overrides the global image recognition switch.
+	// nil means inherit the global default.
+	ImageRecognitionEnabled *bool
 	// ChatModel overrides the generation model. "" means inherit the global
 	// default (which may itself be unset — the environment route applies).
 	ChatModel string
@@ -381,6 +401,13 @@ type ResolvedChatConfig struct {
 	// DecisionInstructions is the effective decision-engine guidance: the
 	// chat override, else the global default.
 	DecisionInstructions string
+	// ImageRecognitionEnabled is the effective image recognition switch: the
+	// chat override, else the global default. Whether a recognizer is
+	// available is decided by the deployment, not here.
+	ImageRecognitionEnabled bool
+	// Runtime is the global operational settings snapshot of this
+	// resolution; every chat sees the same values.
+	Runtime RuntimeSettings
 }
 
 type Store interface {

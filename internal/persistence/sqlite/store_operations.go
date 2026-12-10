@@ -17,13 +17,14 @@ func (s *Store) GetGlobalSettings(ctx context.Context) (adminconfig.GlobalSettin
 	var keepToolHistory int
 	var webSearchEnabled int
 	var imageGenerationEnabled int
+	var imageRecognitionEnabled int
 	var updatedAt string
 
 	err := s.db.QueryRowContext(ctx, `
 SELECT character_name, language, gender, default_interactivity_mode, default_auto_summary_enabled,
        show_reply_previews, default_preview_mode, keep_tool_history, web_search_enabled, chat_model, summarize_model,
        image_recognition_model, systemone_model, default_interaction_profile, decision_instructions,
-       image_generation_enabled, image_generation_model, url_fetch_policy,
+       image_generation_enabled, image_generation_model, url_fetch_policy, image_recognition_enabled,
        updated_at, updated_by
 FROM global_settings
 WHERE id = 1
@@ -46,12 +47,20 @@ WHERE id = 1
 		&imageGenerationEnabled,
 		&settings.ImageGenerationModel,
 		&settings.URLFetchPolicy,
+		&imageRecognitionEnabled,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)
 	if err != nil {
 		return adminconfig.GlobalSettings{}, fmt.Errorf("get global settings: %w", err)
 	}
+
+	runtime, err := s.getRuntimeSettings(ctx)
+	if err != nil {
+		return adminconfig.GlobalSettings{}, err
+	}
+	settings.Runtime = runtime
+	settings.ImageRecognitionEnabled = imageRecognitionEnabled == 1
 
 	settings.DefaultAutoSummaryEnabled = defaultAutoSummaryEnabled == 1
 	settings.ShowReplyPreviews = showReplyPreviews == 1
@@ -92,12 +101,13 @@ func (s *Store) GetChatSettings(ctx context.Context, chatID int64) (adminconfig.
 	var keepToolHistory sql.NullInt64
 	var webSearchEnabled sql.NullInt64
 	var imageGenerationEnabled sql.NullInt64
+	var imageRecognitionEnabled sql.NullInt64
 	var updatedAt string
 
 	err := s.db.QueryRowContext(ctx, `
 SELECT chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled,
        preview_mode, keep_tool_history, web_search_enabled, chat_model, systemone_model, interaction_profile,
-       decision_instructions, image_generation_enabled, url_fetch_policy, updated_at, updated_by
+       decision_instructions, image_generation_enabled, url_fetch_policy, image_recognition_enabled, updated_at, updated_by
 FROM chat_settings
 WHERE chat_id = ?
 `, chatID).Scan(
@@ -116,6 +126,7 @@ WHERE chat_id = ?
 		&settings.DecisionInstructions,
 		&imageGenerationEnabled,
 		&settings.URLFetchPolicy,
+		&imageRecognitionEnabled,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)
@@ -148,6 +159,10 @@ WHERE chat_id = ?
 	if imageGenerationEnabled.Valid {
 		v := imageGenerationEnabled.Int64 == 1
 		settings.ImageGenerationEnabled = &v
+	}
+	if imageRecognitionEnabled.Valid {
+		v := imageRecognitionEnabled.Int64 == 1
+		settings.ImageRecognitionEnabled = &v
 	}
 	settings.UpdatedAt = parseSQLiteTime(updatedAt)
 
@@ -197,7 +212,7 @@ func (s *Store) ClearChatField(ctx context.Context, chatID int64, field string, 
 UPDATE chat_settings SET
 	character_name = '', language = '', gender = '', interactivity_mode = '',
 	auto_summary_enabled = NULL, preview_mode = '', keep_tool_history = NULL,
-	web_search_enabled = NULL, image_generation_enabled = NULL, url_fetch_policy = '',
+	web_search_enabled = NULL, image_generation_enabled = NULL, image_recognition_enabled = NULL, url_fetch_policy = '',
 	chat_model = '', systemone_model = '', interaction_profile = '',
 	updated_at = CURRENT_TIMESTAMP, updated_by = ?
 WHERE chat_id = ?

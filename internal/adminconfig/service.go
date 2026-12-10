@@ -109,23 +109,25 @@ func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	}
 
 	resolved := ResolvedChatConfig{
-		CharacterName:          global.CharacterName,
-		Language:               global.Language,
-		Gender:                 global.Gender,
-		InteractivityMode:      global.DefaultInteractivityMode,
-		AutoSummaryEnabled:     global.DefaultAutoSummaryEnabled,
-		PreviewMode:            previewMode,
-		KeepToolHistory:        global.KeepToolHistory,
-		WebSearchEnabled:       global.WebSearchEnabled,
-		URLFetchPolicy:         fetchPolicy,
-		ImageGenerationEnabled: global.ImageGenerationEnabled,
-		ChatModel:              global.ChatModel,
-		SummarizeModel:         global.SummarizeModel,
-		ImageRecognitionModel:  global.ImageRecognitionModel,
-		ImageGenerationModel:   global.ImageGenerationModel,
-		SystemOneModel:         global.SystemOneModel,
-		InteractionProfile:     profile,
-		DecisionInstructions:   global.DecisionInstructions,
+		CharacterName:           global.CharacterName,
+		Language:                global.Language,
+		Gender:                  global.Gender,
+		InteractivityMode:       global.DefaultInteractivityMode,
+		AutoSummaryEnabled:      global.DefaultAutoSummaryEnabled,
+		PreviewMode:             previewMode,
+		KeepToolHistory:         global.KeepToolHistory,
+		WebSearchEnabled:        global.WebSearchEnabled,
+		URLFetchPolicy:          fetchPolicy,
+		ImageGenerationEnabled:  global.ImageGenerationEnabled,
+		ChatModel:               global.ChatModel,
+		SummarizeModel:          global.SummarizeModel,
+		ImageRecognitionModel:   global.ImageRecognitionModel,
+		ImageGenerationModel:    global.ImageGenerationModel,
+		SystemOneModel:          global.SystemOneModel,
+		InteractionProfile:      profile,
+		DecisionInstructions:    global.DecisionInstructions,
+		ImageRecognitionEnabled: global.ImageRecognitionEnabled,
+		Runtime:                 global.RuntimeOrDefault(),
 	}
 
 	if chatID == 0 {
@@ -173,6 +175,9 @@ func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	if chat.ImageGenerationEnabled != nil {
 		resolved.ImageGenerationEnabled = *chat.ImageGenerationEnabled
 	}
+	if chat.ImageRecognitionEnabled != nil {
+		resolved.ImageRecognitionEnabled = *chat.ImageRecognitionEnabled
+	}
 	if chat.ChatModel != "" {
 		resolved.ChatModel = chat.ChatModel
 	}
@@ -193,6 +198,17 @@ func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	}
 
 	return resolved, nil
+}
+
+// ResolveRuntime returns a snapshot of the global runtime settings for one
+// operation that has no chat to resolve.
+func (s *Service) ResolveRuntime(ctx context.Context) (RuntimeSettings, error) {
+	global, err := s.store.GetGlobalSettings(ctx)
+	if err != nil {
+		return RuntimeSettings{}, err
+	}
+
+	return global.RuntimeOrDefault(), nil
 }
 
 func (s *Service) HasAdmins(adminIDs []int64) bool {

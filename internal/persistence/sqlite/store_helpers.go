@@ -65,7 +65,16 @@ func globalFieldAssignment(field, value string) (string, any, error) {
 		}
 
 		return "default_interaction_profile", string(profile), nil
+	case "image_recognition_enabled":
+		parsed, err := parseBoolValue(value)
+
+		return "image_recognition_enabled", boolToSQLite(parsed), err
 	default:
+		column, stored, ok, err := runtimeAssignment(field, value)
+		if ok {
+			return column, stored, err
+		}
+
 		return "", nil, fmt.Errorf("unsupported global field %q", field)
 	}
 }
@@ -110,6 +119,10 @@ func chatFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "image_generation_enabled", boolToSQLite(parsed), err
+	case "image_recognition_enabled":
+		parsed, err := parseBoolValue(value)
+
+		return "image_recognition_enabled", boolToSQLite(parsed), err
 	case "chat_model", "systemone_model", "decision_instructions":
 		return field, value, nil
 	case "interaction_profile":
@@ -146,6 +159,8 @@ func chatFieldClearValue(field string) (string, any, error) {
 		return "url_fetch_policy", "", nil
 	case "image_generation_enabled":
 		return "image_generation_enabled", nil, nil
+	case "image_recognition_enabled":
+		return "image_recognition_enabled", nil, nil
 	case "chat_model", "systemone_model", "interaction_profile", "decision_instructions":
 		return field, "", nil
 	default:
@@ -275,7 +290,15 @@ func globalFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE global_settings SET default_interaction_profile = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "decision_instructions":
 		return `UPDATE global_settings SET decision_instructions = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
+	case "image_recognition_enabled":
+		return `UPDATE global_settings SET image_recognition_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	default:
+		// Runtime columns come from the fixed spec table (isRuntimeColumn is
+		// the whitelist), so the name is safe to place in the statement.
+		if isRuntimeColumn(column) {
+			return `UPDATE global_settings SET ` + column + ` = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
+		}
+
 		return "", fmt.Errorf("unsupported global column %q", column)
 	}
 }
@@ -302,6 +325,8 @@ func chatFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE chat_settings SET url_fetch_policy = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "image_generation_enabled":
 		return `UPDATE chat_settings SET image_generation_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
+	case "image_recognition_enabled":
+		return `UPDATE chat_settings SET image_recognition_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "chat_model":
 		return `UPDATE chat_settings SET chat_model = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "systemone_model":

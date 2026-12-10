@@ -7,7 +7,10 @@ import (
 	"log/slog"
 )
 
-const targetSchemaVersion = 17
+// REBASE(#231): this branch took v18 for the runtime settings. The historyd
+// branch's add_stale_message_age migration becomes v19 (file, step, target
+// and its tests). Remove this note after the rebase.
+const targetSchemaVersion = 18
 
 // migrationStep is one schema version. Exactly one of apply and applyEnv is
 // set; applyEnv also receives the environment snapshot, for steps that move
@@ -37,6 +40,7 @@ var schemaMigrations = []migrationStep{
 	{version: 15, name: "add_web_search_setting", apply: migrateV15AddWebSearchSetting},
 	{version: 16, name: "add_image_generation_settings", apply: migrateV16AddImageGenerationSettings},
 	{version: 17, name: "add_url_fetch_policy", apply: migrateV17AddURLFetchPolicy},
+	{version: 18, name: "move_runtime_settings_to_database", applyEnv: migrateV18MoveRuntimeSettingsToDatabase},
 }
 
 func Apply(ctx context.Context, db *sql.DB, log *slog.Logger, opts ...Option) error {
