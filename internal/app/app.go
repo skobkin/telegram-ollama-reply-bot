@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -368,7 +369,8 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	persistentStore, err := psqlite.Open(ctx, cfg.Persistence.StorePath, logManager.Logger("persistence/sqlite"))
+	persistentStore, err := psqlite.Open(ctx, cfg.Persistence.StorePath, logManager.Logger("persistence/sqlite"),
+		psqlite.WithMigrationEnviron(os.Environ()))
 	if err != nil {
 		logger.Error("failed to initialize persistent store", "error", err)
 		sentry.CaptureException(err)

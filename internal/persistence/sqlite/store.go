@@ -19,7 +19,26 @@ type Store struct {
 	db *sql.DB
 }
 
-func Open(ctx context.Context, path string, logger *slog.Logger) (*Store, error) {
+// OpenOption configures Open.
+type OpenOption func(*openOptions)
+
+type openOptions struct {
+	migrations []migrations.Option
+}
+
+// WithMigrationEnviron hands the process environment (os.Environ entries) to
+// the migrations that move retired environment settings into the database.
+func WithMigrationEnviron(environ []string) OpenOption {
+	env := migrations.EnvFromEnviron(environ)
+
+	return func(o *openOptions) { o.migrations = append(o.migrations, migrations.WithEnv(env)) }
+}
+
+func Open(ctx context.Context, path string, logger *slog.Logger, opts ...OpenOption) (*Store, error) {
+	var settings openOptions
+	for _, opt := range opts {
+		opt(&settings)
+	}
 	if path == "" {
 		return nil, errors.New("persistent store path is empty")
 	}
@@ -52,7 +71,7 @@ func Open(ctx context.Context, path string, logger *slog.Logger) (*Store, error)
 		}
 	}
 
-	if err := migrations.Apply(ctx, db, logger.With("component", "migrations")); err != nil {
+	if err := migrations.Apply(ctx, db, logger.With("component", "migrations"), settings.migrations...); err != nil {
 		_ = db.Close()
 
 		return nil, err

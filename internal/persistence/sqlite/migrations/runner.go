@@ -9,10 +9,14 @@ import (
 
 const targetSchemaVersion = 17
 
+// migrationStep is one schema version. Exactly one of apply and applyEnv is
+// set; applyEnv also receives the environment snapshot, for steps that move
+// retired environment settings into the database.
 type migrationStep struct {
-	version int
-	name    string
-	apply   func(context.Context, *sql.Tx, *slog.Logger) error
+	version  int
+	name     string
+	apply    func(context.Context, *sql.Tx, *slog.Logger) error
+	applyEnv func(context.Context, *sql.Tx, *slog.Logger, Env) error
 }
 
 var schemaMigrations = []migrationStep{
@@ -35,9 +39,16 @@ var schemaMigrations = []migrationStep{
 	{version: 17, name: "add_url_fetch_policy", apply: migrateV17AddURLFetchPolicy},
 }
 
-func Apply(ctx context.Context, db *sql.DB, log *slog.Logger) error {
+func Apply(ctx context.Context, db *sql.DB, log *slog.Logger, opts ...Option) error {
 	if log == nil {
 		log = slog.Default()
+	}
+	var settings options
+	for _, opt := range opts {
+		opt(&settings)
+	}
+	if settings.env == nil {
+		settings.env = Env{}
 	}
 
 	version, err := readSchemaVersion(ctx, db)
@@ -58,7 +69,7 @@ func Apply(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 		}
 		migrationLog := log.With("version", migration.version, "name", migration.name)
 		migrationLog.Info("applying sqlite migration")
-		if err := applyMigration(ctx, db, migration, migrationLog); err != nil {
+		if err := applyMigrationWithEnv(ctx, db, migration, migrationLog, settings.env); err != nil {
 			return fmt.Errorf("apply migration %s (%d): %w", migration.name, migration.version, err)
 		}
 		migrationLog.Info("sqlite migration applied")
@@ -68,7 +79,12 @@ func Apply(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 	return nil
 }
 
+// applyMigration runs one step with an empty environment.
 func applyMigration(ctx context.Context, db *sql.DB, migration migrationStep, log *slog.Logger) error {
+	return applyMigrationWithEnv(ctx, db, migration, log, Env{})
+}
+
+func applyMigrationWithEnv(ctx context.Context, db *sql.DB, migration migrationStep, log *slog.Logger, env Env) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration tx: %w", err)
@@ -78,7 +94,12 @@ func applyMigration(ctx context.Context, db *sql.DB, migration migrationStep, lo
 	if log != nil {
 		log.Debug("started sqlite migration transaction")
 	}
-	if err := migration.apply(ctx, tx, log); err != nil {
+	if migration.applyEnv != nil {
+		err = migration.applyEnv(ctx, tx, log, env)
+	} else {
+		err = migration.apply(ctx, tx, log)
+	}
+	if err != nil {
 		return err
 	}
 	if err := setSchemaVersionTx(ctx, tx, migration.version); err != nil {
