@@ -19,7 +19,7 @@ func TestReplyBuilderUsesSameTopicHistoryOnly(t *testing.T) {
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
 		return messages
-	}, 15, 100)
+	})
 
 	topicScope := state.ConversationScope{ChatID: 10, TopicID: 1}
 	otherScope := state.ConversationScope{ChatID: 10, TopicID: 2}
@@ -46,6 +46,7 @@ func TestReplyBuilderUsesSameTopicHistoryOnly(t *testing.T) {
 	_ = stores.Conversations().SetEarlierSummary(otherScope, "wrong topic summary", 1, 0)
 
 	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+		Window: Window{Recent: 15, SummaryTail: 100},
 		Chat: ChatContext{
 			Title: "Example",
 			Type:  "supergroup",
@@ -89,7 +90,7 @@ func TestReplyBuilderRendersCompactHistoryAndHydratesImages(t *testing.T) {
 		}
 
 		return result
-	}, 15, 100)
+	})
 
 	scope := state.ConversationScope{ChatID: 10}
 	stores.Conversations().AppendMessage(scope, state.Message{
@@ -108,7 +109,8 @@ func TestReplyBuilderRendersCompactHistoryAndHydratesImages(t *testing.T) {
 	})
 
 	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
-		Chat: ChatContext{Type: "group"},
+		Window: Window{Recent: 15, SummaryTail: 100},
+		Chat:   ChatContext{Type: "group"},
 		User: UserContext{
 			FirstName: "Alice",
 			LastName:  "Example",
@@ -171,7 +173,7 @@ func TestReplyBuilderUsesRecentLimitWithoutSummary(t *testing.T) {
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
 		return messages
-	}, 2, 100)
+	})
 
 	scope := state.ConversationScope{ChatID: 10}
 	for _, text := range []string{"one", "two", "three"} {
@@ -183,6 +185,7 @@ func TestReplyBuilderUsesRecentLimitWithoutSummary(t *testing.T) {
 	}
 
 	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+		Window:         Window{Recent: 2, SummaryTail: 100},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
 		CurrentMessage: state.Message{Name: "Alice", Text: "current"},
@@ -205,7 +208,7 @@ func TestReplyBuilderUsesUnsummarizedTailWhenSummaryExists(t *testing.T) {
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
 		return messages
-	}, 2, 100)
+	})
 
 	scope := state.ConversationScope{ChatID: 10}
 	for _, text := range []string{"one", "two", "three", "four"} {
@@ -218,6 +221,7 @@ func TestReplyBuilderUsesUnsummarizedTailWhenSummaryExists(t *testing.T) {
 	_ = stores.Conversations().SetEarlierSummary(scope, "summary of one and two", 2, 0)
 
 	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+		Window:         Window{Recent: 2, SummaryTail: 100},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
 		CurrentMessage: state.Message{Name: "Alice", Text: "current"},
@@ -247,7 +251,7 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
 		return messages
-	}, 15, 4)
+	})
 
 	scope := state.ConversationScope{ChatID: 10}
 	for _, text := range []string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"} {
@@ -262,6 +266,7 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 	_ = stores.Conversations().SetEarlierSummary(scope, "partial summary", 2, 0)
 
 	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+		Window:         Window{Recent: 15, SummaryTail: 4},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
 		CurrentMessage: state.Message{Name: "Alice", Text: "current"},
@@ -281,8 +286,9 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 	// every unsummarized message, as before.
 	bounded := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
 		return messages
-	}, 15, 25)
+	})
 	ctx = bounded.BuildReplyContext(context.Background(), ReplyInput{
+		Window:         Window{Recent: 15, SummaryTail: 25},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
 		CurrentMessage: state.Message{Name: "Alice", Text: "current"},
@@ -302,7 +308,7 @@ func TestReplyBuilderKeepsFullHistoryWhenSummarizationDisabled(t *testing.T) {
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
 		return messages
-	}, 0, 10)
+	})
 
 	scope := state.ConversationScope{ChatID: 10}
 	for i := 0; i < 20; i++ {
@@ -314,6 +320,7 @@ func TestReplyBuilderKeepsFullHistoryWhenSummarizationDisabled(t *testing.T) {
 	}
 
 	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+		Window:         Window{Recent: 0, SummaryTail: 10},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
 		CurrentMessage: state.Message{Name: "Alice", Text: "current"},

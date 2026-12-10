@@ -4,6 +4,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"telegram-ollama-reply-bot/internal/adminconfig"
 )
 
 // Image generation is a tool permission, so it lives in the Tools section next
@@ -59,6 +62,39 @@ func TestImageGenerationSettingsHiddenWithoutBackend(t *testing.T) {
 
 	if !store.global.ImageGenerationEnabled || store.global.ImageGenerationModel != "MiniMax-H3-Image" {
 		t.Fatal("hiding is render-time only: stored values must stay untouched")
+	}
+}
+
+// The Images section warns when the processing timeout cannot fit a full
+// generation, and says nothing when it can or when generation is absent.
+func TestImagesSectionWarnsAboutAShortProcessingTimeout(t *testing.T) {
+	for name, tc := range map[string]struct {
+		processing time.Duration
+		hidden     bool
+		want       bool
+	}{
+		"too short":   {processing: 30 * time.Second, want: true},
+		"long enough": {processing: 2 * time.Minute, want: false},
+		"no backend":  {processing: 30 * time.Second, hidden: true, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var opts []ControllerOption
+			if tc.hidden {
+				opts = append(opts, WithHiddenImageGeneration())
+			}
+			c, store := newTestController(t, opts...)
+			runtime := adminconfig.DefaultRuntimeSettings()
+			runtime.ProcessingTimeout = tc.processing
+			store.global.Runtime = &runtime
+			session := mustOpen(t, c)
+
+			tap(t, c, session, VerbGlobalSet)
+			screen := openToolsSection(t, c, session, "ti")
+			got := strings.Contains(screen.Text, "⚠️ Processing timeout 30s is shorter than 1m30s")
+			if got != tc.want {
+				t.Fatalf("warning shown = %v, want %v: %q", got, tc.want, screen.Text)
+			}
+		})
 	}
 }
 

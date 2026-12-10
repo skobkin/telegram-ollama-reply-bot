@@ -309,7 +309,7 @@ func newProactiveTestBot(t *testing.T, configure func(*adminStoreStub)) *proacti
 	testBot := &Bot{
 		ctx:       context.Background(),
 		logger:    proactiveDebugLogger(),
-		cfg:       config.BotConfig{AdminIDs: []int64{7}, ProcessingTimeout: 5 * time.Second},
+		cfg:       config.BotConfig{AdminIDs: []int64{7}},
 		history:   history,
 		stats:     statistics.NewCollector(statistics.Config{}),
 		admin:     adminconfig.NewService(store, nil, nil),
@@ -317,7 +317,7 @@ func newProactiveTestBot(t *testing.T, configure func(*adminStoreStub)) *proacti
 		me:        testBotID,
 		sanitizer: markdown.NewTgMarkdownV2Sanitizer(),
 	}
-	testBot.replyCtx = llmcontext.NewReplyBuilder(history, testBot.hydrateMessagesWithImageDescriptions, 20, 40)
+	testBot.replyCtx = llmcontext.NewReplyBuilder(history, testBot.hydrateMessagesWithImageDescriptions)
 	stub := &turnStubLLM{}
 	testBot.tools = tooluse.New(
 		stub,
@@ -346,7 +346,7 @@ func (p *proactiveTestBot) wireFakeEngine(t *testing.T) *fakeDecisionEngine {
 		persona: &fakePersonaSource{},
 		budget:  96 * 1024,
 	}
-	p.bot.participation = newParticipationRunner(p.bot.ctx, 5*time.Second, p.bot.logger)
+	p.bot.participation = newParticipationRunner(p.bot.ctx, p.bot.logger)
 	t.Cleanup(p.bot.participation.Close)
 	p.engine = engine
 
@@ -1179,7 +1179,7 @@ func TestExplicitRunsAlongsideProactive(t *testing.T) {
 // contract: one task in flight per chat, queued tasks all run, different
 // chats proceed concurrently, and shutdown drains cleanly.
 func TestParticipationRunnerSerializesPerChat(t *testing.T) {
-	runner := newParticipationRunner(context.Background(), 5*time.Second, reactionTestLogger())
+	runner := newParticipationRunner(context.Background(), reactionTestLogger())
 
 	var chat1InFlight atomic.Int32
 	var chat1Max atomic.Int32
@@ -1237,7 +1237,7 @@ func TestParticipationRunnerSerializesPerChat(t *testing.T) {
 // through their context, Close blocks until every task exits, and new
 // submissions are rejected afterwards.
 func TestParticipationRunnerShutdownDrains(t *testing.T) {
-	runner := newParticipationRunner(context.Background(), 5*time.Second, reactionTestLogger())
+	runner := newParticipationRunner(context.Background(), reactionTestLogger())
 
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -1274,12 +1274,11 @@ func TestParticipationRunnerShutdownDrains(t *testing.T) {
 	}
 }
 
-// TestParticipationRunnerZeroTimeoutHasNoDeadline pins the timeout-0
-// semantics: a non-positive processing timeout must give tasks a live,
-// deadline-free context (mirroring withProcessingDeadline for explicit
-// turns), not an instantly-expired one that would abort every decision.
-func TestParticipationRunnerZeroTimeoutHasNoDeadline(t *testing.T) {
-	runner := newParticipationRunner(context.Background(), 0, reactionTestLogger())
+// TestParticipationRunnerSetsNoDeadline pins that the runner owns
+// cancellation only: the task sets its deadline from its own settings
+// snapshot, so the runner hands it a live, deadline-free context.
+func TestParticipationRunnerSetsNoDeadline(t *testing.T) {
+	runner := newParticipationRunner(context.Background(), reactionTestLogger())
 
 	started := make(chan struct{}, 1)
 	observed := make(chan context.Context, 1)
@@ -1292,10 +1291,10 @@ func TestParticipationRunnerZeroTimeoutHasNoDeadline(t *testing.T) {
 	<-started
 	ctx := <-observed
 	if err := ctx.Err(); err != nil {
-		t.Fatalf("task context must be live with timeout 0, got %v", err)
+		t.Fatalf("task context must be live, got %v", err)
 	}
 	if _, hasDeadline := ctx.Deadline(); hasDeadline {
-		t.Fatalf("task context must carry no deadline with timeout 0")
+		t.Fatalf("task context must carry no deadline from the runner")
 	}
 
 	runner.Close()

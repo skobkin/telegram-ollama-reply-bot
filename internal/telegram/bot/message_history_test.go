@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/state/memory"
@@ -16,6 +16,16 @@ import (
 
 	tg "github.com/mymmrac/telego"
 )
+
+// historyRuntime is the settings snapshot of a summarization test: the
+// defaults with the given history window and summarize threshold.
+func historyRuntime(window, threshold int) adminconfig.RuntimeSettings {
+	runtime := adminconfig.DefaultRuntimeSettings()
+	runtime.HistoryWindow = window
+	runtime.HistorySummaryThreshold = threshold
+
+	return runtime
+}
 
 // mutatingSummarizer applies a reaction change to history while the LLM call
 // is in flight, reproducing the concurrent-modification window of history
@@ -59,11 +69,10 @@ func TestMaybeSummarizeHistoryDiscardsSummaryAfterReactionChange(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 
 	// limit=2, threshold=1: summarization runs once unsummarized > 3.
-	cfg := config.BotConfig{UncompressedHistoryLimit: 2, HistorySummaryThreshold: 1}
+	runtime := historyRuntime(2, 1)
 	testBot := &Bot{
 		ctx:     context.Background(),
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cfg:     cfg,
 		history: store,
 		stats:   statistics.NewCollector(statistics.Config{}),
 		llm: &mutatingSummarizer{history: store, mutate: func() {
@@ -78,7 +87,7 @@ func TestMaybeSummarizeHistoryDiscardsSummaryAfterReactionChange(t *testing.T) {
 	}
 
 	message := tg.Message{MessageID: 24, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
 
 	snapshot := store.Snapshot(scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
@@ -95,11 +104,10 @@ func TestMaybeSummarizeHistoryDiscardsSummaryAfterReactionChange(t *testing.T) {
 func TestMaybeSummarizeHistoryCommitsWithoutInterveningChange(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 
-	cfg := config.BotConfig{UncompressedHistoryLimit: 2, HistorySummaryThreshold: 1}
+	runtime := historyRuntime(2, 1)
 	testBot := &Bot{
 		ctx:     context.Background(),
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cfg:     cfg,
 		history: store,
 		stats:   statistics.NewCollector(statistics.Config{}),
 		llm:     &mutatingSummarizer{history: store, mutate: func() {}},
@@ -112,7 +120,7 @@ func TestMaybeSummarizeHistoryCommitsWithoutInterveningChange(t *testing.T) {
 	}
 
 	message := tg.Message{MessageID: 24, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
 
 	snapshot := store.Snapshot(scope)
 	if snapshot.EarlierSummary != "summary built from old reactions" || snapshot.SummaryMessageCount == 0 {
@@ -129,11 +137,10 @@ func TestMaybeSummarizeHistoryRebuildsClearedSummaryInBoundedChunks(t *testing.T
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 
 	summarizer := &countingSummarizer{}
-	cfg := config.BotConfig{UncompressedHistoryLimit: 2, HistorySummaryThreshold: 1}
+	runtime := historyRuntime(2, 1)
 	testBot := &Bot{
 		ctx:     context.Background(),
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cfg:     cfg,
 		history: store,
 		stats:   statistics.NewCollector(statistics.Config{}),
 		llm:     summarizer,
@@ -157,7 +164,7 @@ func TestMaybeSummarizeHistoryRebuildsClearedSummaryInBoundedChunks(t *testing.T
 	}
 
 	message := tg.Message{MessageID: 26, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
 
 	if len(summarizer.inputs) < 2 {
 		t.Fatalf("rebuild must be chunked into multiple bounded requests, got %d calls", len(summarizer.inputs))
@@ -187,11 +194,10 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 
 	summarizer := &countingSummarizer{}
-	cfg := config.BotConfig{UncompressedHistoryLimit: 15, HistorySummaryThreshold: 5}
+	runtime := historyRuntime(15, 5)
 	testBot := &Bot{
 		ctx:     context.Background(),
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cfg:     cfg,
 		history: store,
 		stats:   statistics.NewCollector(statistics.Config{}),
 		llm:     summarizer,
@@ -205,7 +211,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	}
 
 	message := tg.Message{MessageID: 120, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
 
 	if len(summarizer.inputs) != 1 {
 		t.Fatalf("ordinary crossing must be one summarize request, got %d calls", len(summarizer.inputs))
@@ -222,7 +228,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	for i := 21; i < 27; i++ {
 		store.AppendMessage(scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
 	}
-	testBot.maybeSummarizeHistory(context.Background(), message, false)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
 
 	if len(summarizer.inputs) != 2 {
 		t.Fatalf("next ordinary crossing must also be one request, got %d calls total", len(summarizer.inputs))

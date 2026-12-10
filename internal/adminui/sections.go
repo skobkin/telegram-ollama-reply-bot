@@ -355,6 +355,9 @@ type SectionData struct {
 	// Children are the sub-sections of a sub-hub, in order; a sub-hub has
 	// no fields of its own.
 	Children []settingsSection
+	// Status lines describe the section's current state, such as a setting
+	// combination that cannot work; they render under the title.
+	Status []string
 }
 
 // sectionValueRunes bounds the value part of a section button; labels are
@@ -368,6 +371,9 @@ func (b screenBuilder) section(data SectionData) *Screen {
 		scope = "💬 " + truncateRunes(data.ChatName, 40)
 	}
 	fmt.Fprintf(&text, "%s — %s\n", data.Title, scope)
+	for _, line := range data.Status {
+		fmt.Fprintf(&text, "\n%s\n", line)
+	}
 
 	rows := make([]ButtonRow, 0, len(data.Fields)+len(data.Children)+1)
 	for _, child := range data.Children {
@@ -445,6 +451,23 @@ func (c *Controller) sectionData(ctx context.Context, state ScreenState) (Sectio
 		}
 		data.Fields = append(data.Fields, SectionField{Spec: setting.spec, Value: setting.value, Overridden: setting.overridden})
 	}
+	data.Status = c.sectionStatus(section.code, global)
 
 	return data, nil
+}
+
+// sectionStatus returns the status lines of one section, computed from the
+// global settings.
+func (c *Controller) sectionStatus(code string, global adminconfig.GlobalSettings) []string {
+	var lines []string
+	if code == "ti" && !c.opts.HideImageGeneration {
+		runtime := global.RuntimeOrDefault()
+		if recommended, short := runtime.ImageGenerationDeadlineShortfall(); short {
+			lines = append(lines, fmt.Sprintf(
+				"⚠️ Processing timeout %s is shorter than %s, the generation timeout plus time for the replies around it: image requests may be declined. Raise it in 💬 Replies & history.",
+				adminconfig.FormatDuration(runtime.ProcessingTimeout), adminconfig.FormatDuration(recommended)))
+		}
+	}
+
+	return lines
 }

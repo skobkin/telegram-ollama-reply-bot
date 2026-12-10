@@ -28,7 +28,6 @@ func enabledImageGenerationConfig() *config.Config {
 		MaxConcurrent: 2,
 		ChatCooldown:  time.Minute,
 	}
-	cfg.Bot.ProcessingTimeout = 90 * time.Second
 
 	return cfg
 }
@@ -97,62 +96,6 @@ func TestLogImageGenerationConfigNeverLogsEndpointOrToken(t *testing.T) {
 		}
 	}
 	if strings.Contains(out, "WARN") {
-		t.Fatalf("a 90s processing timeout fits a 60s generation plus the model calls, no warning expected: %s", out)
-	}
-}
-
-func TestImageGenerationDeadlineShortfall(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name       string
-		enabled    bool
-		processing time.Duration
-		timeout    time.Duration
-		wantShort  bool
-		wantRec    time.Duration
-	}{
-		{"default 30s turn cannot fit a 60s generation", true, 30 * time.Second, 60 * time.Second, true, 90 * time.Second},
-		{"exactly the recommendation fits", true, 90 * time.Second, 60 * time.Second, false, 90 * time.Second},
-		{"just below the recommendation", true, 89 * time.Second, 60 * time.Second, true, 90 * time.Second},
-		{"a short generation timeout fits the default turn", true, 60 * time.Second, 20 * time.Second, false, 50 * time.Second},
-		{"no turn deadline means nothing to warn about", true, 0, 60 * time.Second, false, 0},
-		{"disabled feature never warns", false, 10 * time.Second, 60 * time.Second, false, 0},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			cfg := enabledImageGenerationConfig()
-			if !tc.enabled {
-				cfg.ImageGeneration.Backend = ""
-			}
-			cfg.Bot.ProcessingTimeout = tc.processing
-			cfg.ImageGeneration.Timeout = tc.timeout
-
-			recommended, short := imageGenerationDeadlineShortfall(cfg)
-			if short != tc.wantShort || recommended != tc.wantRec {
-				t.Fatalf("shortfall = (%s, %v), want (%s, %v)", recommended, short, tc.wantRec, tc.wantShort)
-			}
-		})
-	}
-}
-
-func TestLogImageGenerationConfigWarnsWhenTheTurnDeadlineIsTooShort(t *testing.T) {
-	t.Parallel()
-
-	cfg := enabledImageGenerationConfig()
-	cfg.Bot.ProcessingTimeout = 30 * time.Second
-
-	var logs bytes.Buffer
-	logImageGenerationConfig(slog.New(slog.NewTextHandler(&logs, nil)), cfg)
-
-	out := logs.String()
-	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "BOT__PROCESSING_TIMEOUT") {
-		t.Fatalf("expected a processing-timeout warning: %s", out)
-	}
-	if !strings.Contains(out, "recommended_minimum=1m30s") {
-		t.Fatalf("the warning must state the recommended minimum: %s", out)
+		t.Fatalf("the deadline check moved to the admin menu, no boot warning expected: %s", out)
 	}
 }

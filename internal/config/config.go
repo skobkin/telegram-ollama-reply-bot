@@ -98,12 +98,9 @@ type BotConfig struct {
 	// non-admin users before any side effect. Admins are identified solely by
 	// AdminIDs; with an empty AdminIDs list the enabled flag drops all private
 	// messages. Group chats are never affected.
-	DMAdminsOnly             bool              `koanf:"dm_admins_only"`
-	Telegram                 TelegramConfig    `koanf:"telegram"`
-	UncompressedHistoryLimit int               `koanf:"uncompressed_history_limit"`
-	HistorySummaryThreshold  int               `koanf:"history_summary_threshold"`
-	ProcessingTimeout        time.Duration     `koanf:"processing_timeout"`
-	AutoSummary              AutoSummaryConfig `koanf:"auto_summary"`
+	DMAdminsOnly bool              `koanf:"dm_admins_only"`
+	Telegram     TelegramConfig    `koanf:"telegram"`
+	AutoSummary  AutoSummaryConfig `koanf:"auto_summary"`
 }
 
 // AutoSummaryConfig is the BOT__AUTO_SUMMARY__* section: operational
@@ -505,8 +502,8 @@ type ImageGenerationConfig struct {
 	// Backend selects the implementation: "" (disabled) or "openai_compat".
 	Backend      string                            `koanf:"backend"`
 	OpenAICompat ImageGenerationOpenAICompatConfig `koanf:"openai_compat"`
-	// Timeout caps one generation request. The turn deadline
-	// (BOT__PROCESSING_TIMEOUT) still applies on top; see the image
+	// Timeout caps one generation request. The turn deadline (the
+	// processing timeout runtime setting) still applies on top; see the image
 	// generation spec for sizing guidance.
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxImageBytes bounds the decoded image. The default is Telegram's
@@ -690,10 +687,6 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("config: load env: %w", err)
 	}
 
-	if err := applyHistoryLimitAliases(k); err != nil {
-		return nil, fmt.Errorf("config: apply history limit aliases: %w", err)
-	}
-
 	var cfg Config
 	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
 		DecoderConfig: &mapstructure.DecoderConfig{
@@ -796,9 +789,6 @@ func applyDefaults(k *koanf.Koanf) error {
 		"llm.image_recognition.max_image_bytes":      int64(10 << 20),
 		"llm.image_recognition.minimax_vlm.base_url": DefaultMiniMaxVLMBaseURL,
 		"llm.image_recognition.minimax_vlm.timeout":  "60s",
-		"bot.uncompressed_history_limit":             15,
-		"bot.history_summary_threshold":              5,
-		"bot.processing_timeout":                     "30s",
 		"bot.auto_summary.min_text_length":           2000,
 		"bot.auto_summary.url_cooldown":              "12h",
 		"bot.auto_summary.max_links_per_message":     3,
@@ -826,35 +816,6 @@ func applyDefaults(k *koanf.Koanf) error {
 	for key, value := range defaults {
 		if err := k.Set(key, value); err != nil {
 			return fmt.Errorf("set %q: %w", key, err)
-		}
-	}
-
-	return nil
-}
-
-// historyLimitAliases maps the documented environment variable paths of the
-// history limits onto the BotConfig paths where the fields actually live. The
-// limits used to be part of the LLM section before the Koanf migration, so
-// their documented names (LLM__UNCOMPRESSED_HISTORY_LIMIT,
-// LLM__HISTORY_SUMMARY_THRESHOLD) carry the llm.* prefix. When such a variable
-// is present in the environment, its value is copied onto the bot.* path.
-// Because the alias is applied last, a documented LLM__* variable wins if the
-// same limit is also provided through its canonical BOT__* name.
-func applyHistoryLimitAliases(k *koanf.Koanf) error {
-	aliases := [][2]string{
-		{"llm.uncompressed_history_limit", "bot.uncompressed_history_limit"},
-		{"llm.history_summary_threshold", "bot.history_summary_threshold"},
-	}
-
-	for _, alias := range aliases {
-		// The llm.* path only exists when the environment provided it: the
-		// defaults for these fields are seeded under bot.* directly.
-		value := k.Get(alias[0])
-		if value == nil {
-			continue
-		}
-		if err := k.Set(alias[1], value); err != nil {
-			return fmt.Errorf("set %q from %q: %w", alias[1], alias[0], err)
 		}
 	}
 

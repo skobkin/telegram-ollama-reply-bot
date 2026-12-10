@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"time"
 )
 
 // participationRunner executes proactive decision tasks with per-chat
@@ -13,11 +12,14 @@ import (
 // keeps the wait genuinely cancellable (a plain mutex lock is not) — while
 // tasks for different chats run concurrently and nothing is ever dropped.
 // No ordering guarantee is claimed between queued tasks of one chat.
+//
+// The runner owns cancellation only: the task sets its own deadline once it
+// has read the operation's settings, so the processing timeout comes from
+// the same snapshot as everything else the operation does.
 type participationRunner struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	timeout time.Duration
-	logger  *slog.Logger
+	ctx    context.Context
+	cancel context.CancelFunc
+	logger *slog.Logger
 
 	wg     sync.WaitGroup
 	mu     sync.Mutex
@@ -25,15 +27,14 @@ type participationRunner struct {
 	closed bool
 }
 
-func newParticipationRunner(parent context.Context, timeout time.Duration, logger *slog.Logger) *participationRunner {
+func newParticipationRunner(parent context.Context, logger *slog.Logger) *participationRunner {
 	ctx, cancel := context.WithCancel(parent)
 
 	return &participationRunner{
-		ctx:     ctx,
-		cancel:  cancel,
-		timeout: timeout,
-		logger:  logger,
-		slots:   make(map[int64]chan struct{}),
+		ctx:    ctx,
+		cancel: cancel,
+		logger: logger,
+		slots:  make(map[int64]chan struct{}),
 	}
 }
 
@@ -84,19 +85,9 @@ func (r *participationRunner) Submit(chatID int64, task func(ctx context.Context
 			return
 		}
 
-		// The deadline is created only now: slot waiting time never
-		// consumes the inference budget. A non-positive timeout means no
-		// deadline, mirroring withProcessingDeadline for explicit turns.
-		var taskCtx context.Context
-		var cancel context.CancelFunc
-		if r.timeout > 0 {
-			taskCtx, cancel = context.WithTimeout(r.ctx, r.timeout)
-		} else {
-			taskCtx, cancel = context.WithCancel(r.ctx)
-		}
-		defer cancel()
-
-		task(taskCtx)
+		// The task sets its deadline after its settings read: slot waiting
+		// time never consumes the inference budget.
+		task(r.ctx)
 	}()
 
 	return true

@@ -152,13 +152,14 @@ func TestSilentTurnTimeoutIsNotReportedToSentry(t *testing.T) {
 			counter := bindSentryEventCounter(t)
 
 			p := newProactiveTestBot(t, nil)
-			p.bot.cfg.ProcessingTimeout = time.Nanosecond // the deadline has passed when the work runs
 			p.llm.err = workErr
 
 			msg := *pipelineGroupUpdate(21, "hello").Message
 			user := state.Message{MessageID: msg.MessageID, ChatID: msg.Chat.ID, FromID: 21, Text: msg.Text}
+			// The deadline has passed when the work runs.
+			resolved := adminconfig.ResolvedChatConfig{Runtime: adminconfig.RuntimeSettings{ProcessingTimeout: time.Nanosecond}}
 
-			effects := p.bot.runConversationTurn(context.Background(), msg, user, adminconfig.ResolvedChatConfig{}, turnOptions{
+			effects := p.bot.runConversationTurn(context.Background(), msg, user, resolved, turnOptions{
 				trigger:     llmcontext.TriggerProactive,
 				errorPolicy: silentErrors,
 				delivery:    deliverAndRecord,

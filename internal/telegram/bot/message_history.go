@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
@@ -220,15 +221,17 @@ func (b *Bot) ResetChatHistory(chatID int64) {
 // across later triggers instead of bursting a long LLM chain at once.
 const maxSummarizeChunksPerPass = 8
 
-func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, silent bool) {
+// maybeSummarizeHistory folds history past the window into the summary,
+// using the window, threshold and deadline of the turn's settings snapshot.
+func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, silent bool, runtime adminconfig.RuntimeSettings) {
 	scope := scopeFromMessage(message)
 	snapshot := b.history.Snapshot(scope)
 	if len(snapshot.Messages) == 0 {
 		return
 	}
 
-	limit := b.cfg.UncompressedHistoryLimit
-	threshold := b.cfg.HistorySummaryThreshold
+	limit := runtime.HistoryWindow
+	threshold := runtime.HistorySummaryThreshold
 	if limit <= 0 {
 		return
 	}
@@ -245,7 +248,7 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 		return
 	}
 
-	workCtx, cancel := b.withProcessingDeadline(ctx)
+	workCtx, cancel := b.withProcessingDeadline(ctx, runtime.ProcessingTimeout)
 	defer cancel()
 
 	// An ordinary crossing accumulated about threshold+1 messages since the

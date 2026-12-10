@@ -176,10 +176,9 @@ func NewBot(
 		autoSummaryURLs:  newAutoSummaryTracker(autoSummaryMaxTrackedURLsPerChat),
 	}
 
-	// The summary tail limit admits the normal unsummarized window plus room
-	// for messages arriving mid-generation, so it only binds during partial
-	// summary rebuilds; see ReplyBuilder.summaryTailLimit.
-	bot.replyCtx = llmcontext.NewReplyBuilder(history, bot.hydrateMessagesWithImageDescriptions, cfg.UncompressedHistoryLimit, cfg.UncompressedHistoryLimit+2*cfg.HistorySummaryThreshold)
+	// Each operation passes its own history window from its settings
+	// snapshot; see llmcontext.WindowFor.
+	bot.replyCtx = llmcontext.NewReplyBuilder(history, bot.hydrateMessagesWithImageDescriptions)
 
 	return bot
 }
@@ -453,7 +452,7 @@ func (b *Bot) processMention(reqCtx *th.Context, message t.Message, resolved adm
 	b.runConversationTurn(
 		b.handlerContext(reqCtx),
 		message,
-		b.getMessageDataFromRequestContextOrCreate(reqCtx, message, true),
+		b.getMessageDataFromRequestContextOrCreate(reqCtx, message, true, resolved.Runtime.ProcessingTimeout),
 		resolved,
 		turnOptions{
 			trigger:        b.replyTriggerKind(message),

@@ -180,7 +180,11 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		defer run.Close() // safety net: state cleanup on every exit path
 	}
 
-	b.maybeSummarizeHistory(ctx, message, opts.errorPolicy == silentErrors)
+	// One settings snapshot bounds the whole turn: its deadline and its
+	// history window.
+	runtime := resolved.Runtime
+	timeout := runtime.ProcessingTimeout
+	b.maybeSummarizeHistory(ctx, message, opts.errorPolicy == silentErrors, runtime)
 	logger := b.loggerFromContext(ctx)
 	logger.Debug("handling mention")
 
@@ -218,6 +222,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			// Only the restricted reaction turn completes on a side effect;
 			// its model must know text is pointless before it writes any.
 			ReactionOnly: opts.completeAfterSideEffect,
+			Window:       llmcontext.WindowFor(runtime.HistoryWindow, runtime.HistorySummaryThreshold),
 		})
 
 		// A captured persona freezes the character for the whole proactive
@@ -225,7 +230,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		// ordinary live rendering (explicit turns).
 		requestContext.Persona = opts.persona
 
-		llmCtx, cancel := b.withProcessingDeadline(ctx)
+		llmCtx, cancel := b.withProcessingDeadline(ctx, timeout)
 		defer cancel()
 
 		result, runErr := b.tools.ReplyWithTools(llmCtx, tooluse.ChatRequest{
@@ -269,9 +274,9 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	// suppress it entirely: a silent reaction must not announce itself as
 	// an incoming reply.
 	if opts.typingFallback {
-		err = b.runWithPreviewTimeout(ctx, chatID, run, turnWork, func() bool { return intentionalSilence })
+		err = b.runWithPreviewTimeout(ctx, chatID, run, timeout, turnWork, func() bool { return intentionalSilence })
 	} else {
-		deadlineCtx, cancel := b.withProcessingDeadline(ctx)
+		deadlineCtx, cancel := b.withProcessingDeadline(ctx, timeout)
 		defer cancel()
 		err = b.withinProcessingDeadline(deadlineCtx, turnWork, func() bool { return intentionalSilence })
 	}
@@ -305,10 +310,9 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 
 		if errors.Is(err, ErrRequestTimeout) {
 			logger.Error("llm request timed out", "chat_id", message.Chat.ID, "error", err)
-			timeout := b.cfg.ProcessingTimeout
 			_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(
 				chatID,
-				fmt.Sprintf("LLM request timed out after %s. Try again later.", timeout),
+				fmt.Sprintf("LLM request timed out after %s. Try again later.", adminconfig.FormatDuration(timeout)),
 			)))
 
 			return effects

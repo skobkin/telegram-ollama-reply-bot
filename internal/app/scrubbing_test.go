@@ -1247,7 +1247,7 @@ func TestBootstrapEnvSecretsRegistersMCPEndpointAndHeaderForms(t *testing.T) {
 // mispasted value nor any configured secret value. Not parallel: t.Setenv.
 func TestRunStartupFailureScrubbed(t *testing.T) {
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", "BOOTFIXTURE")
-	t.Setenv("BOT__UNCOMPRESSED_HISTORY_LIMIT", "BOOTFIXTURE")
+	t.Setenv("STATE__HISTORY_STREAMS_MAX", "BOOTFIXTURE")
 	// The same credential in a mixed-case variable name: the loader accepts
 	// it, so the bootstrap registry must cover it here too.
 	t.Setenv("Bot__Telegram__Token", "BOOTFIXTURE")

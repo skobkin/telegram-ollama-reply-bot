@@ -99,17 +99,18 @@ func (b *Bot) sendTypingUntil(ctx context.Context, chatID t.ChatID) {
 	}
 }
 
-// runWithTimeout wraps handler work with typing feedback and the processing deadline.
-func (b *Bot) runWithTimeout(baseCtx context.Context, chatID t.ChatID, work func(ctx context.Context) error) error {
-	return b.runWithPreviewTimeout(baseCtx, chatID, nil, work, nil)
+// runWithTimeout wraps handler work with typing feedback and the processing
+// deadline of the operation's settings snapshot.
+func (b *Bot) runWithTimeout(baseCtx context.Context, chatID t.ChatID, timeout time.Duration, work func(ctx context.Context) error) error {
+	return b.runWithPreviewTimeout(baseCtx, chatID, nil, timeout, work, nil)
 }
 
 // runWithPreviewTimeout wraps handler work with the processing deadline and
 // — unless an active live preview already signals activity in the chat —
 // the typing indicator. A run without a preview (mode off, master switch
 // off, or no dispatcher wired) behaves exactly like runWithTimeout.
-func (b *Bot) runWithPreviewTimeout(baseCtx context.Context, chatID t.ChatID, run *previewRun, work func(ctx context.Context) error, acceptedCompletion func() bool) error {
-	ctx, cancel := b.withProcessingDeadline(baseCtx)
+func (b *Bot) runWithPreviewTimeout(baseCtx context.Context, chatID t.ChatID, run *previewRun, timeout time.Duration, work func(ctx context.Context) error, acceptedCompletion func() bool) error {
+	ctx, cancel := b.withProcessingDeadline(baseCtx, timeout)
 	defer cancel()
 
 	if run == nil {
@@ -153,14 +154,21 @@ func (b *Bot) withinProcessingDeadline(ctx context.Context, work func(ctx contex
 	return nil
 }
 
-// withProcessingDeadline derives a child context that is cancelled either after the
-// configured processing timeout or when the parent is cancelled.
-func (b *Bot) withProcessingDeadline(baseCtx context.Context) (context.Context, context.CancelFunc) {
+// withProcessingDeadline derives a child context that is cancelled either
+// after timeout or when the parent is cancelled. The timeout comes from the
+// operation's settings snapshot, so a settings change never shortens or
+// extends an operation already running; a non-positive timeout means no
+// deadline.
+//
+// REBASE(#231): one snapshot timeout covers the whole turn, and the
+// participation deadline starts after the operation's settings resolve.
+// Keep passing the snapshot value through. Remove this note after the
+// rebase.
+func (b *Bot) withProcessingDeadline(baseCtx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if baseCtx == nil {
 		baseCtx = b.ctx
 	}
 
-	timeout := b.cfg.ProcessingTimeout
 	if timeout > 0 {
 		return context.WithTimeout(baseCtx, timeout)
 	}
@@ -400,6 +408,24 @@ func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta) (st
 	return recognition.Text, nil
 }
 
+// runtimeSettings reads the global runtime settings once for an operation
+// that has no resolved chat config (commands). Without an admin service, or
+// when the read fails, the defaults apply: the operation still runs, with a
+// warning in the log.
+func (b *Bot) runtimeSettings(ctx context.Context) adminconfig.RuntimeSettings {
+	if b.admin == nil {
+		return adminconfig.DefaultRuntimeSettings()
+	}
+	runtime, err := b.admin.ResolveRuntime(ctx)
+	if err != nil {
+		b.loggerFromContext(ctx).Warn("failed to read runtime settings, using defaults", "error", err)
+
+		return adminconfig.DefaultRuntimeSettings()
+	}
+
+	return runtime
+}
+
 // resolveChatConfig resolves the per-chat configuration for a message.
 // Without an admin service the zero configuration is returned with ok=true:
 // callers treat the message as processable, matching deployments that run
@@ -499,17 +525,17 @@ func downloadFileWithContext(ctx context.Context, fileURL string, maxBytes int64
 
 // gets a state message from Telego request context if previously stored by history middleware,
 // otherwise creates it on the fly
-func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message t.Message, isUserRequest bool) state.Message {
+func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message t.Message, isUserRequest bool, timeout time.Duration) state.Message {
 	if msgData, ok := ctx.Value(requestContextMessageDataKey).(state.Message); ok {
 		msgData.IsUserRequest = isUserRequest
-		b.hydrateRequestImages(ctx, &msgData)
+		b.hydrateRequestImages(ctx, &msgData, timeout)
 		b.handlerLogger(ctx).Debug("message data retrieved from request context", "has_image", msgData.HasImage)
 
 		return msgData
 	}
 
 	msgData := b.tgUserMessageToMessageData(message, isUserRequest)
-	b.hydrateRequestImages(ctx, &msgData)
+	b.hydrateRequestImages(ctx, &msgData, timeout)
 	b.handlerLogger(ctx).Debug("message data created on the fly", "has_image", msgData.HasImage)
 
 	return msgData
@@ -518,8 +544,8 @@ func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message 
 // hydrateRequestImages describes the images of a triggering message under a
 // processing deadline of its own: it runs before the turn starts, and the
 // handler context has none.
-func (b *Bot) hydrateRequestImages(ctx *th.Context, msg *state.Message) {
-	hydrationCtx, cancel := b.withProcessingDeadline(b.handlerContext(ctx))
+func (b *Bot) hydrateRequestImages(ctx *th.Context, msg *state.Message, timeout time.Duration) {
+	hydrationCtx, cancel := b.withProcessingDeadline(b.handlerContext(ctx), timeout)
 	defer cancel()
 	b.ensureMessageImageDescription(hydrationCtx, msg)
 }

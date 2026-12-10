@@ -28,9 +28,9 @@ func TestReplyMetadataUsesExactContextSnapshot(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		store.snapshot.Messages = append(store.snapshot.Messages, state.Message{MessageID: i + 1, Text: "retained", CreatedAt: start.Add(time.Duration(i) * time.Hour)})
 	}
-	builder := NewReplyBuilder(store, func(_ context.Context, messages []state.Message) []state.Message { return messages }, 2, 1)
+	builder := NewReplyBuilder(store, func(_ context.Context, messages []state.Message) []state.Message { return messages })
 	scope := state.ConversationScope{ChatID: 10, TopicID: 7}
-	reply := builder.BuildReplyContext(context.Background(), ReplyInput{Scope: scope, CurrentMessage: state.Message{Text: "trigger"}})
+	reply := builder.BuildReplyContext(context.Background(), ReplyInput{Scope: scope, CurrentMessage: state.Message{Text: "trigger"}, Window: Window{Recent: 2, SummaryTail: 1}})
 	metadata := reply.RetainedHistory
 	if store.calls != 1 || store.scope != scope || metadata == nil || metadata.RetainedMessages != 5 || len(reply.History) != 1 || !metadata.OldestMessageAt.Equal(start) || !metadata.NewestMessageAt.Equal(start.Add(4*time.Hour)) || reply.EarlierSummary != "earlier" {
 		t.Fatalf("reply=%+v metadata=%+v calls=%d", reply, metadata, store.calls)

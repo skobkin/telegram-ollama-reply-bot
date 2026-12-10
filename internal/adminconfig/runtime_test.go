@@ -36,6 +36,33 @@ func TestDefaultRuntimeSettingsKeepTodaysDefaults(t *testing.T) {
 	}
 }
 
+func TestImageGenerationDeadlineShortfall(t *testing.T) {
+	cases := []struct {
+		name       string
+		processing time.Duration
+		generation time.Duration
+		wantShort  bool
+		wantRec    time.Duration
+	}{
+		{"default 30s turn cannot fit a 60s generation", 30 * time.Second, 60 * time.Second, true, 90 * time.Second},
+		{"exactly the recommendation fits", 90 * time.Second, 60 * time.Second, false, 90 * time.Second},
+		{"just below the recommendation", 89 * time.Second, 60 * time.Second, true, 90 * time.Second},
+		{"a short generation fits the turn", 60 * time.Second, 20 * time.Second, false, 50 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := DefaultRuntimeSettings()
+			runtime.ProcessingTimeout = tc.processing
+			runtime.ImageGenerationTimeout = tc.generation
+
+			recommended, short := runtime.ImageGenerationDeadlineShortfall()
+			if short != tc.wantShort || recommended != tc.wantRec {
+				t.Fatalf("shortfall = (%s, %v), want (%s, %v)", recommended, short, tc.wantRec, tc.wantShort)
+			}
+		})
+	}
+}
+
 func TestRuntimeFieldSpecsAreComplete(t *testing.T) {
 	defaults := DefaultRuntimeSettings()
 	seen := map[string]bool{}

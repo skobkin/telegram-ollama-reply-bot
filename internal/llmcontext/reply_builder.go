@@ -34,6 +34,37 @@ type ReplyInput struct {
 	// doing nothing, and the system hint says so. Any text the run produces
 	// is discarded by the pipeline.
 	ReactionOnly bool
+	// Window bounds the history of this operation, from its settings
+	// snapshot.
+	Window Window
+}
+
+// Window bounds the history one operation forwards to a model. It comes
+// from the settings snapshot of the operation, so a settings change never
+// resizes an operation already running.
+//
+// REBASE(#231): the window and the decision limit are per operation and come
+// from the settings snapshot. Keep them per call when history reads gain a
+// context and typed errors. Remove this note after the rebase.
+type Window struct {
+	// Recent is the newest messages kept while no summary exists; 0 keeps
+	// the whole history (summarization off).
+	Recent int
+	// SummaryTail bounds the raw tail forwarded while a summary exists.
+	// Normal operation keeps the unsummarized tail within the summarization
+	// window, but a cleared-summary rebuild commits chunks incrementally, so
+	// a partial summary can leave a long raw middle — forwarding all of it
+	// to the reply model could exceed its context window. 0 means unbounded.
+	SummaryTail int
+}
+
+// WindowFor derives the window from the history window and summarize
+// threshold settings: the summary tail allows two summarize steps of slack.
+func WindowFor(historyWindow, summaryThreshold int) Window {
+	return Window{
+		Recent:      max(historyWindow, 0),
+		SummaryTail: max(historyWindow+2*summaryThreshold, 0),
+	}
 }
 
 type ChatContext struct {
@@ -50,43 +81,25 @@ type UserContext struct {
 }
 
 type ReplyBuilder struct {
-	history     state.ConversationStore
-	hydrate     HydrateFunc
-	recentLimit int
-	// summaryTailLimit bounds the raw tail forwarded while a summary exists.
-	// Normal operation keeps the unsummarized tail within the summarization
-	// window, but a cleared-summary rebuild commits chunks incrementally, so
-	// a partial summary can leave a long raw middle — forwarding all of it
-	// to the reply model could exceed its context window.
-	summaryTailLimit int
+	history state.ConversationStore
+	hydrate HydrateFunc
 }
 
-func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc, recentLimit, summaryTailLimit int) *ReplyBuilder {
+func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc) *ReplyBuilder {
 	if history == nil {
 		panic("history store is required")
 	}
 	if hydrate == nil {
 		panic("hydrate function is required")
 	}
-	if recentLimit < 0 {
-		panic("recent history limit must not be negative")
-	}
-	if summaryTailLimit < 0 {
-		panic("summary tail limit must not be negative")
-	}
 
-	return &ReplyBuilder{
-		history:          history,
-		hydrate:          hydrate,
-		recentLimit:      recentLimit,
-		summaryTailLimit: summaryTailLimit,
-	}
+	return &ReplyBuilder{history: history, hydrate: hydrate}
 }
 
 func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) llm.ChatReplyContext {
 	snapshot := b.history.Snapshot(input.Scope)
 	metadata := retainedMetadata(snapshot.Messages)
-	history := b.hydrate(ctx, b.boundedMessages(snapshot))
+	history := b.hydrate(ctx, boundedMessages(snapshot, input.Window))
 	current := hydrateOne(ctx, input.CurrentMessage, b.hydrate)
 
 	result := llm.ChatReplyContext{
@@ -101,21 +114,27 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 }
 
 // DecisionHistory returns the bounded, hydrated history snapshot of one
-// conversation: the same bounding and hydration as the ordinary reply
-// context, without a system hint or a current-message slot — a proactive
-// decision carries its target separately and excludes it by message ID.
-// The second value is the committed summary of the trimmed prefix ("" when
-// the full history is present).
-func (b *ReplyBuilder) DecisionHistory(ctx context.Context, scope state.ConversationScope) ([]state.Message, string) {
+// conversation: the reply window's bounding and hydration, without a system
+// hint or a current-message slot — a proactive decision carries its target
+// separately and excludes it by message ID — then capped to the newest limit
+// messages (0 means no cap). The second value is the committed summary of
+// the trimmed prefix ("" when the full history is present). Messages between
+// that summary and a cap below the window are not shown to the decision.
+func (b *ReplyBuilder) DecisionHistory(ctx context.Context, scope state.ConversationScope, window Window, limit int) ([]state.Message, string) {
 	snapshot := b.history.Snapshot(scope)
+	messages := boundedMessages(snapshot, window)
+	if limit > 0 && len(messages) > limit {
+		// Capped before hydration: images outside the cap are never described.
+		messages = messages[len(messages)-limit:]
+	}
 
-	return b.hydrate(ctx, b.boundedMessages(snapshot)), snapshot.EarlierSummary
+	return b.hydrate(ctx, messages), snapshot.EarlierSummary
 }
 
-// boundedMessages applies the builder's windowing to one store snapshot:
-// from the summary boundary, or the recent window when no summary exists,
-// with the partial-summary tail clamp mid-rebuild.
-func (b *ReplyBuilder) boundedMessages(snapshot state.ConversationSnapshot) []state.Message {
+// boundedMessages applies a window to one store snapshot: from the summary
+// boundary, or the recent window when no summary exists, with the
+// partial-summary tail clamp mid-rebuild.
+func boundedMessages(snapshot state.ConversationSnapshot, window Window) []state.Message {
 	start := snapshot.SummaryMessageCount
 	if start < 0 {
 		start = 0
@@ -127,18 +146,18 @@ func (b *ReplyBuilder) boundedMessages(snapshot state.ConversationSnapshot) []st
 		// No summary: bound to the recent window when one is configured.
 		// With summarization disabled entirely (limit 0) the full history
 		// stays available — nothing omitted here ever returns via a summary.
-		if b.recentLimit > 0 {
-			start = len(snapshot.Messages) - b.recentLimit
+		if window.Recent > 0 {
+			start = len(snapshot.Messages) - window.Recent
 			if start < 0 {
 				start = 0
 			}
 		}
-	} else if b.summaryTailLimit > 0 && len(snapshot.Messages)-start > b.summaryTailLimit {
+	} else if window.SummaryTail > 0 && len(snapshot.Messages)-start > window.SummaryTail {
 		// Partial summary mid-rebuild: the committed prefix is covered by
 		// the summary, so keep the reply context on the newest tail instead
 		// of forwarding the whole unsummarized middle. The middle returns as
 		// summarization catches up.
-		start = len(snapshot.Messages) - b.summaryTailLimit
+		start = len(snapshot.Messages) - window.SummaryTail
 	}
 
 	return snapshot.Messages[start:]

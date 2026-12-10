@@ -68,6 +68,22 @@ type RuntimeSettings struct {
 	LogLevel string
 }
 
+// ImageGenerationTurnReserve is the time an image turn needs beyond the
+// generation itself: the model call that picks the tool and the one that
+// writes the reply afterwards. It sizes the deadline warning only; the tool
+// enforces its own, tighter bounds per call.
+const ImageGenerationTurnReserve = 30 * time.Second
+
+// ImageGenerationDeadlineShortfall reports whether the processing timeout
+// is shorter than a full image generation plus the model calls around it,
+// and the recommended minimum. The tool refuses to start a generation that
+// cannot finish in the turn, so a short timeout declines image requests.
+func (s RuntimeSettings) ImageGenerationDeadlineShortfall() (time.Duration, bool) {
+	recommended := s.ImageGenerationTimeout + ImageGenerationTurnReserve
+
+	return recommended, s.ProcessingTimeout < recommended
+}
+
 // DefaultRuntimeSettings returns the values a fresh installation starts with.
 // They equal the environment defaults the settings replaced, except the new
 // decision history limit.

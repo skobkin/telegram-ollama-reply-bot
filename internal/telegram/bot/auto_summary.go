@@ -206,15 +206,16 @@ func (b *Bot) maybeAutoSummarize(handlerCtx *th.Context, message t.Message, reso
 
 	go func() {
 		defer b.autoSummaryURLs.endChat(chatID)
-		b.runAutoSummaryJob(logger, message, pending)
+		b.runAutoSummaryJob(logger, message, pending, resolved.Runtime)
 	}()
 }
 
-// runAutoSummaryJob processes the reserved URLs of one message sequentially.
-// A link whose processing failed (or was cut short by shutdown) releases its
-// cooldown reservation so a repost can retry; a deliberately skipped or
-// successfully summarized link keeps it.
-func (b *Bot) runAutoSummaryJob(logger *slog.Logger, message t.Message, urls []string) {
+// runAutoSummaryJob processes the reserved URLs of one message sequentially,
+// under the settings snapshot of the message. A link whose processing failed
+// (or was cut short by shutdown) releases its cooldown reservation so a
+// repost can retry; a deliberately skipped or successfully summarized link
+// keeps it.
+func (b *Bot) runAutoSummaryJob(logger *slog.Logger, message t.Message, urls []string, runtime adminconfig.RuntimeSettings) {
 	chatID := message.Chat.ID
 
 	for _, url := range urls {
@@ -223,7 +224,7 @@ func (b *Bot) runAutoSummaryJob(logger *slog.Logger, message t.Message, urls []s
 
 			continue
 		}
-		if processed := b.autoSummarizeLink(b.ctx, logger, message, url); processed {
+		if processed := b.autoSummarizeLink(b.ctx, logger, message, url, runtime); processed {
 			continue
 		}
 		b.autoSummaryURLs.release(chatID, url)
@@ -235,11 +236,11 @@ func (b *Bot) runAutoSummaryJob(logger *slog.Logger, message t.Message, urls []s
 // reports whether the link was fully processed (summary posted or content
 // deliberately skipped); any failure returns false. Failures are silent by
 // design: the summary is unprompted, so error replies would be spam.
-func (b *Bot) autoSummarizeLink(baseCtx context.Context, logger *slog.Logger, message t.Message, url string) bool {
+func (b *Bot) autoSummarizeLink(baseCtx context.Context, logger *slog.Logger, message t.Message, url string, runtime adminconfig.RuntimeSettings) bool {
 	chatID := message.Chat.ID
 	processed := false
 
-	err := b.runWithTimeout(baseCtx, tu.ID(chatID), func(ctx context.Context) error {
+	err := b.runWithTimeout(baseCtx, tu.ID(chatID), runtime.ProcessingTimeout, func(ctx context.Context) error {
 		article, err := b.extractor.GetArticleFromURL(ctx, url)
 		if err != nil {
 			// The extractor stack reports real defects itself; routine outcomes

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/support/errreport"
@@ -78,8 +79,9 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 	var summarizeReply string
 	var summarizeUsage *llm.TokenUsage
 
-	err = b.runWithTimeout(ctx.Context(), chatID, func(ctx context.Context) error {
-		llmCtx, cancel := b.withProcessingDeadline(ctx)
+	timeout := b.runtimeSettings(ctx.Context()).ProcessingTimeout
+	err = b.runWithTimeout(ctx.Context(), chatID, timeout, func(ctx context.Context) error {
+		llmCtx, cancel := b.withProcessingDeadline(ctx, timeout)
 		defer cancel()
 
 		var llmErr error
@@ -90,8 +92,7 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 	if err != nil {
 		if errors.Is(err, ErrRequestTimeout) {
 			logger.Error("summarize request timed out", "chat_id", message.Chat.ID, "error", err)
-			timeout := b.cfg.ProcessingTimeout
-			_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, fmt.Sprintf("LLM request timed out after %s. Try again later.", timeout))))
+			_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, fmt.Sprintf("LLM request timed out after %s. Try again later.", adminconfig.FormatDuration(timeout)))))
 
 			return nil
 		}

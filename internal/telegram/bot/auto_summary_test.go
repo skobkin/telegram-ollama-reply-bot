@@ -332,8 +332,7 @@ func (s *autoSummaryHistorySpy) botReplies() []state.Message {
 // autoSummaryConfig builds the operational config used by the pipeline tests.
 func autoSummaryConfig() config.BotConfig {
 	return config.BotConfig{
-		AdminIDs:          []int64{7},
-		ProcessingTimeout: 5 * time.Second,
+		AdminIDs: []int64{7},
 		AutoSummary: config.AutoSummaryConfig{
 			MinTextLength:      100,
 			URLCooldown:        time.Hour,

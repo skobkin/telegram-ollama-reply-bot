@@ -17,7 +17,7 @@ const mispastedFixture = "MISPASTEDSECRET"
 // an operator sees names the failure without reproducing the value.
 func TestLoadFailureDoesNotEchoValues(t *testing.T) {
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", mispastedFixture)
-	t.Setenv("BOT__UNCOMPRESSED_HISTORY_LIMIT", mispastedFixture)
+	t.Setenv("STATE__HISTORY_STREAMS_MAX", mispastedFixture)
 
 	_, err := Load()
 	if err == nil {

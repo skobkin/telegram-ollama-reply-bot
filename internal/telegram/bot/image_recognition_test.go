@@ -444,7 +444,6 @@ func TestMentionImageDownloadHasDeadline(t *testing.T) {
 	b, describer, _, _ := newImageTestBot(t, jpegTestBody)
 	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
 	b.imageCache = &mapImageCache{entries: map[string]string{}}
-	b.cfg.ProcessingTimeout = time.Minute
 	describer.recognition = vision.Recognition{Text: "a chart"}
 
 	var hasDeadline atomic.Bool
@@ -463,7 +462,7 @@ func TestMentionImageDownloadHasDeadline(t *testing.T) {
 	}
 	var data state.Message
 	bh.Handle(func(ctx *th.Context, update tg.Update) error {
-		data = b.getMessageDataFromRequestContextOrCreate(ctx, *update.Message, true)
+		data = b.getMessageDataFromRequestContextOrCreate(ctx, *update.Message, true, time.Minute)
 
 		return nil
 	})

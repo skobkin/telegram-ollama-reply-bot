@@ -33,7 +33,6 @@ type interactionDecider interface {
 // every inference attempt to the operation.
 type proactiveDecisions struct {
 	engineFor func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys) interactionDecider
-	history   interactivity.HistorySource
 	// persona renders decision personas and captures the operation's
 	// template body at snapshot time.
 	persona interactivity.PersonaSource
@@ -60,9 +59,8 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 
 	b.chatRouteModel = chatRouteModel
 
-	runner := newParticipationRunner(b.ctx, b.cfg.ProcessingTimeout, b.logger)
+	runner := newParticipationRunner(b.ctx, b.logger)
 	decisions := &proactiveDecisions{
-		history: botDecisionHistory{builder: b.replyCtx},
 		persona: persona,
 		budget:  inputBudgetBytes,
 	}
@@ -74,9 +72,15 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 				epoch: epoch,
 				keys:  keys,
 			},
-			Models:           snapshotModels{resolved: resolved},
-			Persona:          persona,
-			History:          decisions.history,
+			Models:  snapshotModels{resolved: resolved},
+			Persona: persona,
+			// The history source is built per operation: its window and
+			// decision limit come from the operation's settings snapshot.
+			History: botDecisionHistory{
+				builder: b.replyCtx,
+				window:  llmcontext.WindowFor(resolved.Runtime.HistoryWindow, resolved.Runtime.HistorySummaryThreshold),
+				limit:   resolved.Runtime.DecisionHistoryLimit,
+			},
 			InputBudgetBytes: decisions.budget,
 		}, b.logger)
 		if err != nil {
@@ -224,6 +228,11 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 
 		return
 	}
+
+	// The processing deadline starts now, from the snapshot: the slot wait
+	// and the preflight reads above never consume the inference budget.
+	ctx, cancel := b.withProcessingDeadline(ctx, resolved.Runtime.ProcessingTimeout)
+	defer cancel()
 
 	// The operation's bucket identity: fixed from the snapshot for every
 	// observation of this operation.
@@ -458,15 +467,19 @@ func (s snapshotModels) DecisionModel(_ context.Context, _ int64) (string, error
 }
 
 // botDecisionHistory adapts the reply-context builder to the engine's
-// history source: the same bounding and hydration as the ordinary turn
-// path, without a system hint or a current-message slot. The builder cannot
-// fail, so the error return only satisfies the interface.
+// history source: the reply window's bounding and hydration, without a
+// system hint or a current-message slot, capped to the decision history
+// limit. Decisions see far fewer messages than replies: the decision backend
+// fails on long requests. The builder cannot fail, so the error return only
+// satisfies the interface.
 type botDecisionHistory struct {
 	builder *llmcontext.ReplyBuilder
+	window  llmcontext.Window
+	limit   int
 }
 
 func (h botDecisionHistory) DecisionHistory(ctx context.Context, scope state.ConversationScope) (interactivity.HistorySnapshot, error) {
-	messages, earlierSummary := h.builder.DecisionHistory(ctx, scope)
+	messages, earlierSummary := h.builder.DecisionHistory(ctx, scope, h.window, h.limit)
 
 	return interactivity.HistorySnapshot{Messages: messages, EarlierSummary: earlierSummary}, nil
 }

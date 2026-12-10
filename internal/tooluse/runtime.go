@@ -69,8 +69,7 @@ func (i BotIdentity) zero() bool {
 }
 
 type Config struct {
-	MaxIterations      int
-	RecentHistoryLimit int
+	MaxIterations int
 	// BotIdentity is the bot's verified identity from the startup GetMe.
 	// The zero value disables identity-bound tools (set_reaction reports a
 	// pre-send error instead of inventing an actor).
@@ -298,9 +297,6 @@ func New(llmService llmService, history state.ConversationStore, extractor extra
 	}
 	if cfg.MaxIterations <= 0 {
 		cfg.MaxIterations = 6
-	}
-	if cfg.RecentHistoryLimit < 0 {
-		cfg.RecentHistoryLimit = 15
 	}
 
 	runtime := &Runtime{
