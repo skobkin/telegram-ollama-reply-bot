@@ -72,7 +72,7 @@ func (r *fakeRecognizer) Recognize(_ context.Context, image Image, prompt string
 func testService(t *testing.T, recognizer Recognizer, renderer llm.PromptRenderer, maxImageBytes int64) *Service {
 	t.Helper()
 
-	return NewService(recognizer, renderer, maxImageBytes, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return NewService([]Recognizer{recognizer}, renderer, maxImageBytes, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func TestServiceDescribe_RendersPromptAndDispatches(t *testing.T) {
@@ -84,7 +84,7 @@ func TestServiceDescribe_RendersPromptAndDispatches(t *testing.T) {
 
 	data := append([]byte{0xFF, 0xD8, 0xFF}, []byte("jpeg body")...)
 
-	recognition, err := service.Describe(context.Background(), data)
+	recognition, err := service.Describe(context.Background(), "fake", data)
 	if err != nil {
 		t.Fatalf("describe: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestServiceDescribe_RejectsOversizedImageBeforeRecognizer(t *testing.T) {
 	recognizer := &fakeRecognizer{name: "fake"}
 	service := testService(t, recognizer, &fakeRenderer{}, 8)
 
-	_, err := service.Describe(context.Background(), make([]byte, 9))
+	_, err := service.Describe(context.Background(), "fake", make([]byte, 9))
 	if !errors.Is(err, ErrImageTooLarge) {
 		t.Fatalf("expected ErrImageTooLarge, got %v", err)
 	}
@@ -127,7 +127,7 @@ func TestServiceDescribe_RejectsUnsupportedTypeBeforeRecognizer(t *testing.T) {
 	recognizer := &fakeRecognizer{name: "fake"}
 	service := testService(t, recognizer, &fakeRenderer{}, 1<<20)
 
-	_, err := service.Describe(context.Background(), []byte("GIF89a...."))
+	_, err := service.Describe(context.Background(), "fake", []byte("GIF89a...."))
 	if !errors.Is(err, ErrUnsupportedImageType) {
 		t.Fatalf("expected ErrUnsupportedImageType, got %v", err)
 	}
@@ -142,7 +142,7 @@ func TestServiceDescribe_RejectsTypeUnsupportedByRecognizer(t *testing.T) {
 	recognizer := &fakeRecognizer{name: "fake", supports: func(mime string) bool { return mime == "image/png" }}
 	service := testService(t, recognizer, &fakeRenderer{}, 1<<20)
 
-	_, err := service.Describe(context.Background(), append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
+	_, err := service.Describe(context.Background(), "fake", append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
 	if !errors.Is(err, ErrUnsupportedImageType) {
 		t.Fatalf("expected ErrUnsupportedImageType for recognizer mismatch, got %v", err)
 	}
@@ -154,7 +154,7 @@ func TestServiceDescribe_TemplateErrorKeepsLegacySentinel(t *testing.T) {
 	renderer := &fakeRenderer{renderErr: errors.New("template boom")}
 	service := testService(t, &fakeRecognizer{name: "fake"}, renderer, 1<<20)
 
-	_, err := service.Describe(context.Background(), append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
+	_, err := service.Describe(context.Background(), "fake", append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
 	if !errors.Is(err, llm.ErrTemplateProcessing) {
 		t.Fatalf("expected ErrTemplateProcessing, got %v", err)
 	}
@@ -179,13 +179,13 @@ func TestServiceDescribe_TemplateErrorDoesNotLeakTemplateText(t *testing.T) {
 
 	var logs bytes.Buffer
 	service := NewService(
-		&fakeRecognizer{name: "fake"},
+		[]Recognizer{&fakeRecognizer{name: "fake"}},
 		&fakeRenderer{renderErr: execErr},
 		1<<20,
 		slog.New(slog.NewTextHandler(&logs, nil)),
 	)
 
-	_, err := service.Describe(context.Background(), append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
+	_, err := service.Describe(context.Background(), "fake", append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
 	if !errors.Is(err, llm.ErrTemplateProcessing) {
 		t.Fatalf("expected ErrTemplateProcessing, got %v", err)
 	}
@@ -203,7 +203,7 @@ func TestServiceDescribe_RecognizerErrorPassesThrough(t *testing.T) {
 	recognizer := &fakeRecognizer{name: "fake", recognizeErr: ErrRecognizerUnavailable}
 	service := testService(t, recognizer, &fakeRenderer{}, 1<<20)
 
-	_, err := service.Describe(context.Background(), append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
+	_, err := service.Describe(context.Background(), "fake", append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...))
 	if !errors.Is(err, ErrRecognizerUnavailable) {
 		t.Fatalf("expected recognizer error passthrough, got %v", err)
 	}
@@ -227,7 +227,7 @@ func TestServiceAnalyze_PassesPromptVerbatimWithoutTemplate(t *testing.T) {
 
 	data := append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...)
 
-	recognition, err := service.Analyze(context.Background(), data, "read the error text in the image")
+	recognition, err := service.Analyze(context.Background(), "fake", data, "read the error text in the image")
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestServiceAnalyze_RejectsBlankPromptBeforeAnyWork(t *testing.T) {
 	recognizer := &fakeRecognizer{name: "fake"}
 	service := testService(t, recognizer, &fakeRenderer{}, 1<<20)
 
-	_, err := service.Analyze(context.Background(), append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...), "  ")
+	_, err := service.Analyze(context.Background(), "fake", append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...), "  ")
 	if !errors.Is(err, ErrPromptEmpty) {
 		t.Fatalf("expected ErrPromptEmpty, got %v", err)
 	}
@@ -269,11 +269,11 @@ func TestServiceAnalyze_SharesBoundAndMIMEChecks(t *testing.T) {
 	recognizer := &fakeRecognizer{name: "fake"}
 	service := testService(t, recognizer, &fakeRenderer{}, 8)
 
-	if _, err := service.Analyze(context.Background(), make([]byte, 9), "look"); !errors.Is(err, ErrImageTooLarge) {
+	if _, err := service.Analyze(context.Background(), "fake", make([]byte, 9), "look"); !errors.Is(err, ErrImageTooLarge) {
 		t.Fatalf("expected ErrImageTooLarge, got %v", err)
 	}
 
-	if _, err := service.Analyze(context.Background(), []byte("GIF89a"), "look"); !errors.Is(err, ErrUnsupportedImageType) {
+	if _, err := service.Analyze(context.Background(), "fake", []byte("GIF89a"), "look"); !errors.Is(err, ErrUnsupportedImageType) {
 		t.Fatalf("expected ErrUnsupportedImageType, got %v", err)
 	}
 
@@ -282,17 +282,31 @@ func TestServiceAnalyze_SharesBoundAndMIMEChecks(t *testing.T) {
 	}
 }
 
-func TestService_MetadataDelegates(t *testing.T) {
+// Every available recognizer is held; each call names the one its settings
+// snapshot selected. A recognizer that is not available fails the call
+// without dispatching anywhere else.
+func TestServicePicksTheRecognizerByName(t *testing.T) {
 	t.Parallel()
 
-	modelFree := testService(t, &fakeRecognizer{name: "minimax_vlm", requiresModel: false}, &fakeRenderer{}, 1<<20)
-	modelRouted := testService(t, &fakeRecognizer{name: "openai_compat", requiresModel: true}, &fakeRenderer{}, 1<<20)
+	compat := &fakeRecognizer{name: "openai_compat", requiresModel: true, recognition: Recognition{Text: "compat"}}
+	minimax := &fakeRecognizer{name: "minimax_vlm", recognition: Recognition{Text: "minimax"}}
+	service := NewService([]Recognizer{compat, minimax}, &fakeRenderer{imagePrompt: "p"}, 1<<20, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	data := append([]byte{0xFF, 0xD8, 0xFF}, []byte("body")...)
 
-	if modelFree.Name() != "minimax_vlm" || modelFree.RequiresModel() {
-		t.Fatalf("unexpected model-free metadata")
+	got, err := service.Describe(context.Background(), "minimax_vlm", data)
+	if err != nil || got.Text != "minimax" || compat.capturedPrompt != "" {
+		t.Fatalf("minimax must serve the call alone: %+v, %v", got, err)
 	}
-	if modelRouted.Name() != "openai_compat" || !modelRouted.RequiresModel() {
-		t.Fatalf("unexpected model-routed metadata")
+	if !service.Has("openai_compat") || service.Has("other") {
+		t.Fatal("Has must report the held recognizers")
+	}
+	if !service.RequiresModel("openai_compat") || service.RequiresModel("minimax_vlm") {
+		t.Fatal("RequiresModel must follow the named recognizer")
+	}
+
+	onlyCompat := NewService([]Recognizer{compat}, &fakeRenderer{imagePrompt: "p"}, 1<<20, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := onlyCompat.Analyze(context.Background(), "minimax_vlm", data, "look"); !errors.Is(err, ErrRecognizerUnavailable) {
+		t.Fatalf("an unavailable recognizer must fail the call, got %v", err)
 	}
 }
 
@@ -308,7 +322,7 @@ func TestServiceDescribe_ZeroBoundDisablesSizeCheck(t *testing.T) {
 	// but the disabled bound must let it through.
 	data := append([]byte{0xFF, 0xD8, 0xFF}, make([]byte, 1<<16)...)
 
-	recognition, err := service.Describe(context.Background(), data)
+	recognition, err := service.Describe(context.Background(), "fake", data)
 	if err != nil {
 		t.Fatalf("describe with disabled bound: %v", err)
 	}

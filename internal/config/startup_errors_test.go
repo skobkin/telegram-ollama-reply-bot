@@ -75,23 +75,3 @@ func TestContentValidationErrorsDoNotEchoEntries(t *testing.T) {
 		t.Fatalf("validation lost the setting name: %v", err)
 	}
 }
-
-// TestRecognizerValidationErrorDoesNotEchoValue pins the recognizer error:
-// the free-text value is operator input and must never be quoted back.
-func TestRecognizerValidationErrorDoesNotEchoValue(t *testing.T) {
-	cfg := LLMConfig{}
-	cfg.ImageRecognition.Recognizer = mispastedFixture
-
-	err := cfg.validateImageRecognition()
-	if err == nil {
-		t.Fatal("expected a validation error")
-	}
-
-	if strings.Contains(err.Error(), mispastedFixture) {
-		t.Fatalf("validation echoed the mispasted value: %v", err)
-	}
-
-	if !strings.Contains(err.Error(), "LLM__IMAGE_RECOGNITION__RECOGNIZER") {
-		t.Fatalf("validation lost the setting name: %v", err)
-	}
-}

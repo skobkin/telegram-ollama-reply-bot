@@ -28,7 +28,7 @@ func TestReplyMetadataUsesExactContextSnapshot(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		store.snapshot.Messages = append(store.snapshot.Messages, state.Message{MessageID: i + 1, Text: "retained", CreatedAt: start.Add(time.Duration(i) * time.Hour)})
 	}
-	builder := NewReplyBuilder(store, func(_ context.Context, messages []state.Message) []state.Message { return messages })
+	builder := NewReplyBuilder(store, func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message { return messages })
 	scope := state.ConversationScope{ChatID: 10, TopicID: 7}
 	reply := builder.BuildReplyContext(context.Background(), ReplyInput{Scope: scope, CurrentMessage: state.Message{Text: "trigger"}, Window: Window{Recent: 2, SummaryTail: 1}})
 	metadata := reply.RetainedHistory

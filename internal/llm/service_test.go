@@ -222,7 +222,7 @@ func TestServiceBuildChatToolRequestUsesChatScopedPromptAndResolvedPersona(t *te
 				Chat: config.FeatureRouteConfig{Model: "gpt"},
 			},
 		},
-		prompts: NewAdminPromptRenderer(adminconfig.NewService(store, nil, nil), true, "kitsune_bot"),
+		prompts: NewAdminPromptRenderer(adminconfig.NewService(store, nil, nil), "kitsune_bot"),
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 

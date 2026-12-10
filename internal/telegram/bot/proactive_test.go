@@ -787,10 +787,10 @@ func TestProactiveNoOpSkipsImageHydration(t *testing.T) {
 	p := newProactiveTestBot(t, func(s *adminStoreStub) {
 		s.DefaultInteractivityMode = adminconfig.InteractivityMentionsReplies
 		s.SystemOneModel = "decision-model"
+		s.ImageRecognitionEnabled = true
 	})
 	// Recognition is enabled, so a wrongly-ordered hydration would fetch
 	// the file from the Bot API.
-	p.bot.imageRecognition.Enabled = true
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
 	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
@@ -831,10 +831,10 @@ func TestProactiveUnconfiguredModelSkipsImageHydration(t *testing.T) {
 		s.DefaultInteractionProfile = adminconfig.ProfileTalkLow
 		// SystemOneModel left unset: the scope is unconfigured even though
 		// the decision client is wired.
+		s.ImageRecognitionEnabled = true
 	})
 	// Recognition is enabled, so wrongly-ordered preparation would fetch the
 	// file from the Bot API and run vision inference.
-	p.bot.imageRecognition.Enabled = true
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
 	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
@@ -1382,10 +1382,11 @@ func (s realPersonaSource) DecisionPersona(ctx context.Context, chatID int64, ge
 	}
 
 	return s.prompts.RenderCapturedChatSystemPrompt(ctx, llm.CapturedPersona{
-		TemplateBody:  settings.TemplateBody,
-		Language:      settings.Language,
-		Gender:        settings.Gender,
-		CharacterName: settings.CharacterName,
+		TemplateBody:            settings.TemplateBody,
+		Language:                settings.Language,
+		Gender:                  settings.Gender,
+		CharacterName:           settings.CharacterName,
+		ImageRecognitionEnabled: settings.ImageRecognitionEnabled,
 	}, chatID, generationModel, "", testDecisionPersonaToolPolicy)
 }
 
@@ -1411,9 +1412,10 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 			SystemOneModel:            "decision-model",
 			DefaultInteractivityMode:  adminconfig.InteractivityMentionsReplies,
 			DefaultInteractionProfile: adminconfig.ProfileTalkLow,
+			ImageRecognitionEnabled:   true,
 		}
 		s.promptTemplates = map[adminconfig.PromptFeature]string{
-			adminconfig.PromptFeatureChat: "ORIGINAL-TEMPLATE character={{.CharacterName}} lang={{.Language}} model={{.Model}}",
+			adminconfig.PromptFeatureChat: "ORIGINAL-TEMPLATE character={{.CharacterName}} lang={{.Language}} model={{.Model}} images={{.ImageRecognitionEnabled}}",
 		}
 	})
 
@@ -1426,7 +1428,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(rec.handler))
 	t.Cleanup(backend.Close)
 
-	prompts := llm.NewAdminPromptRenderer(p.bot.admin, false, testBotID.Username)
+	prompts := llm.NewAdminPromptRenderer(p.bot.admin, testBotID.Username)
 	service, err := llm.NewService(config.LLMConfig{
 		Backends: config.BackendConfig{OpenAICompat: config.OpenAICompatBackendConfig{BaseURL: backend.URL}},
 		Features: config.FeatureConfig{
@@ -1463,6 +1465,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 	waitFor(t, func() bool { return client.calls() >= 1 })
 	p.store.CharacterName = "Nova"
 	p.store.Language = "German"
+	p.store.ImageRecognitionEnabled = false
 	p.store.promptTemplates[adminconfig.PromptFeatureChat] = "MUTATED-TEMPLATE character={{.CharacterName}} lang={{.Language}} model={{.Model}}"
 
 	close(gate)
@@ -1510,7 +1513,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 		if strings.Contains(prompt, "MUTATED-TEMPLATE") {
 			t.Fatalf("generation request %d picked up the mutated template: %q", i, prompt)
 		}
-		if !strings.Contains(prompt, "character=Ada lang=English model=runtime-gen-model") {
+		if !strings.Contains(prompt, "character=Ada lang=English model=runtime-gen-model images=true") {
 			t.Fatalf("generation request %d lost the captured settings and snapshot model: %q", i, prompt)
 		}
 		if strings.Contains(prompt, "Nova") || strings.Contains(prompt, "German") {
@@ -1535,7 +1538,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 		t.Fatalf("marshal decision state: %v", err)
 	}
 	decision := string(decisionJSON)
-	if !strings.Contains(decision, "ORIGINAL-TEMPLATE character=Ada lang=English") {
+	if !strings.Contains(decision, "ORIGINAL-TEMPLATE character=Ada lang=English model=runtime-gen-model images=true") {
 		t.Fatalf("decision context lost the original persona: %s", decision)
 	}
 	if strings.Contains(decision, "MUTATED-TEMPLATE") || strings.Contains(decision, "Nova") || strings.Contains(decision, "German") {

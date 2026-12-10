@@ -45,11 +45,6 @@ type Config struct {
 const (
 	LLMBackendOpenAICompat = "openai_compat"
 
-	// Image-recognition recognizer selection values
-	// (LLM__IMAGE_RECOGNITION__RECOGNIZER).
-	ImageRecognizerOpenAICompat = "openai_compat"
-	ImageRecognizerMiniMaxVLM   = "minimax_vlm"
-
 	// DefaultMiniMaxVLMBaseURL is the MiniMax global endpoint; China-region
 	// keys must use https://api.minimaxi.com instead.
 	DefaultMiniMaxVLMBaseURL = "https://api.minimax.io"
@@ -63,10 +58,9 @@ const (
 
 // LLMConfig contains configuration for the LLM service.
 type LLMConfig struct {
-	Backends                BackendConfig          `koanf:"backends"`
-	Features                FeatureConfig          `koanf:"features"`
-	ImageRecognitionEnabled bool                   `koanf:"image_recognition_enabled"`
-	ImageRecognition        ImageRecognitionConfig `koanf:"image_recognition"`
+	Backends         BackendConfig          `koanf:"backends"`
+	Features         FeatureConfig          `koanf:"features"`
+	ImageRecognition ImageRecognitionConfig `koanf:"image_recognition"`
 }
 
 // SentryConfig contains configuration for Sentry error tracking.
@@ -261,15 +255,14 @@ type FeatureRouteConfig struct {
 	Model string `koanf:"model"`
 }
 
-// ImageRecognitionConfig configures the image-recognition recognizer: which
-// implementation answers, the client-side size bound for accepted image data,
-// and per-recognizer connection settings. It sits beside the
-// ImageRecognitionEnabled switch (LLM__IMAGE_RECOGNITION_ENABLED), which gates
-// the whole feature unchanged. MaxImageBytes is this bot's own conservative
-// bound — the MiniMax API documents no image size limit (its official client
-// reads unbounded), so no provider limit is claimed.
+// ImageRecognitionConfig configures the image recognizers' connections and
+// the client-side size bound for accepted image data. Whether images are
+// recognized, and by which recognizer, are runtime settings in the admin
+// menu (image_recognition_enabled, image_recognizer). MaxImageBytes is this
+// bot's own conservative bound — the MiniMax API documents no image size
+// limit (its official client reads unbounded), so no provider limit is
+// claimed.
 type ImageRecognitionConfig struct {
-	Recognizer    string                  `koanf:"recognizer"`
 	MaxImageBytes int64                   `koanf:"max_image_bytes"`
 	MiniMaxVLM    MiniMaxVLMConfig        `koanf:"minimax_vlm"`
 	OpenAICompat  ImageOpenAICompatConfig `koanf:"openai_compat"`
@@ -277,8 +270,8 @@ type ImageRecognitionConfig struct {
 
 // MiniMaxVLMConfig is the MiniMax Coding Plan VLM connection. APIKey is never
 // inherited from the OpenAI-compatible backend token: sending conversational
-// credentials to an unrelated optional endpoint must be impossible, and
-// validation rejects the selection while the key is missing.
+// credentials to an unrelated optional endpoint must be impossible. Without a
+// key the MiniMax recognizer is unavailable and cannot be selected.
 type MiniMaxVLMConfig struct {
 	BaseURL string        `koanf:"base_url"`
 	APIKey  string        `koanf:"api_key"`
@@ -574,13 +567,6 @@ func Load() (*Config, error) {
 		cfg.LLM.Features.ImageRecognition.Model = cfg.LLM.Features.Chat.Model
 	}
 
-	// Recognizer normalization: the seeded default covers the env path, but a
-	// zero-value struct (tests, direct construction) also selects the
-	// OpenAI-compatible default.
-	if cfg.LLM.ImageRecognition.Recognizer == "" {
-		cfg.LLM.ImageRecognition.Recognizer = ImageRecognizerOpenAICompat
-	}
-
 	if err := cfg.MCP.Validate(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
@@ -613,8 +599,6 @@ func Load() (*Config, error) {
 // these defaults.
 func applyDefaults(k *koanf.Koanf) error {
 	defaults := map[string]any{
-		"llm.image_recognition_enabled":              true,
-		"llm.image_recognition.recognizer":           ImageRecognizerOpenAICompat,
 		"llm.image_recognition.max_image_bytes":      int64(10 << 20),
 		"llm.image_recognition.minimax_vlm.base_url": DefaultMiniMaxVLMBaseURL,
 		"llm.image_recognition.minimax_vlm.timeout":  "60s",
@@ -706,27 +690,11 @@ func (c LLMConfig) RouteForFeature(feature string) (FeatureRouteConfig, error) {
 	}
 }
 
-// validateImageRecognition checks the image-recognition subsystem
-// configuration. Recognizer selection and numeric bounds are validated
-// whenever set; connection requirements are only enforced while recognition is
-// enabled, so a disabled feature never demands a MiniMax key. When MiniMax VLM
-// is selected the API key must be set explicitly: it is deliberately not
-// inherited from the OpenAI-compatible backend token, and the error names
-// both variables so inherited-credential misuse cannot pass silently.
+// validateImageRecognition checks the image recognizers' connections and
+// numeric bounds whenever set. A missing MiniMax key is not an error: MiniMax
+// is then unavailable, and the admin menu says why.
 func (c LLMConfig) validateImageRecognition() error {
 	ir := c.ImageRecognition
-
-	switch ir.Recognizer {
-	case "", ImageRecognizerOpenAICompat:
-		// Default: the shared OpenAI-compatible route.
-	case ImageRecognizerMiniMaxVLM:
-		// Validated below.
-	default:
-		return fmt.Errorf(
-			"llm.image_recognition.recognizer contains an unknown recognizer (use %s or %s; env LLM__IMAGE_RECOGNITION__RECOGNIZER)",
-			ImageRecognizerOpenAICompat, ImageRecognizerMiniMaxVLM,
-		)
-	}
 
 	if ir.MaxImageBytes <= 0 {
 		return fmt.Errorf(
@@ -755,17 +723,6 @@ func (c LLMConfig) validateImageRecognition() error {
 	} else if ir.OpenAICompat.APIToken != "" {
 		return fmt.Errorf(
 			"llm.image_recognition.openai_compat.api_token is set without base_url; set base_url to configure a separate image endpoint or remove the token (env LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__{BASE_URL,API_TOKEN})",
-		)
-	}
-
-	if !c.ImageRecognitionEnabled {
-		return nil
-	}
-
-	if ir.Recognizer == ImageRecognizerMiniMaxVLM && ir.MiniMaxVLM.APIKey == "" {
-		return fmt.Errorf(
-			"llm.image_recognition.minimax_vlm.api_key is required when recognizer is %s and image recognition is enabled (env LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY); it is not inherited from llm.backends.openai_compat.api_token (LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN)",
-			ImageRecognizerMiniMaxVLM,
 		)
 	}
 

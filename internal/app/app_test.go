@@ -20,9 +20,7 @@ import (
 	"telegram-ollama-reply-bot/internal/content/search"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/provider"
-	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/support/httpclient"
-	"telegram-ollama-reply-bot/internal/tooluse"
 	"telegram-ollama-reply-bot/internal/vision"
 )
 
@@ -162,61 +160,6 @@ func TestVerifyStartupModels_ModelFreeRouteSkipsImageCheck(t *testing.T) {
 	}
 	if imageServer.requests.Load() != 0 {
 		t.Fatalf("image connection must receive zero model checks, got %d", imageServer.requests.Load())
-	}
-}
-
-func TestImageModelLogValue(t *testing.T) {
-	t.Parallel()
-
-	openaiRoute := &config.Config{}
-	openaiRoute.LLM.ImageRecognitionEnabled = true
-	openaiRoute.LLM.ImageRecognition.Recognizer = config.ImageRecognizerOpenAICompat
-	openaiRoute.LLM.Features.ImageRecognition.Model = "vision-model"
-	if got := imageModelLogValue(openaiRoute); got != "vision-model" {
-		t.Fatalf("expected vision-model, got %q", got)
-	}
-
-	minimaxRoute := &config.Config{}
-	minimaxRoute.LLM.ImageRecognitionEnabled = true
-	minimaxRoute.LLM.ImageRecognition.Recognizer = config.ImageRecognizerMiniMaxVLM
-	minimaxRoute.LLM.Features.ImageRecognition.Model = "vision-model"
-	if got := imageModelLogValue(minimaxRoute); got != "" {
-		t.Fatalf("model-free route must not log an image model, got %q", got)
-	}
-
-	disabled := &config.Config{}
-	disabled.LLM.ImageRecognition.Recognizer = config.ImageRecognizerOpenAICompat
-	disabled.LLM.Features.ImageRecognition.Model = "vision-model"
-	if got := imageModelLogValue(disabled); got != "" {
-		t.Fatalf("disabled recognition must not log an image model, got %q", got)
-	}
-}
-
-type stubAnalyzer struct{}
-
-func (stubAnalyzer) AnalyzeImage(context.Context, state.ImageMeta, string) (string, error) {
-	return "analysis", nil
-}
-
-// TestAttachImageToolsGatedOnEnabledFlag proves the model-prompted image
-// tools are registered exactly while image recognition is enabled.
-func TestAttachImageToolsGatedOnEnabledFlag(t *testing.T) {
-	t.Parallel()
-
-	newRuntime := func() *tooluse.Runtime {
-		return tooluse.New(nil, nil, nil, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), tooluse.Config{})
-	}
-
-	disabled := newRuntime()
-	attachImageTools(disabled, stubAnalyzer{}, false)
-	if disabled.HasTool("analyze_image") || disabled.HasTool("list_recent_images") {
-		t.Fatal("image tools must stay unregistered while recognition is disabled")
-	}
-
-	enabled := newRuntime()
-	attachImageTools(enabled, stubAnalyzer{}, true)
-	if !enabled.HasTool("analyze_image") || !enabled.HasTool("list_recent_images") {
-		t.Fatal("image tools must be registered while recognition is enabled")
 	}
 }
 

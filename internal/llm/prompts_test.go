@@ -77,7 +77,7 @@ func TestAdminPromptRendererUsesPerChatLanguageAndGender(t *testing.T) {
 		},
 	}, nil, nil)
 
-	renderer := NewAdminPromptRenderer(svc, true, "kitsune_bot")
+	renderer := NewAdminPromptRenderer(svc, "kitsune_bot")
 	rendered, err := renderer.RenderChatSystemPrompt(context.Background(), PromptScope{ChatID: 5}, "gemma", "", "policy")
 	if err != nil {
 		t.Fatalf("render chat prompt: %v", err)
@@ -101,7 +101,7 @@ func TestAdminPromptRendererRendersBotUsername(t *testing.T) {
 		},
 	}, nil, nil)
 
-	rendered, err := NewAdminPromptRenderer(svc, true, "kitsune_bot").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
+	rendered, err := NewAdminPromptRenderer(svc, "kitsune_bot").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
 	if err != nil {
 		t.Fatalf("render chat prompt: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestAdminPromptRendererRendersBotUsername(t *testing.T) {
 		t.Fatalf("expected bot username in prompt, got %q", rendered)
 	}
 
-	empty, err := NewAdminPromptRenderer(svc, true, "").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
+	empty, err := NewAdminPromptRenderer(svc, "").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
 	if err != nil {
 		t.Fatalf("render chat prompt without username: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestDefaultChatPromptTemplateBotUsernameClause(t *testing.T) {
 		},
 	}, nil, nil)
 
-	rendered, err := NewAdminPromptRenderer(svc, true, "kitsune_bot").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
+	rendered, err := NewAdminPromptRenderer(svc, "kitsune_bot").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
 	if err != nil {
 		t.Fatalf("render default chat prompt: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestDefaultChatPromptTemplateBotUsernameClause(t *testing.T) {
 		t.Fatalf("expected bot username clause in default prompt, got %q", rendered)
 	}
 
-	rendered, err = NewAdminPromptRenderer(svc, true, "").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
+	rendered, err = NewAdminPromptRenderer(svc, "").RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", "")
 	if err != nil {
 		t.Fatalf("render default chat prompt without username: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestAdminPromptRendererRendersToolPolicyInChatPrompt(t *testing.T) {
 		},
 	}, nil, nil)
 
-	renderer := NewAdminPromptRenderer(svc, true, "")
+	renderer := NewAdminPromptRenderer(svc, "")
 	rendered, err := renderer.RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "ctx", "line one")
 	if err != nil {
 		t.Fatalf("render chat prompt: %v", err)
@@ -187,7 +187,7 @@ func TestAdminPromptRendererCapturedPersona(t *testing.T) {
 			"chat:5": "LIVE name={{.CharacterName}} lang={{.Language}}",
 		},
 	}
-	renderer := NewAdminPromptRenderer(adminconfig.NewService(store, nil, nil), true, "")
+	renderer := NewAdminPromptRenderer(adminconfig.NewService(store, nil, nil), "")
 
 	captured, err := renderer.RenderCapturedChatSystemPrompt(context.Background(), CapturedPersona{
 		TemplateBody:  "CAPTURED name={{.CharacterName}} lang={{.Language}} model={{.Model}} policy={{.ToolPolicy}}",
@@ -238,5 +238,39 @@ func TestAdminPromptRendererCapturedPersona(t *testing.T) {
 	}
 	if body != "MUTATED name={{.CharacterName}}" {
 		t.Fatalf("chat prompt body must be the live template body, got %q", body)
+	}
+}
+
+// The image recognition clause follows the operation: a captured persona
+// carries its snapshot's switch, a fresh render the chat's effective one
+// (off while the selected recognizer is unavailable).
+func TestChatPromptFollowsTheEffectiveImageRecognition(t *testing.T) {
+	store := &promptStoreStub{
+		global: adminconfig.GlobalSettings{
+			CharacterName:            "bot",
+			Language:                 "Russian",
+			DefaultInteractivityMode: adminconfig.InteractivityDisabled,
+			ImageRecognitionEnabled:  true,
+		},
+		prompts: map[string]string{"chat:0": "images={{.ImageRecognitionEnabled}}"},
+	}
+	svc := adminconfig.NewService(store, nil, nil)
+	renderer := NewAdminPromptRenderer(svc, "")
+
+	for _, enabled := range []bool{true, false} {
+		got, err := renderer.RenderCapturedChatSystemPrompt(context.Background(), CapturedPersona{
+			TemplateBody: "images={{.ImageRecognitionEnabled}}", ImageRecognitionEnabled: enabled,
+		}, 0, "gemma", "", "")
+		if err != nil || got != fmt.Sprintf("images=%v", enabled) {
+			t.Fatalf("captured %v rendered %q, %v", enabled, got, err)
+		}
+	}
+
+	if got, err := renderer.RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", ""); err != nil || got != "images=true" {
+		t.Fatalf("fresh render = %q, %v", got, err)
+	}
+	svc.SetRecognizerAvailability(func(string) bool { return false })
+	if got, err := renderer.RenderChatSystemPrompt(context.Background(), PromptScope{}, "gemma", "", ""); err != nil || got != "images=false" {
+		t.Fatalf("an unavailable recognizer must render recognition off, got %q, %v", got, err)
 	}
 }

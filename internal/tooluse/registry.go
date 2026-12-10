@@ -140,6 +140,9 @@ type runState struct {
 	imageGenerationEnabled   bool
 	imageGenerationModel     string
 	imageGenerationAttempted bool
+	// imageRecognitionEnabled is the run's effective image recognition
+	// switch from the operation snapshot; it gates the image tools.
+	imageRecognitionEnabled bool
 	// proactive mirrors ChatRequest.Proactive for this run.
 	proactive bool
 	// stickerAttempted is set immediately before a sticker send is

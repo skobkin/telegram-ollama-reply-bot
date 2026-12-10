@@ -184,7 +184,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	// history window.
 	runtime := resolved.Runtime
 	timeout := runtime.ProcessingTimeout
-	b.maybeSummarizeHistory(ctx, message, opts.errorPolicy == silentErrors, runtime)
+	b.maybeSummarizeHistory(ctx, message, opts.errorPolicy == silentErrors, runtime, imageRecognitionOf(resolved))
 	logger := b.loggerFromContext(ctx)
 	logger.Debug("handling mention")
 
@@ -223,6 +223,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			// its model must know text is pointless before it writes any.
 			ReactionOnly: opts.completeAfterSideEffect,
 			Window:       llmcontext.WindowFor(runtime.HistoryWindow, runtime.HistorySummaryThreshold),
+			Images:       imageRecognitionOf(resolved),
 		})
 
 		// A captured persona freezes the character for the whole proactive
@@ -243,13 +244,14 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			// The model selection comes from the chat config resolved when
 			// this message was accepted; it stays fixed for the whole turn.
 			TurnConfig: llm.TurnConfig{
-				GenerationModel:        resolved.ChatModel,
-				SystemOneModel:         resolved.SystemOneModel,
-				WebSearchEnabled:       resolved.WebSearchEnabled,
-				URLFetchPolicy:         resolved.URLFetchPolicy,
-				ImageGenerationEnabled: resolved.ImageGenerationEnabled,
-				ImageGenerationModel:   resolved.ImageGenerationModel,
-				Runtime:                &runtime,
+				GenerationModel:         resolved.ChatModel,
+				SystemOneModel:          resolved.SystemOneModel,
+				WebSearchEnabled:        resolved.WebSearchEnabled,
+				URLFetchPolicy:          resolved.URLFetchPolicy,
+				ImageGenerationEnabled:  resolved.ImageGenerationEnabled,
+				ImageGenerationModel:    resolved.ImageGenerationModel,
+				ImageRecognitionEnabled: resolved.ImageRecognitionEnabled,
+				Runtime:                 &runtime,
 			},
 			RequesterMediaGroupID:   message.MediaGroupID,
 			AllowedTools:            opts.allowedTools,

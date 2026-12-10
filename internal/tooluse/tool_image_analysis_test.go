@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/state/memory"
@@ -18,17 +19,19 @@ import (
 )
 
 type stubAnalyzer struct {
-	calls      int
-	lastMeta   state.ImageMeta
-	lastPrompt string
-	analysis   string
-	err        error
+	calls          int
+	lastMeta       state.ImageMeta
+	lastPrompt     string
+	lastRecognizer string
+	analysis       string
+	err            error
 }
 
-func (a *stubAnalyzer) AnalyzeImage(_ context.Context, meta state.ImageMeta, prompt string) (string, error) {
+func (a *stubAnalyzer) AnalyzeImage(_ context.Context, meta state.ImageMeta, prompt, recognizer string) (string, error) {
 	a.calls++
 	a.lastMeta = meta
 	a.lastPrompt = prompt
+	a.lastRecognizer = recognizer
 
 	return a.analysis, a.err
 }
@@ -64,6 +67,52 @@ func imageCallContext(scope state.ConversationScope, requester state.Message) Ca
 		Scope:     scope,
 		Requester: requester,
 		Logger:    testLogger().With("tool_name", "test"),
+		run:       recognitionRun(true, adminconfig.RecognizerOpenAICompat),
+	}
+}
+
+func recognitionRun(enabled bool, recognizer string) *runState {
+	settings := adminconfig.DefaultRuntimeSettings()
+	settings.ImageRecognizer = recognizer
+
+	return &runState{imageRecognitionEnabled: enabled, runtime: settings}
+}
+
+// The image tools follow the run's effective recognition switch, and the
+// analysis uses the run's recognizer.
+func TestImageToolsFollowTheRunsRecognition(t *testing.T) {
+	t.Parallel()
+
+	runtime, analyzer, store := newImageToolsRuntime(t)
+	scope := state.ConversationScope{ChatID: 7}
+	store.AppendMessage(scope, imageMessage(31, 7, 0, "f"))
+
+	for _, name := range []string{"list_recent_images", "analyze_image"} {
+		def, ok := runtime.registry.Lookup(name)
+		if !ok || def.Resolve == nil {
+			t.Fatalf("%s must be registered with a presentation gate", name)
+		}
+		if _, shown := def.Resolve(CallContext{run: recognitionRun(false, adminconfig.RecognizerOpenAICompat)}, Presentation{}); shown {
+			t.Fatalf("%s must be hidden while recognition is off", name)
+		}
+		if _, shown := def.Resolve(CallContext{}, Presentation{}); shown {
+			t.Fatalf("%s must be hidden without a run", name)
+		}
+		if _, shown := def.Resolve(CallContext{run: recognitionRun(true, adminconfig.RecognizerOpenAICompat)}, Presentation{}); !shown {
+			t.Fatalf("%s must be shown while recognition is on", name)
+		}
+	}
+
+	off := imageCallContext(scope, state.Message{ChatID: 7})
+	off.run = recognitionRun(false, adminconfig.RecognizerOpenAICompat)
+	if code := analyzeResultCode(t, runAnalyzeImage(t, runtime, off, `{"message_id":31,"prompt":"look"}`)); code != "tool_unavailable" || analyzer.calls != 0 {
+		t.Fatalf("a disabled run must refuse without a recognition call: code=%s calls=%d", code, analyzer.calls)
+	}
+
+	on := imageCallContext(scope, state.Message{ChatID: 7})
+	on.run = recognitionRun(true, adminconfig.RecognizerMiniMaxVLM)
+	if result := runAnalyzeImage(t, runtime, on, `{"message_id":31,"prompt":"look"}`); result.Status != "ok" || analyzer.lastRecognizer != adminconfig.RecognizerMiniMaxVLM {
+		t.Fatalf("the run's recognizer must serve the analysis: %+v recognizer=%q", result.Error, analyzer.lastRecognizer)
 	}
 }
 
@@ -520,6 +569,7 @@ func TestReplyWithTools_AccountsUsageAcrossMultipleToolCalls(t *testing.T) {
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
 		Scope:          scope,
 		RequestMessage: state.Message{MessageID: 99, ChatID: 7},
+		TurnConfig:     llm.TurnConfig{ImageRecognitionEnabled: true},
 	})
 	reply, usage := result.Reply, result.Usage
 	if err != nil {
@@ -541,7 +591,7 @@ func TestReplyWithTools_AccountsUsageAcrossMultipleToolCalls(t *testing.T) {
 func wireTextFor(t *testing.T, r *Runtime, req ChatRequest, call llm.ToolCall) string {
 	t.Helper()
 
-	run := &runState{advertised: map[string]Definition{}}
+	run := &runState{advertised: map[string]Definition{}, imageRecognitionEnabled: req.TurnConfig.ImageRecognitionEnabled, runtime: req.TurnConfig.RuntimeOrDefault()}
 	for _, d := range r.resolveDefinitions(req, run) {
 		run.advertised[d.Name] = d
 	}
@@ -586,7 +636,7 @@ func TestImageToolsWireResultsAreCompleteJSON(t *testing.T) {
 	}
 	analyzer.analysis = strings.Repeat("<\\>\n\"quote\"", 400)
 
-	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}}
+	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}
 
 	listWire := wireTextFor(t, runtime, req, llm.ToolCall{ID: "l", Name: "list_recent_images", Arguments: json.RawMessage(`{}`)})
 	if got := len([]rune(listWire)); got > listImagesResultCharBudget {
@@ -646,7 +696,7 @@ func TestAnalyzeImage_WireBudgetSurvivesEscapingTorture(t *testing.T) {
 	store.AppendMessage(scope, imageMessage(1, 7, 0, "f"))
 	analyzer.analysis = strings.Repeat("<\\>\n\"&", 800) // every char escapes to ~6
 
-	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}}
+	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}
 	wire := wireTextFor(t, runtime, req, llm.ToolCall{ID: "a", Name: "analyze_image", Arguments: json.RawMessage(`{"message_id":1,"prompt":"read"}`)})
 
 	if got := len([]rune(wire)); got > analyzeImageResultCharBudget {
@@ -707,7 +757,7 @@ func TestListRecentImages_RetainsAllIdentitiesUnderBudget(t *testing.T) {
 		store.AppendMessage(scope, msg)
 	}
 
-	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}}
+	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}
 	wire := wireTextFor(t, runtime, req, llm.ToolCall{ID: "l", Name: "list_recent_images", Arguments: json.RawMessage(`{"limit":10}`)})
 
 	if got := len([]rune(wire)); got > listImagesResultCharBudget {
@@ -758,7 +808,7 @@ func TestListRecentImages_IDOnlyKeepsAllIdentities(t *testing.T) {
 		store.AppendMessage(scope, msg)
 	}
 
-	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}}
+	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}
 	wire := wireTextFor(t, runtime, req, llm.ToolCall{ID: "l", Name: "list_recent_images", Arguments: json.RawMessage(`{"limit":10}`)})
 
 	if got := len([]rune(wire)); got > listImagesResultCharBudget {

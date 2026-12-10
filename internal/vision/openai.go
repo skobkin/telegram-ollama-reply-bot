@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 )
 
@@ -37,7 +37,7 @@ func NewOpenAIRecognizer(generator Generator, resolver llm.ModelResolver) *OpenA
 	return &OpenAIRecognizer{generator: generator, resolver: resolver}
 }
 
-func (r *OpenAIRecognizer) Name() string { return config.LLMBackendOpenAICompat }
+func (r *OpenAIRecognizer) Name() string { return adminconfig.RecognizerOpenAICompat }
 
 func (r *OpenAIRecognizer) Supports(mime string) bool {
 	_, ok := supportedMIME[mime]

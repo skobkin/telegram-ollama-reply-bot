@@ -222,8 +222,9 @@ func (b *Bot) ResetChatHistory(chatID int64) {
 const maxSummarizeChunksPerPass = 8
 
 // maybeSummarizeHistory folds history past the window into the summary,
-// using the window, threshold and deadline of the turn's settings snapshot.
-func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, silent bool, runtime adminconfig.RuntimeSettings) {
+// using the window, threshold, deadline and image setting of the turn's
+// settings snapshot.
+func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, silent bool, runtime adminconfig.RuntimeSettings, images llmcontext.ImageRecognition) {
 	scope := scopeFromMessage(message)
 	snapshot := b.history.Snapshot(scope)
 	if len(snapshot.Messages) == 0 {
@@ -261,7 +262,7 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 	// trigger time, committing each so concurrent invalidation only costs
 	// the current chunk; whatever remains continues on later triggers.
 	if end-start <= 2*max(threshold, 1) {
-		b.summarizeHistorySlice(workCtx, scope, start, end, silent)
+		b.summarizeHistorySlice(workCtx, scope, start, end, silent, images)
 
 		return
 	}
@@ -269,7 +270,7 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 	chunkSize := max(threshold, 1)
 	for chunks := 0; start < end && chunks < maxSummarizeChunksPerPass; chunks++ {
 		chunkEnd := min(start+chunkSize, end)
-		if !b.summarizeHistorySlice(workCtx, scope, start, chunkEnd, silent) {
+		if !b.summarizeHistorySlice(workCtx, scope, start, chunkEnd, silent, images) {
 			return
 		}
 		start = chunkEnd
@@ -282,13 +283,13 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 // false means the range no longer aligns with the stream (concurrent trim,
 // reset, or summarizer), the LLM call failed, or the commit was invalidated
 // by a concurrent history change.
-func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.ConversationScope, start, end int, silent bool) bool {
+func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.ConversationScope, start, end int, silent bool, images llmcontext.ImageRecognition) bool {
 	snapshot := b.history.Snapshot(scope)
 	if start >= end || end > len(snapshot.Messages) || snapshot.SummaryMessageCount != start {
 		return false
 	}
 
-	slice := b.hydrateMessagesWithImageDescriptions(ctx, snapshot.Messages[start:end])
+	slice := b.hydrateMessagesWithImageDescriptions(ctx, snapshot.Messages[start:end], images)
 
 	text := llmcontext.RenderMessagesPlainText(slice)
 	if snapshot.EarlierSummary != "" {

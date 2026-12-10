@@ -21,10 +21,20 @@ type Service struct {
 	store           Store
 	builtins        BuiltinTemplates
 	promptValidator PromptValidator
+	// recognizerAvailable reports whether an image recognizer can serve
+	// requests in this deployment; nil treats every recognizer as available.
+	recognizerAvailable func(name string) bool
 }
 
 func NewService(store Store, builtins BuiltinTemplates, promptValidator PromptValidator) *Service {
 	return &Service{store: store, builtins: builtins, promptValidator: promptValidator}
+}
+
+// SetRecognizerAvailability installs the deployment's check of which image
+// recognizers can serve requests. It is set once at wiring time, before the
+// service resolves any chat.
+func (s *Service) SetRecognizerAvailability(available func(name string) bool) {
+	s.recognizerAvailable = available
 }
 
 func (s *Service) Store() Store {
@@ -93,7 +103,22 @@ func (s *Service) CountChatsInheritingProfile(ctx context.Context) (int, error) 
 	return count, nil
 }
 
+// ResolveChatConfig resolves one chat's effective settings (chatID 0 is the
+// global scope). Image recognition is effective only while the selected
+// recognizer is available: the switches stay stored as they are.
 func (s *Service) ResolveChatConfig(ctx context.Context, chatID int64) (ResolvedChatConfig, error) {
+	resolved, err := s.resolveChatConfig(ctx, chatID)
+	if err != nil {
+		return ResolvedChatConfig{}, err
+	}
+	if resolved.ImageRecognitionEnabled && s.recognizerAvailable != nil && !s.recognizerAvailable(resolved.Runtime.ImageRecognizer) {
+		resolved.ImageRecognitionEnabled = false
+	}
+
+	return resolved, nil
+}
+
+func (s *Service) resolveChatConfig(ctx context.Context, chatID int64) (ResolvedChatConfig, error) {
 	global, err := s.store.GetGlobalSettings(ctx)
 	if err != nil {
 		return ResolvedChatConfig{}, err

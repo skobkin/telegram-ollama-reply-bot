@@ -11,9 +11,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
+	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/vision"
@@ -24,10 +25,11 @@ import (
 
 // fakeDescriber fakes the vision service for the bot.
 type fakeDescriber struct {
-	recognition vision.Recognition
-	describeErr error
-	calls       int
-	lastBytes   []byte
+	recognition    vision.Recognition
+	describeErr    error
+	calls          int
+	lastBytes      []byte
+	lastRecognizer string
 
 	analyzeCalls   int
 	lastAnalyzeArg analyzeCall
@@ -35,20 +37,22 @@ type fakeDescriber struct {
 
 // analyzeCall records what the Analyze path received.
 type analyzeCall struct {
-	bytes  []byte
-	prompt string
+	bytes      []byte
+	prompt     string
+	recognizer string
 }
 
-func (d *fakeDescriber) Describe(_ context.Context, imageData []byte) (vision.Recognition, error) {
+func (d *fakeDescriber) Describe(_ context.Context, recognizer string, imageData []byte) (vision.Recognition, error) {
 	d.calls++
 	d.lastBytes = imageData
+	d.lastRecognizer = recognizer
 
 	return d.recognition, d.describeErr
 }
 
-func (d *fakeDescriber) Analyze(_ context.Context, imageData []byte, prompt string) (vision.Recognition, error) {
+func (d *fakeDescriber) Analyze(_ context.Context, recognizer string, imageData []byte, prompt string) (vision.Recognition, error) {
 	d.analyzeCalls++
-	d.lastAnalyzeArg = analyzeCall{bytes: imageData, prompt: prompt}
+	d.lastAnalyzeArg = analyzeCall{bytes: imageData, prompt: prompt, recognizer: recognizer}
 
 	return d.recognition, d.describeErr
 }
@@ -103,13 +107,13 @@ func TestDescribeImage_AccountsUsage(t *testing.T) {
 	t.Parallel()
 
 	b, describer, stats, _ := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	describer.recognition = vision.Recognition{
 		Text:  "a chart",
 		Usage: &llm.TokenUsage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18, Cost: 0.5},
 	}
 
-	description, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)})
+	description, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, adminconfig.RecognizerOpenAICompat)
 	if err != nil {
 		t.Fatalf("describeImage: %v", err)
 	}
@@ -134,10 +138,10 @@ func TestDescribeImage_NilUsageSkipsAccounting(t *testing.T) {
 	t.Parallel()
 
 	b, describer, stats, _ := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	describer.recognition = vision.Recognition{Text: "model-free route"}
 
-	if _, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}); err != nil {
+	if _, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, adminconfig.RecognizerOpenAICompat); err != nil {
 		t.Fatalf("describeImage: %v", err)
 	}
 
@@ -150,9 +154,9 @@ func TestDescribeImage_FileSizePreCheckSkipsDownload(t *testing.T) {
 	t.Parallel()
 
 	b, describer, _, requests := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 8}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 8}
 
-	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 100})
+	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 100}, adminconfig.RecognizerOpenAICompat)
 	if !errors.Is(err, ErrImageRecognition) || !errors.Is(err, vision.ErrImageTooLarge) {
 		t.Fatalf("expected joined size-bound error, got %v", err)
 	}
@@ -169,10 +173,10 @@ func TestDescribeImage_RecognizerErrorJoinsSentinel(t *testing.T) {
 	t.Parallel()
 
 	b, describer, _, _ := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	describer.describeErr = vision.ErrRecognizerUnavailable
 
-	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 10})
+	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 10}, adminconfig.RecognizerOpenAICompat)
 	if !errors.Is(err, ErrImageRecognition) || !errors.Is(err, vision.ErrRecognizerUnavailable) {
 		t.Fatalf("expected joined recognizer error, got %v", err)
 	}
@@ -227,7 +231,7 @@ func TestAnalyzeImage_AccountsUsageAndNeverTouchesCache(t *testing.T) {
 	t.Parallel()
 
 	b, describer, stats, _ := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	cache := &mapImageCache{entries: map[string]string{}}
 	b.imageCache = cache
 	describer.recognition = vision.Recognition{
@@ -235,7 +239,7 @@ func TestAnalyzeImage_AccountsUsageAndNeverTouchesCache(t *testing.T) {
 		Usage: &llm.TokenUsage{PromptTokens: 3, CompletionTokens: 5, TotalTokens: 8, Cost: 0.25},
 	}
 
-	analysis, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, "read the error text")
+	analysis, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, "read the error text", adminconfig.RecognizerOpenAICompat)
 	if err != nil {
 		t.Fatalf("AnalyzeImage: %v", err)
 	}
@@ -269,9 +273,9 @@ func TestAnalyzeImage_BlankPromptRefused(t *testing.T) {
 	t.Parallel()
 
 	b, describer, _, requests := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 
-	_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 10}, "   ")
+	_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 10}, "   ", adminconfig.RecognizerOpenAICompat)
 	if !errors.Is(err, ErrImageRecognition) || !errors.Is(err, vision.ErrPromptEmpty) {
 		t.Fatalf("expected joined ErrPromptEmpty, got %v", err)
 	}
@@ -284,10 +288,10 @@ func TestAnalyzeImage_NilUsageSkipsAccounting(t *testing.T) {
 	t.Parallel()
 
 	b, describer, stats, _ := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	describer.recognition = vision.Recognition{Text: "model-free analysis"}
 
-	if _, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, "look"); err != nil {
+	if _, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, "look", adminconfig.RecognizerOpenAICompat); err != nil {
 		t.Fatalf("AnalyzeImage: %v", err)
 	}
 
@@ -296,28 +300,103 @@ func TestAnalyzeImage_NilUsageSkipsAccounting(t *testing.T) {
 	}
 }
 
-func TestAnalyzeImage_DisabledRefusesWithoutCalls(t *testing.T) {
+// Without a recognizer the analysis refuses before any download.
+func TestAnalyzeImage_NoRecognizerRefusesWithoutCalls(t *testing.T) {
 	t.Parallel()
 
 	b, describer, _, requests := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: false, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 
-	_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 10}, "look")
+	_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 10}, "look", "")
 	if !errors.Is(err, ErrImageRecognition) {
-		t.Fatalf("expected ErrImageRecognition when disabled, got %v", err)
+		t.Fatalf("expected ErrImageRecognition without a recognizer, got %v", err)
 	}
 	if describer.analyzeCalls != 0 || requests.Load() != 0 {
-		t.Fatalf("disabled analyzer must refuse before any work (calls=%d requests=%d)", describer.analyzeCalls, requests.Load())
+		t.Fatalf("an analysis without a recognizer must refuse before any work (calls=%d requests=%d)", describer.analyzeCalls, requests.Load())
 	}
+}
+
+// Descriptions follow the operation's image setting: off renders the
+// placeholder without any work, on describes with the selected recognizer.
+// The analysis path names its recognizer too.
+func TestImageRecognitionFollowsTheOperation(t *testing.T) {
+	t.Parallel()
+
+	b, describer, _, requests := newImageTestBot(t, jpegTestBody)
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
+	b.imageCache = &mapImageCache{entries: map[string]string{}}
+	describer.recognition = vision.Recognition{Text: "a fox"}
+
+	off := &state.Message{HasImage: true, ImageMeta: &state.ImageMeta{FileID: "off", FileSize: len(jpegTestBody)}}
+	b.ensureMessageImageDescription(context.Background(), off, llmcontext.ImageRecognition{Recognizer: adminconfig.RecognizerMiniMaxVLM})
+	if off.Image != "🖼️ Image attached (recognition disabled)" || describer.calls != 0 || requests.Load() != 0 {
+		t.Fatalf("recognition off must render the placeholder without work: %q calls=%d", off.Image, describer.calls)
+	}
+
+	on := &state.Message{HasImage: true, ImageMeta: &state.ImageMeta{FileID: "on", FileSize: len(jpegTestBody)}}
+	b.ensureMessageImageDescription(context.Background(), on, llmcontext.ImageRecognition{Enabled: true, Recognizer: adminconfig.RecognizerMiniMaxVLM})
+	if on.Image != "a fox" || describer.lastRecognizer != adminconfig.RecognizerMiniMaxVLM {
+		t.Fatalf("recognition on must describe with the selected recognizer: %q via %q", on.Image, describer.lastRecognizer)
+	}
+
+	if _, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "on", FileSize: len(jpegTestBody)}, "look", adminconfig.RecognizerMiniMaxVLM); err != nil {
+		t.Fatalf("AnalyzeImage: %v", err)
+	}
+	if describer.lastAnalyzeArg.recognizer != adminconfig.RecognizerMiniMaxVLM {
+		t.Fatalf("the analysis must use the named recognizer, got %q", describer.lastAnalyzeArg.recognizer)
+	}
+}
+
+// A mention's own images follow its chat's effective setting.
+//
+// Not parallel: it reads the package-global fileDownloadClient.
+func TestMentionImageFollowsTheChatSetting(t *testing.T) {
+	b, describer, _, _ := newImageTestBot(t, jpegTestBody)
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
+	b.imageCache = &mapImageCache{entries: map[string]string{}}
+
+	data := mentionMessageData(t, b, mentionResolved(false))
+	if data.Image != "🖼️ Image attached (recognition disabled)" || describer.calls != 0 {
+		t.Fatalf("a chat with recognition off must not describe: %q calls=%d", data.Image, describer.calls)
+	}
+}
+
+// mentionResolved is a resolved chat config with the given effective image
+// recognition and the default runtime settings.
+func mentionResolved(images bool) adminconfig.ResolvedChatConfig {
+	return adminconfig.ResolvedChatConfig{ImageRecognitionEnabled: images, Runtime: adminconfig.DefaultRuntimeSettings()}
+}
+
+// mentionMessageData runs the mention data path for a photo message in a
+// handler context.
+func mentionMessageData(t *testing.T, b *Bot, resolved adminconfig.ResolvedChatConfig) state.Message {
+	t.Helper()
+
+	bh, err := th.NewBotHandler(b.api, make(chan tg.Update))
+	if err != nil {
+		t.Fatalf("NewBotHandler: %v", err)
+	}
+	var data state.Message
+	bh.Handle(func(ctx *th.Context, update tg.Update) error {
+		data = b.getMessageDataFromRequestContextOrCreate(ctx, *update.Message, true, resolved)
+
+		return nil
+	})
+	update := tg.Update{Message: &tg.Message{MessageID: 1, Photo: []tg.PhotoSize{{FileID: "f"}}}}
+	if err := bh.BaseGroup().HandleUpdate(context.Background(), b.api, update); err != nil {
+		t.Fatalf("HandleUpdate: %v", err)
+	}
+
+	return data
 }
 
 func TestAnalyzeImage_FileSizePreCheckSkipsDownload(t *testing.T) {
 	t.Parallel()
 
 	b, describer, _, requests := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 8}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 8}
 
-	_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 100}, "look")
+	_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 100}, "look", adminconfig.RecognizerOpenAICompat)
 	if !errors.Is(err, ErrImageRecognition) || !errors.Is(err, vision.ErrImageTooLarge) {
 		t.Fatalf("expected joined size-bound error, got %v", err)
 	}
@@ -340,9 +419,9 @@ func TestAnalyzeImage_DownloadOversizeKeepsSizeKind(t *testing.T) {
 			t.Parallel()
 
 			b, describer, _, requests := newImageTestBot(t, []byte(strings.Repeat("x", 100)))
-			b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 10}
+			b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 10}
 
-			_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: reportedSize}, "read")
+			_, err := b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: reportedSize}, "read", adminconfig.RecognizerOpenAICompat)
 			if !errors.Is(err, vision.ErrImageTooLarge) {
 				t.Fatalf("download-time oversize must keep the size kind, got %v", err)
 			}
@@ -377,10 +456,10 @@ func TestAnalyzeImage_GetFileErrorSanitized(t *testing.T) {
 		ctx:              context.Background(),
 		vision:           &fakeDescriber{},
 		stats:            statistics.NewCollector(statistics.Config{}),
-		imageRecognition: ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20},
+		imageRecognition: ImageRecognitionSettings{MaxImageBytes: 1 << 20},
 	}
 
-	_, err = b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 10}, "look")
+	_, err = b.AnalyzeImage(context.Background(), state.ImageMeta{FileID: "f", FileSize: 10}, "look", adminconfig.RecognizerOpenAICompat)
 	if err == nil {
 		t.Fatalf("expected metadata error")
 	}
@@ -442,7 +521,7 @@ func TestDownloadFileWithContext_ErrorBodyNotDrained(t *testing.T) {
 // Not parallel: it swaps the package-global fileDownloadClient.
 func TestMentionImageDownloadHasDeadline(t *testing.T) {
 	b, describer, _, _ := newImageTestBot(t, jpegTestBody)
-	b.imageRecognition = ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20}
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	b.imageCache = &mapImageCache{entries: map[string]string{}}
 	describer.recognition = vision.Recognition{Text: "a chart"}
 
@@ -456,20 +535,7 @@ func TestMentionImageDownloadHasDeadline(t *testing.T) {
 	})}
 	t.Cleanup(func() { fileDownloadClient = old })
 
-	bh, err := th.NewBotHandler(b.api, make(chan tg.Update))
-	if err != nil {
-		t.Fatalf("NewBotHandler: %v", err)
-	}
-	var data state.Message
-	bh.Handle(func(ctx *th.Context, update tg.Update) error {
-		data = b.getMessageDataFromRequestContextOrCreate(ctx, *update.Message, true, time.Minute)
-
-		return nil
-	})
-	update := tg.Update{Message: &tg.Message{MessageID: 1, Photo: []tg.PhotoSize{{FileID: "f"}}}}
-	if err := bh.BaseGroup().HandleUpdate(context.Background(), b.api, update); err != nil {
-		t.Fatalf("HandleUpdate: %v", err)
-	}
+	data := mentionMessageData(t, b, mentionResolved(true))
 
 	if data.Image != "a chart" {
 		t.Fatalf("image = %q, want it hydrated", data.Image)
@@ -557,11 +623,11 @@ func TestEnsureMessageImageDescription_GetFileErrorSanitized(t *testing.T) {
 		imageCache: &mapImageCache{
 			entries: map[string]string{},
 		},
-		imageRecognition: ImageRecognitionSettings{Enabled: true, MaxImageBytes: 1 << 20},
+		imageRecognition: ImageRecognitionSettings{MaxImageBytes: 1 << 20},
 	}
 
 	msg := &state.Message{HasImage: true, ImageMeta: &state.ImageMeta{FileID: "f", FileSize: 10}}
-	b.ensureMessageImageDescription(context.Background(), msg)
+	b.ensureMessageImageDescription(context.Background(), msg, llmcontext.ImageRecognition{Enabled: true, Recognizer: adminconfig.RecognizerOpenAICompat})
 
 	if msg.Image != "" {
 		t.Fatalf("expected no description on metadata failure")
@@ -574,7 +640,7 @@ func TestEnsureMessageImageDescription_GetFileErrorSanitized(t *testing.T) {
 	}
 
 	// Re-derive the joined error from the same path to inspect the tree.
-	_, err = b.describeImage(context.Background(), msg.ImageMeta)
+	_, err = b.describeImage(context.Background(), msg.ImageMeta, adminconfig.RecognizerOpenAICompat)
 	if err == nil {
 		t.Fatalf("expected metadata error")
 	}

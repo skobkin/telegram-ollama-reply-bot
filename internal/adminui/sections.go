@@ -129,14 +129,16 @@ var previewFieldNames = map[string]bool{
 	"keep_tool_history": true,
 }
 
-// fieldHidden reports whether a setting has no effect in this deployment or
-// scope. Hiding is render-time only: stored values stay untouched.
-func (c *Controller) fieldHidden(name string, global, previewsOn bool) bool {
+// fieldHidden reports whether a setting has no effect in this deployment,
+// scope or the current global settings. Hiding is render-time only: stored
+// values stay untouched.
+func (c *Controller) fieldHidden(name string, global bool, settings adminconfig.GlobalSettings) bool {
 	switch {
-	case !global && !previewsOn && previewFieldNames[name]:
+	case !global && !settings.ShowReplyPreviews && previewFieldNames[name]:
 		return true
 	case name == "image_recognition_model":
-		return c.opts.HideImageModel
+		// MiniMax takes no model selection.
+		return settings.RuntimeOrDefault().ImageRecognizer == adminconfig.RecognizerMiniMaxVLM
 	case name == "web_search_enabled", name == "search_providers":
 		return c.opts.HideWebSearch
 	case name == "image_generation_enabled", name == "image_generation_model",
@@ -320,7 +322,7 @@ func (c *Controller) hubData(ctx context.Context, chatID int64) (HubData, error)
 			continue
 		}
 		label := spec.Label
-		if c.fieldHidden(spec.Name, false, global.ShowReplyPreviews) {
+		if c.fieldHidden(spec.Name, false, global) {
 			label += " (inactive)"
 		}
 		data.SettingOverrides = append(data.SettingOverrides, label)
@@ -446,7 +448,7 @@ func (c *Controller) sectionData(ctx context.Context, state ScreenState) (Sectio
 	}
 	for _, name := range names {
 		setting, found := values[name]
-		if !found || c.fieldHidden(name, data.Global, global.ShowReplyPreviews) {
+		if !found || c.fieldHidden(name, data.Global, global) {
 			continue
 		}
 		data.Fields = append(data.Fields, SectionField{Spec: setting.spec, Value: setting.value, Overridden: setting.overridden})
@@ -460,6 +462,9 @@ func (c *Controller) sectionData(ctx context.Context, state ScreenState) (Sectio
 // global settings.
 func (c *Controller) sectionStatus(code string, global adminconfig.GlobalSettings) []string {
 	var lines []string
+	if code == "ti" {
+		lines = append(lines, c.recognizerStatus(global))
+	}
 	if code == "ti" && !c.opts.HideImageGeneration {
 		runtime := global.RuntimeOrDefault()
 		if recommended, short := runtime.ImageGenerationDeadlineShortfall(); short {
@@ -470,4 +475,39 @@ func (c *Controller) sectionStatus(code string, global adminconfig.GlobalSetting
 	}
 
 	return lines
+}
+
+// recognizerStatus is the Images status line about image recognition: the
+// selected recognizer, where it connects and with which model, or why
+// recognition is off when the recognizer is unavailable in this deployment.
+func (c *Controller) recognizerStatus(global adminconfig.GlobalSettings) string {
+	recognizer := global.RuntimeOrDefault().ImageRecognizer
+	label := recognizer
+	for _, option := range adminconfig.RecognizerEnumOptions() {
+		if option.Value == recognizer {
+			label = option.Label
+		}
+	}
+
+	if reason, unavailable := c.opts.Unavailable["image_recognizer"][recognizer]; unavailable {
+		return fmt.Sprintf("⚠️ %s is selected, but %s: image recognition is off.", label, reason)
+	}
+	if recognizer != adminconfig.RecognizerOpenAICompat {
+		return "🔎 Image recognition: " + label
+	}
+
+	endpoint := c.opts.ImageRecognitionEndpoint
+	if endpoint == "" {
+		endpoint = "main connector"
+	}
+	model := global.ImageRecognitionModel
+	if model == "" {
+		model = c.opts.EnvModelDefaults["image_recognition_model"]
+	}
+	modelPart := "⚠️ no model selected"
+	if model != "" {
+		modelPart = "model " + model
+	}
+
+	return fmt.Sprintf("🔎 Image recognition: %s · %s · %s", label, endpoint, modelPart)
 }

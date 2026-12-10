@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/support/errreport"
@@ -176,28 +177,40 @@ func (b *Bot) withProcessingDeadline(baseCtx context.Context, timeout time.Durat
 	return context.WithCancel(baseCtx)
 }
 
-func (b *Bot) hydrateMessagesWithImageDescriptions(ctx context.Context, messages []state.Message) []state.Message {
+// imageRecognitionOf returns the image recognition setting of a resolved
+// chat config: its effective switch and the snapshot's recognizer.
+func imageRecognitionOf(resolved adminconfig.ResolvedChatConfig) llmcontext.ImageRecognition {
+	return llmcontext.ImageRecognition{
+		Enabled:    resolved.ImageRecognitionEnabled,
+		Recognizer: resolved.Runtime.ImageRecognizer,
+	}
+}
+
+func (b *Bot) hydrateMessagesWithImageDescriptions(ctx context.Context, messages []state.Message, images llmcontext.ImageRecognition) []state.Message {
 	result := make([]state.Message, 0, len(messages))
 	for i := range messages {
 		msg := messages[i]
-		b.ensureMessageImageDescription(ctx, &msg)
+		b.ensureMessageImageDescription(ctx, &msg, images)
 		result = append(result, msg)
 	}
 
 	return result
 }
 
-func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Message) {
+// ensureMessageImageDescription describes a message's image, and those of
+// its reply chain, with the operation's image setting: off renders a
+// placeholder without any download.
+func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Message, images llmcontext.ImageRecognition) {
 	if msg == nil {
 		return
 	}
 
 	if msg.HasImage && msg.ImageMeta != nil && msg.Image == "" {
-		if b.imageRecognition.Enabled {
+		if images.Enabled {
 			if desc, ok := b.imageCache.Get(msg.ImageMeta); ok {
 				msg.Image = desc
 			} else {
-				description, err := b.describeImage(ctx, msg.ImageMeta)
+				description, err := b.describeImage(ctx, msg.ImageMeta, images.Recognizer)
 				if err != nil {
 					b.loggerFromContext(ctx).Error("failed to describe image", "error", err, "file_id", msg.ImageMeta.FileID)
 					errreport.Capture(err)
@@ -213,7 +226,7 @@ func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Mess
 	}
 
 	if msg.ReplyTo != nil {
-		b.ensureMessageImageDescription(ctx, msg.ReplyTo)
+		b.ensureMessageImageDescription(ctx, msg.ReplyTo, images)
 	}
 }
 
@@ -381,8 +394,9 @@ func (b *Bot) accountRecognitionUsage(recognition vision.Recognition) {
 }
 
 // describeImage downloads a Telegram image and returns its description from
-// the vision service, using the shared bounded and sanitized fetch pipeline.
-func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta) (string, error) {
+// the named recognizer, using the shared bounded and sanitized fetch
+// pipeline.
+func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta, recognizer string) (string, error) {
 	if imageMeta == nil {
 		return "", ErrImageRecognition
 	}
@@ -396,7 +410,7 @@ func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta) (st
 		return "", err
 	}
 
-	recognition, err := b.vision.Describe(ctx, fileBytes)
+	recognition, err := b.vision.Describe(ctx, recognizer, fileBytes)
 	if err != nil {
 		return "", errors.Join(ErrImageRecognition, err)
 	}
@@ -524,18 +538,18 @@ func downloadFileWithContext(ctx context.Context, fileURL string, maxBytes int64
 }
 
 // gets a state message from Telego request context if previously stored by history middleware,
-// otherwise creates it on the fly
-func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message t.Message, isUserRequest bool, timeout time.Duration) state.Message {
+// otherwise creates it on the fly; its images follow the chat's resolved settings
+func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message t.Message, isUserRequest bool, resolved adminconfig.ResolvedChatConfig) state.Message {
 	if msgData, ok := ctx.Value(requestContextMessageDataKey).(state.Message); ok {
 		msgData.IsUserRequest = isUserRequest
-		b.hydrateRequestImages(ctx, &msgData, timeout)
+		b.hydrateRequestImages(ctx, &msgData, resolved)
 		b.handlerLogger(ctx).Debug("message data retrieved from request context", "has_image", msgData.HasImage)
 
 		return msgData
 	}
 
 	msgData := b.tgUserMessageToMessageData(message, isUserRequest)
-	b.hydrateRequestImages(ctx, &msgData, timeout)
+	b.hydrateRequestImages(ctx, &msgData, resolved)
 	b.handlerLogger(ctx).Debug("message data created on the fly", "has_image", msgData.HasImage)
 
 	return msgData
@@ -544,8 +558,8 @@ func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message 
 // hydrateRequestImages describes the images of a triggering message under a
 // processing deadline of its own: it runs before the turn starts, and the
 // handler context has none.
-func (b *Bot) hydrateRequestImages(ctx *th.Context, msg *state.Message, timeout time.Duration) {
-	hydrationCtx, cancel := b.withProcessingDeadline(b.handlerContext(ctx), timeout)
+func (b *Bot) hydrateRequestImages(ctx *th.Context, msg *state.Message, resolved adminconfig.ResolvedChatConfig) {
+	hydrationCtx, cancel := b.withProcessingDeadline(b.handlerContext(ctx), resolved.Runtime.ProcessingTimeout)
 	defer cancel()
-	b.ensureMessageImageDescription(hydrationCtx, msg)
+	b.ensureMessageImageDescription(hydrationCtx, msg, imageRecognitionOf(resolved))
 }

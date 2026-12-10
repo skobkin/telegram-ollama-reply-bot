@@ -15,8 +15,8 @@ import (
 // prompt-specific analysis is ephemeral and exists only for the current tool
 // loop. Fetching, bounding, sanitization, and usage accounting are shared
 // with describeImage.
-func (b *Bot) analyzeImage(ctx context.Context, imageMeta *state.ImageMeta, prompt string) (vision.Recognition, error) {
-	if imageMeta == nil {
+func (b *Bot) analyzeImage(ctx context.Context, imageMeta *state.ImageMeta, prompt, recognizer string) (vision.Recognition, error) {
+	if imageMeta == nil || recognizer == "" {
 		return vision.Recognition{}, ErrImageRecognition
 	}
 
@@ -33,7 +33,7 @@ func (b *Bot) analyzeImage(ctx context.Context, imageMeta *state.ImageMeta, prom
 		return vision.Recognition{}, err
 	}
 
-	recognition, err := b.vision.Analyze(ctx, fileBytes, prompt)
+	recognition, err := b.vision.Analyze(ctx, recognizer, fileBytes, prompt)
 	if err != nil {
 		return vision.Recognition{}, errors.Join(ErrImageRecognition, err)
 	}
@@ -54,15 +54,11 @@ func (b *Bot) analyzeImage(ctx context.Context, imageMeta *state.ImageMeta, prom
 // AnalyzeImage implements tooluse.ImageAnalyzer: it re-analyzes a retained
 // image referenced by its Telegram file metadata under a model-authored
 // prompt and returns only the analysis text (usage is accounted internally,
-// exactly like the baseline path). The enabled guard is defense-in-depth —
-// the application layer only attaches the analyzer while image recognition
-// is enabled.
-func (b *Bot) AnalyzeImage(ctx context.Context, meta state.ImageMeta, prompt string) (string, error) {
-	if !b.imageRecognition.Enabled {
-		return "", errors.Join(ErrImageRecognition, errors.New("image recognition is disabled"))
-	}
-
-	recognition, err := b.analyzeImage(ctx, &meta, prompt)
+// exactly like the baseline path). The recognizer is the run's
+// image_recognizer setting; the tool runtime only offers the analysis while
+// the run has image recognition on.
+func (b *Bot) AnalyzeImage(ctx context.Context, meta state.ImageMeta, prompt, recognizer string) (string, error) {
+	recognition, err := b.analyzeImage(ctx, &meta, prompt, recognizer)
 	if err != nil {
 		return "", err
 	}

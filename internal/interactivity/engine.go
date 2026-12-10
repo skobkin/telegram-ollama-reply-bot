@@ -96,6 +96,9 @@ type PersonaSettings struct {
 	Gender        string
 	CharacterName string
 	TemplateBody  string
+	// ImageRecognitionEnabled is the snapshot's effective image recognition
+	// switch; the persona's image clause follows it.
+	ImageRecognitionEnabled bool
 }
 
 // DecisionInput is the domain input of one decision. Profile and

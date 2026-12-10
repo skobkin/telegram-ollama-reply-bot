@@ -51,18 +51,19 @@ const PollRequestTimeout = (longPollingTimeoutSeconds + 22) * time.Second
 // worth staying deaf for.
 const startupCallTimeout = 30 * time.Second
 
-// ImageRecognitionSettings carries the image-recognition switch and the
-// client-side download/processing bound into the bot.
+// ImageRecognitionSettings carries the client-side download/processing bound
+// into the bot. Whether images are described, and by which recognizer, is
+// each operation's setting (llmcontext.ImageRecognition).
 type ImageRecognitionSettings struct {
-	Enabled       bool
 	MaxImageBytes int64
 }
 
 // imageDescriber decouples the bot from the vision service so tests can fake
-// recognition. Analyze is the model-prompted re-recognition path.
+// recognition. Each call names the recognizer of the operation's settings.
+// Analyze is the model-prompted re-recognition path.
 type imageDescriber interface {
-	Describe(ctx context.Context, imageData []byte) (vision.Recognition, error)
-	Analyze(ctx context.Context, imageData []byte, prompt string) (vision.Recognition, error)
+	Describe(ctx context.Context, recognizer string, imageData []byte) (vision.Recognition, error)
+	Analyze(ctx context.Context, recognizer string, imageData []byte, prompt string) (vision.Recognition, error)
 }
 
 // AdminUI is the interactive admin interface hook. The adapter registers its
@@ -452,7 +453,7 @@ func (b *Bot) processMention(reqCtx *th.Context, message t.Message, resolved adm
 	b.runConversationTurn(
 		b.handlerContext(reqCtx),
 		message,
-		b.getMessageDataFromRequestContextOrCreate(reqCtx, message, true, resolved.Runtime.ProcessingTimeout),
+		b.getMessageDataFromRequestContextOrCreate(reqCtx, message, true, resolved),
 		resolved,
 		turnOptions{
 			trigger:        b.replyTriggerKind(message),

@@ -229,8 +229,8 @@ type ModelDiscovery interface {
 
 // ControllerOptions carries the optional wiring of the controller. Zero
 // values keep every new feature inert: no discovery providers means
-// manual-entry-only pickers, HideImageModel unset keeps the image model
-// editable.
+// manual-entry-only pickers, an empty ImageRecognitionEndpoint names the
+// main connector.
 type ControllerOptions struct {
 	// ChatModels serves the generation and summarize model pickers (the
 	// backend that serves both features).
@@ -248,10 +248,10 @@ type ControllerOptions struct {
 	// EnvModelDefaults maps a model field to the model its environment route
 	// resolves to, so screens can name what an unset value means.
 	EnvModelDefaults map[string]string
-	// HideImageModel hides the image_recognition_model setting while the
-	// active image recognizer takes no model selection (MiniMax). Hiding is
-	// render-time only: a stored global value stays untouched.
-	HideImageModel bool
+	// ImageRecognitionEndpoint names where the OpenAI-compatible recognizer
+	// connects, for the Images status line ("dedicated endpoint"). Empty
+	// means the main connector.
+	ImageRecognitionEndpoint string
 	// HideWebSearch hides the web search settings (permission and providers)
 	// while no search provider has an API key in the environment: they can
 	// only narrow an existing capability, so offering them would be
@@ -342,11 +342,11 @@ func WithPrivacyModeCheck(blocks func(context.Context) bool) ControllerOption {
 	}
 }
 
-// WithHiddenImageModel hides the image-recognition model setting (a
-// model-free recognizer is active).
-func WithHiddenImageModel() ControllerOption {
+// WithImageRecognitionEndpoint names where the OpenAI-compatible recognizer
+// connects, shown on the Images status line.
+func WithImageRecognitionEndpoint(endpoint string) ControllerOption {
 	return func(o *ControllerOptions) {
-		o.HideImageModel = true
+		o.ImageRecognitionEndpoint = endpoint
 	}
 }
 

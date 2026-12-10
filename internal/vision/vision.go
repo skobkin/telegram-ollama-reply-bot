@@ -66,40 +66,72 @@ type Recognizer interface {
 }
 
 // Service renders the operator-managed image-recognition prompt and dispatches
-// to the configured Recognizer.
+// to a Recognizer. It holds every recognizer available in this deployment;
+// each call names the one its settings snapshot selected (image_recognizer).
 type Service struct {
-	recognizer    Recognizer
+	recognizers   map[string]Recognizer
 	prompts       llm.PromptRenderer
 	maxImageBytes int64
 	logger        *slog.Logger
 }
 
-// NewService builds a vision service. maxImageBytes is the client-side bound
-// on accepted image data — this bot's own conservative choice, not a
-// provider-documented limit. A non-positive bound disables the check
-// (production wiring always passes the configured value).
-func NewService(recognizer Recognizer, prompts llm.PromptRenderer, maxImageBytes int64, logger *slog.Logger) *Service {
+// NewService builds a vision service over the available recognizers, keyed
+// by Name. maxImageBytes is the client-side bound on accepted image data —
+// this bot's own conservative choice, not a provider-documented limit. A
+// non-positive bound disables the check (production wiring always passes
+// the configured value).
+func NewService(recognizers []Recognizer, prompts llm.PromptRenderer, maxImageBytes int64, logger *slog.Logger) *Service {
+	byName := make(map[string]Recognizer, len(recognizers))
+	for _, r := range recognizers {
+		byName[r.Name()] = r
+	}
+
 	return &Service{
-		recognizer:    recognizer,
+		recognizers:   byName,
 		prompts:       prompts,
 		maxImageBytes: maxImageBytes,
 		logger:        logger,
 	}
 }
 
-// Name returns the active recognizer's name.
-func (s *Service) Name() string { return s.recognizer.Name() }
+// Has reports whether the named recognizer is available.
+func (s *Service) Has(name string) bool {
+	_, ok := s.recognizers[name]
 
-// RequiresModel reports whether the active recognizer needs an LLM feature
-// model.
-func (s *Service) RequiresModel() bool { return s.recognizer.RequiresModel() }
+	return ok
+}
+
+// RequiresModel reports whether the named recognizer needs an LLM feature
+// model; false when it is not available.
+func (s *Service) RequiresModel(name string) bool {
+	r, ok := s.recognizers[name]
+
+	return ok && r.RequiresModel()
+}
+
+// recognizer returns the named recognizer, or ErrRecognizerUnavailable: a
+// selection that is not available never falls back to another recognizer,
+// so images only reach the service the admin picked.
+func (s *Service) recognizer(name string) (Recognizer, error) {
+	r, ok := s.recognizers[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is not available", ErrRecognizerUnavailable, name)
+	}
+
+	return r, nil
+}
 
 // Describe validates the image data, renders the image-recognition prompt,
-// and returns the recognizer's description.
-func (s *Service) Describe(ctx context.Context, imageData []byte) (Recognition, error) {
+// and returns the named recognizer's description.
+func (s *Service) Describe(ctx context.Context, recognizerName string, imageData []byte) (Recognition, error) {
 	logger := logging.FromContext(ctx, s.logger)
 
-	mime, err := s.validateImage(logger, imageData)
+	recognizer, err := s.recognizer(recognizerName)
+	if err != nil {
+		return Recognition{}, err
+	}
+
+	mime, err := s.validateImage(logger, recognizer, imageData)
 	if err != nil {
 		return Recognition{}, err
 	}
@@ -115,35 +147,40 @@ func (s *Service) Describe(ctx context.Context, imageData []byte) (Recognition, 
 		return Recognition{}, llm.ErrTemplateProcessing
 	}
 
-	return s.dispatch(ctx, logger, imageData, mime, prompt)
+	return s.dispatch(ctx, logger, recognizer, imageData, mime, prompt)
 }
 
 // Analyze describes the image under an explicit caller-supplied prompt —
 // the model-authored re-recognition path. The same bounds and MIME checks as
 // Describe apply, but the operator-managed template is not rendered. A blank
 // prompt is rejected without any recognizer call.
-func (s *Service) Analyze(ctx context.Context, imageData []byte, prompt string) (Recognition, error) {
+func (s *Service) Analyze(ctx context.Context, recognizerName string, imageData []byte, prompt string) (Recognition, error) {
 	logger := logging.FromContext(ctx, s.logger)
 
 	if strings.TrimSpace(prompt) == "" {
 		return Recognition{}, ErrPromptEmpty
 	}
 
-	mime, err := s.validateImage(logger, imageData)
+	recognizer, err := s.recognizer(recognizerName)
 	if err != nil {
 		return Recognition{}, err
 	}
 
-	return s.dispatch(ctx, logger, imageData, mime, prompt)
+	mime, err := s.validateImage(logger, recognizer, imageData)
+	if err != nil {
+		return Recognition{}, err
+	}
+
+	return s.dispatch(ctx, logger, recognizer, imageData, mime, prompt)
 }
 
 // validateImage enforces the client-side size bound and detects and checks
 // the image's MIME type against the recognizer's capabilities.
-func (s *Service) validateImage(logger *slog.Logger, imageData []byte) (string, error) {
+func (s *Service) validateImage(logger *slog.Logger, recognizer Recognizer, imageData []byte) (string, error) {
 	if s.maxImageBytes > 0 && int64(len(imageData)) > s.maxImageBytes {
 		logger.Warn(
 			"image exceeds size bound",
-			"recognizer", s.recognizer.Name(),
+			"recognizer", recognizer.Name(),
 			"image_bytes", len(imageData),
 			"max_image_bytes", s.maxImageBytes,
 		)
@@ -156,8 +193,8 @@ func (s *Service) validateImage(logger *slog.Logger, imageData []byte) (string, 
 		return "", err
 	}
 
-	if !s.recognizer.Supports(mime) {
-		return "", fmt.Errorf("%w: %s is not supported by recognizer %s", ErrUnsupportedImageType, mime, s.recognizer.Name())
+	if !recognizer.Supports(mime) {
+		return "", fmt.Errorf("%w: %s is not supported by recognizer %s", ErrUnsupportedImageType, mime, recognizer.Name())
 	}
 
 	return mime, nil
@@ -165,15 +202,15 @@ func (s *Service) validateImage(logger *slog.Logger, imageData []byte) (string, 
 
 // dispatch hands the validated image and prompt to the recognizer and emits
 // the redacted debug log.
-func (s *Service) dispatch(ctx context.Context, logger *slog.Logger, imageData []byte, mime, prompt string) (Recognition, error) {
-	recognition, err := s.recognizer.Recognize(ctx, Image{Data: imageData, MIME: mime}, prompt)
+func (s *Service) dispatch(ctx context.Context, logger *slog.Logger, recognizer Recognizer, imageData []byte, mime, prompt string) (Recognition, error) {
+	recognition, err := recognizer.Recognize(ctx, Image{Data: imageData, MIME: mime}, prompt)
 	if err != nil {
 		return Recognition{}, err
 	}
 
 	logger.Debug(
 		"image recognized",
-		"recognizer", s.recognizer.Name(),
+		"recognizer", recognizer.Name(),
 		"mime", mime,
 		"image_bytes", len(imageData),
 		"description_length", len(recognition.Text),

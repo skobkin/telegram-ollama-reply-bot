@@ -180,33 +180,6 @@ func TestLoadReadsSearchProviderKeys(t *testing.T) {
 	}
 }
 
-func TestLoadImageRecognitionEnabledDefaultsToTrue(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-
-	if !cfg.LLM.ImageRecognitionEnabled {
-		t.Fatalf("expected image recognition to be enabled by default")
-	}
-}
-
-func TestLoadImageRecognitionEnabledCanBeDisabled(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
-	t.Setenv("LLM__IMAGE_RECOGNITION_ENABLED", "false")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-
-	if cfg.LLM.ImageRecognitionEnabled {
-		t.Fatalf("expected image recognition to be disabled")
-	}
-}
-
 func TestLoadDMAdminsOnlyDefaultsToFalse(t *testing.T) {
 	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
@@ -974,9 +947,6 @@ func TestLoadImageRecognitionDefaults(t *testing.T) {
 	}
 
 	ir := cfg.LLM.ImageRecognition
-	if ir.Recognizer != ImageRecognizerOpenAICompat {
-		t.Fatalf("unexpected default recognizer: %q", ir.Recognizer)
-	}
 	if ir.MaxImageBytes != 10<<20 {
 		t.Fatalf("unexpected default max image bytes: %d", ir.MaxImageBytes)
 	}
@@ -989,15 +959,11 @@ func TestLoadImageRecognitionDefaults(t *testing.T) {
 	if ir.OpenAICompat.BaseURL != "" || ir.OpenAICompat.APIToken != "" {
 		t.Fatalf("expected empty separate openai connection by default, got %+v", ir.OpenAICompat)
 	}
-	if !cfg.LLM.ImageRecognitionEnabled {
-		t.Fatalf("image recognition must stay enabled by default")
-	}
 }
 
 func TestLoadImageRecognitionExplicitConfig(t *testing.T) {
 	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
-	t.Setenv("LLM__IMAGE_RECOGNITION__RECOGNIZER", "minimax_vlm")
 	t.Setenv("LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY", "mm-key")
 	t.Setenv("LLM__IMAGE_RECOGNITION__MINIMAX_VLM__BASE_URL", "https://api.minimaxi.com")
 	t.Setenv("LLM__IMAGE_RECOGNITION__MINIMAX_VLM__TIMEOUT", "45s")
@@ -1011,9 +977,6 @@ func TestLoadImageRecognitionExplicitConfig(t *testing.T) {
 	}
 
 	ir := cfg.LLM.ImageRecognition
-	if ir.Recognizer != ImageRecognizerMiniMaxVLM {
-		t.Fatalf("unexpected recognizer: %q", ir.Recognizer)
-	}
 	if ir.MaxImageBytes != 2048 {
 		t.Fatalf("unexpected max image bytes: %d", ir.MaxImageBytes)
 	}
@@ -1031,49 +994,19 @@ func TestLoadImageRecognitionExplicitConfig(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsUnknownImageRecognizer(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
-	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
-	t.Setenv("LLM__IMAGE_RECOGNITION__RECOGNIZER", "google_vision")
-
-	_, err := Load()
-	if err == nil {
-		t.Fatalf("expected load to fail for unknown recognizer")
-	}
-	if !strings.Contains(err.Error(), "LLM__IMAGE_RECOGNITION__RECOGNIZER") {
-		t.Fatalf("expected error to name the env var, got %q", err.Error())
-	}
-}
-
-func TestLoadRequiresMiniMaxKeyWhenSelected(t *testing.T) {
+// Without a MiniMax key the boot goes on: MiniMax is then unavailable in the
+// admin menu, and a stored MiniMax selection turns recognition off.
+func TestLoadAcceptsNoMiniMaxKey(t *testing.T) {
 	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", "conversational-token")
-	t.Setenv("LLM__IMAGE_RECOGNITION__RECOGNIZER", "minimax_vlm")
-
-	_, err := Load()
-	if err == nil {
-		t.Fatalf("expected load to fail without a minimax key")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY") ||
-		!strings.Contains(msg, "LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN") {
-		t.Fatalf("expected error to name both variables (no silent inheritance), got %q", msg)
-	}
-}
-
-func TestLoadMiniMaxWithoutKeyOKWhenDisabled(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
-	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
-	t.Setenv("LLM__IMAGE_RECOGNITION_ENABLED", "false")
-	t.Setenv("LLM__IMAGE_RECOGNITION__RECOGNIZER", "minimax_vlm")
 
 	cfg, err := Load()
 	if err != nil {
-		t.Fatalf("disabled recognition must not require a minimax key: %v", err)
+		t.Fatalf("a missing minimax key must not fail the boot: %v", err)
 	}
-	if cfg.LLM.ImageRecognitionEnabled {
-		t.Fatalf("expected recognition disabled")
+	if cfg.LLM.ImageRecognition.MiniMaxVLM.APIKey != "" {
+		t.Fatal("the minimax key is never inherited from the conversational token")
 	}
 }
 

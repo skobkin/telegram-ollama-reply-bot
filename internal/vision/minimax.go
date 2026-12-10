@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/support/httpclient"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
@@ -106,7 +106,7 @@ func NewMiniMaxRecognizer(baseURL string, apiKey string, timeout time.Duration, 
 	}, nil
 }
 
-func (r *MiniMaxRecognizer) Name() string { return config.ImageRecognizerMiniMaxVLM }
+func (r *MiniMaxRecognizer) Name() string { return adminconfig.RecognizerMiniMaxVLM }
 
 // ValidateAuth probes the configured API key with a minimal recognition call
 // carrying a 1x1 PNG. Only ErrRecognizerAuth (provider status 1004) proves

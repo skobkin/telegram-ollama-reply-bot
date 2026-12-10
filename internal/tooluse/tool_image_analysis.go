@@ -206,11 +206,27 @@ func (r *Runtime) listRecentImages(_ context.Context, callCtx CallContext, args 
 	return result, nil
 }
 
+// imageRecognitionOn reports whether the call's run has image recognition
+// on: no run means no snapshot, so the image tools stay off.
+func imageRecognitionOn(call CallContext) bool {
+	return call.run != nil && call.run.imageRecognitionEnabled
+}
+
+// imageRecognitionPresentation shows the image tools only to runs with
+// image recognition on.
+func imageRecognitionPresentation(call CallContext, p Presentation) (Presentation, bool) {
+	return p, imageRecognitionOn(call)
+}
+
 // analyzeImage re-analyzes a retained image under the model's own prompt via
 // the attached ImageAnalyzer. Resolution accepts only scope-validated
 // message identities; file IDs, URLs, and paths are never accepted from the
 // model. Each invocation performs exactly one recognition request.
 func (r *Runtime) analyzeImage(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
+	if !imageRecognitionOn(callCtx) {
+		return ErrorResult(NewToolError("tool_unavailable", ErrorUnavailable, "Image recognition is off for this turn.", false, "")), nil
+	}
+
 	var payload struct {
 		MessageID int    `json:"message_id"`
 		Prompt    string `json:"prompt"`
@@ -242,7 +258,7 @@ func (r *Runtime) analyzeImage(ctx context.Context, callCtx CallContext, args js
 		return result, nil
 	}
 
-	rawAnalysis, err := r.imageAnalyzer.AnalyzeImage(ctx, *meta, prompt)
+	rawAnalysis, err := r.imageAnalyzer.AnalyzeImage(ctx, *meta, prompt, callCtx.run.runtime.ImageRecognizer)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ErrorResult(ClassifyError(err, false)), nil

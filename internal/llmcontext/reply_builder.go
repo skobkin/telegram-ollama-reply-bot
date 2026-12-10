@@ -21,7 +21,18 @@ const (
 	TriggerProactive TriggerKind = "proactive"
 )
 
-type HydrateFunc func(context.Context, []state.Message) []state.Message
+type HydrateFunc func(context.Context, []state.Message, ImageRecognition) []state.Message
+
+// ImageRecognition is one operation's image recognition setting, from its
+// settings snapshot: whether images are described, and by which recognizer.
+//
+// REBASE(#231): the hydrate closure gets the image recognition setting of
+// the operation's snapshot. Keep passing it when history reads gain a
+// context and typed errors. Remove this note after the rebase.
+type ImageRecognition struct {
+	Enabled    bool
+	Recognizer string
+}
 
 type ReplyInput struct {
 	Chat           ChatContext
@@ -37,6 +48,8 @@ type ReplyInput struct {
 	// Window bounds the history of this operation, from its settings
 	// snapshot.
 	Window Window
+	// Images is the operation's image recognition setting.
+	Images ImageRecognition
 }
 
 // Window bounds the history one operation forwards to a model. It comes
@@ -99,8 +112,8 @@ func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc) *Repl
 func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) llm.ChatReplyContext {
 	snapshot := b.history.Snapshot(input.Scope)
 	metadata := retainedMetadata(snapshot.Messages)
-	history := b.hydrate(ctx, boundedMessages(snapshot, input.Window))
-	current := hydrateOne(ctx, input.CurrentMessage, b.hydrate)
+	history := b.hydrate(ctx, boundedMessages(snapshot, input.Window), input.Images)
+	current := hydrateOne(ctx, input.CurrentMessage, input.Images, b.hydrate)
 
 	result := llm.ChatReplyContext{
 		SystemHint:      renderSystemHint(input),
@@ -117,10 +130,11 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 // conversation: the reply window's bounding and hydration, without a system
 // hint or a current-message slot — a proactive decision carries its target
 // separately and excludes it by message ID — then capped to the newest limit
-// messages (0 means no cap). The second value is the committed summary of
-// the trimmed prefix ("" when the full history is present). Messages between
-// that summary and a cap below the window are not shown to the decision.
-func (b *ReplyBuilder) DecisionHistory(ctx context.Context, scope state.ConversationScope, window Window, limit int) ([]state.Message, string) {
+// messages (0 means no cap), hydrated with the operation's image setting.
+// The second value is the committed summary of the trimmed prefix ("" when
+// the full history is present). Messages between that summary and a cap
+// below the window are not shown to the decision.
+func (b *ReplyBuilder) DecisionHistory(ctx context.Context, scope state.ConversationScope, window Window, limit int, images ImageRecognition) ([]state.Message, string) {
 	snapshot := b.history.Snapshot(scope)
 	messages := boundedMessages(snapshot, window)
 	if limit > 0 && len(messages) > limit {
@@ -128,7 +142,7 @@ func (b *ReplyBuilder) DecisionHistory(ctx context.Context, scope state.Conversa
 		messages = messages[len(messages)-limit:]
 	}
 
-	return b.hydrate(ctx, messages), snapshot.EarlierSummary
+	return b.hydrate(ctx, messages, images), snapshot.EarlierSummary
 }
 
 // boundedMessages applies a window to one store snapshot: from the summary
@@ -174,8 +188,8 @@ func RenderMessagesPlainText(messages []state.Message) string {
 	return sb.String()
 }
 
-func hydrateOne(ctx context.Context, msg state.Message, hydrate HydrateFunc) state.Message {
-	hydrated := hydrate(ctx, []state.Message{msg})
+func hydrateOne(ctx context.Context, msg state.Message, images ImageRecognition, hydrate HydrateFunc) state.Message {
+	hydrated := hydrate(ctx, []state.Message{msg}, images)
 	if len(hydrated) == 0 {
 		return msg
 	}

@@ -76,6 +76,7 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 				builder: b.replyCtx,
 				window:  llmcontext.WindowFor(resolved.Runtime.HistoryWindow, resolved.Runtime.HistorySummaryThreshold),
 				limit:   resolved.Runtime.DecisionHistoryLimit,
+				images:  imageRecognitionOf(resolved),
 			},
 			InputBudgetBytes: resolved.Runtime.DecisionInputBudgetBytes,
 			Timeout:          resolved.Runtime.DecisionTimeout,
@@ -257,10 +258,11 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 		return
 	}
 	capturedPersona := llm.CapturedPersona{
-		TemplateBody:  templateBody,
-		Language:      resolved.Language,
-		Gender:        resolved.Gender,
-		CharacterName: resolved.CharacterName,
+		TemplateBody:            templateBody,
+		Language:                resolved.Language,
+		Gender:                  resolved.Gender,
+		CharacterName:           resolved.CharacterName,
+		ImageRecognitionEnabled: resolved.ImageRecognitionEnabled,
 	}
 
 	// Target preparation is the engine's boundary, not the bot's: it may
@@ -278,7 +280,7 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 			// engine excludes it from the history snapshot by chat and
 			// message ID.
 			prepared := b.tgUserMessageToMessageData(message, true)
-			b.ensureMessageImageDescription(taskCtx, &prepared)
+			b.ensureMessageImageDescription(taskCtx, &prepared, imageRecognitionOf(resolved))
 			target = prepared
 		})
 
@@ -299,10 +301,11 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 		// the same character even if settings change while the decision
 		// request is in flight.
 		Persona: interactivity.PersonaSettings{
-			Language:      resolved.Language,
-			Gender:        resolved.Gender,
-			CharacterName: resolved.CharacterName,
-			TemplateBody:  templateBody,
+			Language:                resolved.Language,
+			Gender:                  resolved.Gender,
+			CharacterName:           resolved.CharacterName,
+			TemplateBody:            templateBody,
+			ImageRecognitionEnabled: resolved.ImageRecognitionEnabled,
 		},
 	})
 	if decideErr != nil {
@@ -473,10 +476,11 @@ type botDecisionHistory struct {
 	builder *llmcontext.ReplyBuilder
 	window  llmcontext.Window
 	limit   int
+	images  llmcontext.ImageRecognition
 }
 
 func (h botDecisionHistory) DecisionHistory(ctx context.Context, scope state.ConversationScope) (interactivity.HistorySnapshot, error) {
-	messages, earlierSummary := h.builder.DecisionHistory(ctx, scope, h.window, h.limit)
+	messages, earlierSummary := h.builder.DecisionHistory(ctx, scope, h.window, h.limit, h.images)
 
 	return interactivity.HistorySnapshot{Messages: messages, EarlierSummary: earlierSummary}, nil
 }

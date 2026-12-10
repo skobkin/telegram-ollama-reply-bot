@@ -49,6 +49,11 @@ type TurnConfig struct {
 	// operation. Empty means none is selected and generate_image stays
 	// unavailable: there is no environment fallback for it.
 	ImageGenerationModel string
+	// ImageRecognitionEnabled is the effective image recognition switch for
+	// this operation: on only while the chat allows it and the selected
+	// recognizer (Runtime.ImageRecognizer) is available. Fail-closed like
+	// WebSearchEnabled: the zero value hides and rejects the image tools.
+	ImageRecognitionEnabled bool
 	// Runtime is the operation's runtime settings snapshot. Nil means the
 	// defaults: a caller that forgets to set it gets the documented
 	// behavior, never a zero limit.

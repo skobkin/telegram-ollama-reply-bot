@@ -102,10 +102,11 @@ func (s decisionPersonaSource) DecisionPersona(ctx context.Context, chatID int64
 	}
 
 	return s.prompts.RenderCapturedChatSystemPrompt(ctx, llm.CapturedPersona{
-		TemplateBody:  settings.TemplateBody,
-		Language:      settings.Language,
-		Gender:        settings.Gender,
-		CharacterName: settings.CharacterName,
+		TemplateBody:            settings.TemplateBody,
+		Language:                settings.Language,
+		Gender:                  settings.Gender,
+		CharacterName:           settings.CharacterName,
+		ImageRecognitionEnabled: settings.ImageRecognitionEnabled,
 	}, chatID, generationModel, "", decisionPersonaToolPolicy)
 }
 
@@ -187,12 +188,12 @@ type authValidator interface {
 	ValidateAuth(ctx context.Context) error
 }
 
-// verifyRecognizerAuth validates the active image recognizer's credentials
-// when it implements authValidator. A rejected key (ErrRecognizerAuth) is a
-// definitive misconfiguration and returns an error to abort the boot; any
-// other probe failure is transient (the probe call itself may fail for
-// reasons unrelated to the key) and only logs — recognition may still work
-// at runtime.
+// verifyRecognizerAuth validates an image recognizer's credentials when it
+// implements authValidator. A rejected key (ErrRecognizerAuth) is a
+// definitive misconfiguration and returns an error, which turns that
+// recognizer off; any other probe failure is transient (the probe call
+// itself may fail for reasons unrelated to the key) and only logs —
+// recognition may still work at runtime.
 func verifyRecognizerAuth(ctx context.Context, recognizer vision.Recognizer, logger *slog.Logger) error {
 	validator, ok := recognizer.(authValidator)
 	if !ok {
@@ -248,28 +249,6 @@ func verifySearcherAuth(ctx context.Context, searcher search.Searcher, logger *s
 
 // pollingMonitorInterval is how often a stuck Telegram poll is looked for.
 const pollingMonitorInterval = time.Minute
-
-// imageModelLogValue returns the value logged as image_model: the configured
-// model on an OpenAI-compatible route, or an empty string when the active
-// recognizer does not use one (the recognizer name is logged separately).
-func imageModelLogValue(cfg *config.Config) string {
-	if !cfg.LLM.ImageRecognitionEnabled || cfg.LLM.ImageRecognition.Recognizer != config.ImageRecognizerOpenAICompat {
-		return ""
-	}
-
-	return cfg.LLM.Features.ImageRecognition.Model
-}
-
-// attachImageTools wires the model-prompted image analysis tools onto the
-// runtime only while image recognition is enabled; while disabled the tools
-// are absent from the registry and never advertised to the model.
-func attachImageTools(tools *tooluse.Runtime, analyzer tooluse.ImageAnalyzer, enabled bool) {
-	if !enabled {
-		return
-	}
-
-	tools.AttachImageAnalyzer(analyzer)
-}
 
 func Run(ctx context.Context) (runErr error) {
 	// Bootstrap scrubbing: a failed config.Load returns before the full
@@ -334,8 +313,7 @@ func Run(ctx context.Context) (runErr error) {
 		"backend", config.LLMBackendOpenAICompat,
 		"chat_model", cfg.LLM.Features.Chat.Model,
 		"summarize_model", cfg.LLM.Features.Summarize.Model,
-		"image_model", imageModelLogValue(cfg),
-		"image_recognizer", cfg.LLM.ImageRecognition.Recognizer,
+		"image_model", cfg.LLM.Features.ImageRecognition.Model,
 	)
 	transport.LogNetworkRouting(logger, cfg)
 
@@ -401,7 +379,7 @@ func Run(ctx context.Context) (runErr error) {
 		adminconfig.PromptFeatureImageRecognition: llm.DefaultImageRecognitionPromptTemplate,
 	}, llm.ValidatePromptTemplate)
 
-	prompts := llm.NewAdminPromptRenderer(adminService, cfg.LLM.ImageRecognitionEnabled, botUser.Username)
+	prompts := llm.NewAdminPromptRenderer(adminService, botUser.Username)
 
 	resolver := modelResolver{admin: adminService}
 
@@ -430,32 +408,18 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	// Image-recognition wiring: the recognizer is selected by configuration.
-	// The OpenAI-compatible route either shares the conversational service or
-	// gets a separately configured one; the MiniMax VLM route is model-free.
-	// Construction errors (missing key, bad URL) refuse the boot with
-	// config-path-naming errors, mirroring llm.NewService.
+	// Image-recognition wiring: every recognizer this deployment can serve is
+	// built, and each operation uses the one its settings select
+	// (image_recognizer). The OpenAI-compatible recognizer either shares the
+	// conversational service or gets a dedicated endpoint; MiniMax VLM is
+	// model-free and needs its API key. Construction errors (bad URL) refuse
+	// the boot with config-path-naming errors, mirroring llm.NewService; a
+	// MiniMax key its probe rejects only turns MiniMax off.
 	var imageLLM *llm.Service
 
-	var recognizer vision.Recognizer
-
-	switch {
-	case cfg.LLM.ImageRecognition.Recognizer == config.ImageRecognizerMiniMaxVLM && cfg.LLM.ImageRecognitionEnabled:
-		minimaxRecognizer, err := vision.NewMiniMaxRecognizer(
-			cfg.LLM.ImageRecognition.MiniMaxVLM.BaseURL,
-			cfg.LLM.ImageRecognition.MiniMaxVLM.APIKey,
-			cfg.LLM.ImageRecognition.MiniMaxVLM.Timeout,
-			logManager.Logger("vision/minimax"),
-		)
-		if err != nil {
-			logger.Error("failed to initialize minimax vlm recognizer", "error", err)
-			sentry.CaptureException(err)
-
-			return err
-		}
-
-		recognizer = minimaxRecognizer
-	case cfg.LLM.ImageRecognition.OpenAICompat.BaseURL != "":
+	imageEndpoint := ""
+	compatRecognizer := vision.NewOpenAIRecognizer(llmc, resolver)
+	if cfg.LLM.ImageRecognition.OpenAICompat.BaseURL != "" {
 		imageCfg := cfg.LLM
 		imageCfg.Backends.OpenAICompat = config.OpenAICompatBackendConfig{
 			BaseURL:  cfg.LLM.ImageRecognition.OpenAICompat.BaseURL,
@@ -470,25 +434,56 @@ func Run(ctx context.Context) (runErr error) {
 			return err
 		}
 
-		recognizer = vision.NewOpenAIRecognizer(imageLLM, resolver)
-	default:
-		recognizer = vision.NewOpenAIRecognizer(llmc, resolver)
+		compatRecognizer = vision.NewOpenAIRecognizer(imageLLM, resolver)
+		imageEndpoint = "dedicated endpoint"
 	}
 
+	var minimaxRecognizer vision.Recognizer
+	if cfg.LLM.ImageRecognition.MiniMaxVLM.APIKey != "" {
+		minimax, err := vision.NewMiniMaxRecognizer(
+			cfg.LLM.ImageRecognition.MiniMaxVLM.BaseURL,
+			cfg.LLM.ImageRecognition.MiniMaxVLM.APIKey,
+			cfg.LLM.ImageRecognition.MiniMaxVLM.Timeout,
+			logManager.Logger("vision/minimax"),
+		)
+		if err != nil {
+			logger.Error("failed to initialize minimax vlm recognizer", "error", err)
+			sentry.CaptureException(err)
+
+			return err
+		}
+
+		minimaxRecognizer = minimax
+	}
+
+	// The MiniMax key is only exercised by its probe here: the model listing
+	// below already validates the chat/image LLM tokens.
+	recognizers := newRecognizerSet(ctx, compatRecognizer, minimaxRecognizer, logger)
+	adminService.SetRecognizerAvailability(recognizers.has)
+
 	visionService := vision.NewService(
-		recognizer,
+		recognizers.available,
 		prompts,
 		cfg.LLM.ImageRecognition.MaxImageBytes,
 		logManager.Logger("vision"),
 	)
 
+	// The global settings at boot: the startup checks below look at what is
+	// selected now; every operation later reads its own snapshot.
+	bootConfig, err := adminService.ResolveChatConfig(ctx, 0)
+	if err != nil {
+		logger.Warn("cannot read the settings for the startup checks, using defaults", "error", err)
+		bootConfig = adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}
+	}
+	recognizers.warnIfUnavailable(bootConfig.Runtime, logger)
+
 	logger.Debug("checking models availability")
 
-	// The image-recognition model is only checked when the active recognizer
-	// routes through one (a disabled feature or the model-free MiniMax route
-	// must not require an unused image LLM model), and it is checked against
-	// the connection that will actually serve it.
-	imageModelCheck := cfg.LLM.ImageRecognitionEnabled && visionService.RequiresModel()
+	// The image-recognition model is only checked while global recognition
+	// is on with a recognizer that routes through one (the model-free
+	// MiniMax route must not require an unused image LLM model), and it is
+	// checked against the connection that will actually serve it.
+	imageModelCheck := bootConfig.ImageRecognitionEnabled && visionService.RequiresModel(bootConfig.Runtime.ImageRecognizer)
 
 	hasAll, searchResult := verifyStartupModels(ctx, llmc, imageLLM, imageModelCheck)
 	if !hasAll {
@@ -499,16 +494,6 @@ func Run(ctx context.Context) (runErr error) {
 	}
 
 	logger.Info("all required models are available")
-
-	// Credential probes for the services without a cheaper existing check:
-	// the model listing above already validates the chat/image LLM tokens,
-	// and the MiniMax VLM key is only exercised here.
-	if err := verifyRecognizerAuth(ctx, recognizer, logger); err != nil {
-		logger.Error("image recognizer rejected credentials", "error", err)
-		sentry.CaptureException(err)
-
-		return err
-	}
 
 	// The fetch limits and extractor order are runtime settings applied per
 	// request; only the deny lists are fixed here.
@@ -538,12 +523,7 @@ func Run(ctx context.Context) (runErr error) {
 	// rejects its key, remove the key.
 	searchRouter := search.NewRouter(cfg.Providers, httpclient.New(), logManager.Logger("content/search"))
 	searchSource, searchOpts := searchWiring(searchRouter)
-	bootRuntime, err := adminService.ResolveRuntime(ctx)
-	if err != nil {
-		logger.Warn("cannot read runtime settings for the search probe, using defaults", "error", err)
-		bootRuntime = adminconfig.DefaultRuntimeSettings()
-	}
-	if err := verifySearcherAuth(ctx, searchRouter.For(bootRuntime.SearchProviders), logger); err != nil {
+	if err := verifySearcherAuth(ctx, searchRouter.For(bootConfig.Runtime.SearchProviders), logger); err != nil {
 		logger.Error("search provider rejected credentials", "error", err)
 		sentry.CaptureException(err)
 
@@ -672,7 +652,6 @@ func Run(ctx context.Context) (runErr error) {
 		tools,
 		logManager.Logger("telegram/bot"),
 		bot.ImageRecognitionSettings{
-			Enabled:       cfg.LLM.ImageRecognitionEnabled,
 			MaxImageBytes: cfg.LLM.ImageRecognition.MaxImageBytes,
 		},
 	)
@@ -690,7 +669,8 @@ func Run(ctx context.Context) (runErr error) {
 	// configured, the image generation connection when generation is on. Each
 	// list is narrowed to the models that may serve its feature. The image
 	// model setting is hidden while the model-free MiniMax recognizer is
-	// active.
+	// selected, and a recognizer this deployment cannot serve is shown as
+	// unavailable.
 	var controllerOpts []core.ControllerOption
 	imageDiscovery := imageLLM
 	if imageDiscovery == nil {
@@ -731,8 +711,9 @@ func Run(ctx context.Context) (runErr error) {
 	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
-	if cfg.LLM.ImageRecognitionEnabled && cfg.LLM.ImageRecognition.Recognizer == config.ImageRecognizerMiniMaxVLM {
-		controllerOpts = append(controllerOpts, core.WithHiddenImageModel())
+	controllerOpts = append(controllerOpts, recognizers.controllerOptions()...)
+	if imageEndpoint != "" {
+		controllerOpts = append(controllerOpts, core.WithImageRecognitionEndpoint(imageEndpoint))
 	}
 	// Providers without an API key are shown as unavailable; with none at
 	// all, the web search settings would be no-ops and are hidden.
@@ -771,7 +752,9 @@ func Run(ctx context.Context) (runErr error) {
 		}
 	}
 
-	attachImageTools(tools, botService, cfg.LLM.ImageRecognitionEnabled)
+	// The image tools are offered per run, while the run's image recognition
+	// is on (the chat's switch with an available recognizer).
+	tools.AttachImageAnalyzer(botService)
 	// Confirmed non-text sends (polls, stickers, charts, ...) enter retained
 	// history through the bot, which also applies reactions that arrived
 	// while the message was still being sent.

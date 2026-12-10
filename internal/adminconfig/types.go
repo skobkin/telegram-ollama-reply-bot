@@ -402,8 +402,9 @@ type ResolvedChatConfig struct {
 	// chat override, else the global default.
 	DecisionInstructions string
 	// ImageRecognitionEnabled is the effective image recognition switch: the
-	// chat override, else the global default. Whether a recognizer is
-	// available is decided by the deployment, not here.
+	// chat override, else the global default, and off while the selected
+	// recognizer (Runtime.ImageRecognizer) is unavailable in this
+	// deployment.
 	ImageRecognitionEnabled bool
 	// Runtime is the global operational settings snapshot of this
 	// resolution; every chat sees the same values.

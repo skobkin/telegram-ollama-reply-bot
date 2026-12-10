@@ -34,6 +34,9 @@ type CapturedPersona struct {
 	Language      string
 	Gender        string
 	CharacterName string
+	// ImageRecognitionEnabled is the operation's effective image
+	// recognition switch: it decides the prompt's image clause.
+	ImageRecognitionEnabled bool
 }
 
 type StaticPromptRenderer struct {
@@ -49,9 +52,8 @@ type StaticPromptRenderer struct {
 }
 
 type AdminPromptRenderer struct {
-	config                  *adminconfig.Service
-	imageRecognitionEnabled bool
-	botUsername             string
+	config      *adminconfig.Service
+	botUsername string
 }
 
 // ChatPromptData is the data contract of chat system prompts. The renderers
@@ -115,8 +117,8 @@ func NewStaticPromptRenderer(imageRecognitionEnabled bool) (*StaticPromptRendere
 // is the bot's own Telegram handle from GetMe (without the leading @) and is
 // exposed to chat templates as {{.BotUsername}}; an empty value renders
 // templates with the handle clause omitted.
-func NewAdminPromptRenderer(config *adminconfig.Service, imageRecognitionEnabled bool, botUsername string) *AdminPromptRenderer {
-	return &AdminPromptRenderer{config: config, imageRecognitionEnabled: imageRecognitionEnabled, botUsername: botUsername}
+func NewAdminPromptRenderer(config *adminconfig.Service, botUsername string) *AdminPromptRenderer {
+	return &AdminPromptRenderer{config: config, botUsername: botUsername}
 }
 
 func (p *StaticPromptRenderer) RenderChatSystemPrompt(_ context.Context, _ PromptScope, model, compactContext, toolPolicy string) (string, error) {
@@ -168,24 +170,11 @@ func (p *AdminPromptRenderer) RenderChatSystemPrompt(ctx context.Context, scope 
 	}
 
 	return p.renderCapturedChat(ctx, CapturedPersona{
-		Language:      resolved.Language,
-		Gender:        resolved.Gender,
-		CharacterName: resolved.CharacterName,
+		Language:                resolved.Language,
+		Gender:                  resolved.Gender,
+		CharacterName:           resolved.CharacterName,
+		ImageRecognitionEnabled: resolved.ImageRecognitionEnabled,
 	}, scope.ChatID, model, compactContext, toolPolicy)
-}
-
-// RenderChatSystemPromptResolved renders the chat persona from explicit
-// settings values instead of a fresh chat-config resolve: decision contexts
-// pass their operation snapshot's fields, so the persona cannot drift from
-// the character the resulting action will use. Without a captured body the
-// prompt body still resolves through the ordinary per-chat path — the same
-// live-template behavior ordinary multi-iteration turns have.
-func (p *AdminPromptRenderer) RenderChatSystemPromptResolved(ctx context.Context, chatID int64, language, gender, characterName, model, compactContext, toolPolicy string) (string, error) {
-	return p.renderCapturedChat(ctx, CapturedPersona{
-		Language:      language,
-		Gender:        gender,
-		CharacterName: characterName,
-	}, chatID, model, compactContext, toolPolicy)
 }
 
 // RenderCapturedChatSystemPrompt renders the chat persona from the
@@ -230,7 +219,7 @@ func (p *AdminPromptRenderer) renderCapturedChat(ctx context.Context, persona Ca
 		Context:                 compactContext,
 		Gender:                  persona.Gender,
 		CharacterName:           persona.CharacterName,
-		ImageRecognitionEnabled: p.imageRecognitionEnabled,
+		ImageRecognitionEnabled: persona.ImageRecognitionEnabled,
 		ToolPolicy:              toolPolicy,
 		BotUsername:             p.botUsername,
 	})

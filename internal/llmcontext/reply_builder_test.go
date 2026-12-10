@@ -17,7 +17,7 @@ func TestReplyBuilderUsesSameTopicHistoryOnly(t *testing.T) {
 	t.Parallel()
 
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
 
@@ -80,7 +80,7 @@ func TestReplyBuilderRendersCompactHistoryAndHydratesImages(t *testing.T) {
 	t.Parallel()
 
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		result := make([]state.Message, len(messages))
 		copy(result, messages)
 		for i := range result {
@@ -171,7 +171,7 @@ func TestReplyBuilderUsesRecentLimitWithoutSummary(t *testing.T) {
 	t.Parallel()
 
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
 
@@ -206,7 +206,7 @@ func TestReplyBuilderUsesUnsummarizedTailWhenSummaryExists(t *testing.T) {
 	t.Parallel()
 
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
 
@@ -249,7 +249,7 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 	t.Parallel()
 
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
 
@@ -284,7 +284,7 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 
 	// Normal summary state is untouched: a tail within the bound forwards
 	// every unsummarized message, as before.
-	bounded := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	bounded := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
 	ctx = bounded.BuildReplyContext(context.Background(), ReplyInput{
@@ -306,7 +306,7 @@ func TestReplyBuilderKeepsFullHistoryWhenSummarizationDisabled(t *testing.T) {
 	t.Parallel()
 
 	stores := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message) []state.Message {
+	builder := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
 

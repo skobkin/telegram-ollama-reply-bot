@@ -10,6 +10,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
+	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/state/memory"
 	"telegram-ollama-reply-bot/internal/statistics"
@@ -87,7 +88,7 @@ func TestMaybeSummarizeHistoryDiscardsSummaryAfterReactionChange(t *testing.T) {
 	}
 
 	message := tg.Message{MessageID: 24, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	snapshot := store.Snapshot(scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
@@ -120,7 +121,7 @@ func TestMaybeSummarizeHistoryCommitsWithoutInterveningChange(t *testing.T) {
 	}
 
 	message := tg.Message{MessageID: 24, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	snapshot := store.Snapshot(scope)
 	if snapshot.EarlierSummary != "summary built from old reactions" || snapshot.SummaryMessageCount == 0 {
@@ -164,7 +165,7 @@ func TestMaybeSummarizeHistoryRebuildsClearedSummaryInBoundedChunks(t *testing.T
 	}
 
 	message := tg.Message{MessageID: 26, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	if len(summarizer.inputs) < 2 {
 		t.Fatalf("rebuild must be chunked into multiple bounded requests, got %d calls", len(summarizer.inputs))
@@ -211,7 +212,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	}
 
 	message := tg.Message{MessageID: 120, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
-	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	if len(summarizer.inputs) != 1 {
 		t.Fatalf("ordinary crossing must be one summarize request, got %d calls", len(summarizer.inputs))
@@ -228,7 +229,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	for i := 21; i < 27; i++ {
 		store.AppendMessage(scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
 	}
-	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime)
+	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	if len(summarizer.inputs) != 2 {
 		t.Fatalf("next ordinary crossing must also be one request, got %d calls total", len(summarizer.inputs))

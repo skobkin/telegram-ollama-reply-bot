@@ -52,7 +52,9 @@ type TelegramActionSender interface {
 // Results are ephemeral: the analyzer never touches the baseline description
 // cache or stored messages.
 type ImageAnalyzer interface {
-	AnalyzeImage(ctx context.Context, meta state.ImageMeta, prompt string) (string, error)
+	// AnalyzeImage analyzes one retained image with the named recognizer
+	// (the run's image_recognizer setting).
+	AnalyzeImage(ctx context.Context, meta state.ImageMeta, prompt, recognizer string) (string, error)
 }
 
 // BotIdentity is the verified identity of this bot, obtained from the
@@ -319,9 +321,9 @@ type MCPToolSource interface {
 }
 
 // AttachImageAnalyzer wires the bot's image analyzer and registers the image
-// discovery/analysis tools. It is a no-op when `a` is nil so the application
-// layer can gate it on the image-recognition enable flag; while detached the
-// tools are absent from the registry and never advertised to the model. Like
+// discovery/analysis tools. It is a no-op when `a` is nil. The tools are
+// offered only to runs with image recognition on (TurnConfig's effective
+// switch), and each analysis uses the run's recognizer. Like
 // AttachMCP, it runs after runtime construction because the bot is built
 // with the runtime as a dependency. Re-calling replaces the prior analyzer
 // and definitions.
@@ -337,6 +339,7 @@ func (r *Runtime) AttachImageAnalyzer(a ImageAnalyzer) {
 		InvocationPolicy: InvocationPolicyDiscretionary,
 		ResultCharBudget: listImagesResultCharBudget,
 		Visibility:       VisibilityStandard,
+		Resolve:          imageRecognitionPresentation,
 		Handler:          r.listRecentImages,
 	})
 	r.registry.Register(Definition{
@@ -346,6 +349,7 @@ func (r *Runtime) AttachImageAnalyzer(a ImageAnalyzer) {
 		InvocationPolicy: InvocationPolicyDiscretionaryPaid,
 		ResultCharBudget: analyzeImageResultCharBudget,
 		Visibility:       VisibilityStandard,
+		Resolve:          imageRecognitionPresentation,
 		Handler:          r.analyzeImage,
 	})
 }
@@ -444,13 +448,14 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 	// leaks across runs — even for concurrent runs in the same chat. The
 	// decision model is pinned from the turn's operation snapshot.
 	run := &runState{
-		systemOneModel:         req.TurnConfig.SystemOneModel,
-		webSearchEnabled:       req.TurnConfig.WebSearchEnabled,
-		urlFetchPolicy:         effectiveURLFetchPolicy(req.TurnConfig.URLFetchPolicy),
-		imageGenerationEnabled: req.TurnConfig.ImageGenerationEnabled,
-		imageGenerationModel:   req.TurnConfig.ImageGenerationModel,
-		proactive:              req.Proactive,
-		runtime:                req.TurnConfig.RuntimeOrDefault(),
+		systemOneModel:          req.TurnConfig.SystemOneModel,
+		webSearchEnabled:        req.TurnConfig.WebSearchEnabled,
+		urlFetchPolicy:          effectiveURLFetchPolicy(req.TurnConfig.URLFetchPolicy),
+		imageGenerationEnabled:  req.TurnConfig.ImageGenerationEnabled,
+		imageGenerationModel:    req.TurnConfig.ImageGenerationModel,
+		imageRecognitionEnabled: req.TurnConfig.ImageRecognitionEnabled,
+		proactive:               req.Proactive,
+		runtime:                 req.TurnConfig.RuntimeOrDefault(),
 	}
 
 	var (
