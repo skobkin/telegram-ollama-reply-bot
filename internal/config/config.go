@@ -435,19 +435,12 @@ type ImageGenerationConfig struct {
 	// Backend selects the implementation: "" (disabled) or "openai_compat".
 	Backend      string                            `koanf:"backend"`
 	OpenAICompat ImageGenerationOpenAICompatConfig `koanf:"openai_compat"`
-	// Timeout caps one generation request. The turn deadline (the
-	// processing timeout runtime setting) still applies on top; see the image
-	// generation spec for sizing guidance.
-	Timeout time.Duration `koanf:"timeout"`
 	// MaxImageBytes bounds the decoded image. The default is Telegram's
 	// sendPhoto limit ("10 MB"), read as the decimal 10,000,000 bytes so an
 	// accepted image can never sit just above the limit.
 	MaxImageBytes int64 `koanf:"max_image_bytes"`
-	// MaxConcurrent caps simultaneous generation requests across all chats.
-	MaxConcurrent int `koanf:"max_concurrent"`
-	// ChatCooldown spaces generation attempts per chat. Zero disables it.
-	// It is a spend budget, so it lives here and not in the database.
-	ChatCooldown time.Duration `koanf:"chat_cooldown"`
+	// The generation timeout, parallel limit and per-chat cooldown are
+	// runtime settings (admin menu, 🛠 Tools ▸ 🖼 Images).
 }
 
 // ImageGenerationOpenAICompatConfig is the OpenAI-compatible images endpoint.
@@ -502,31 +495,10 @@ func (c *Config) inheritImageGenerationConnector() error {
 // connection settings only while a backend is selected, so an unconfigured
 // feature never demands anything.
 func (c ImageGenerationConfig) Validate() error {
-	if c.Timeout <= 0 {
-		return fmt.Errorf(
-			"image_generation.timeout must be positive (env IMAGE_GENERATION__TIMEOUT), got %s",
-			c.Timeout,
-		)
-	}
-
 	if c.MaxImageBytes <= 0 {
 		return fmt.Errorf(
 			"image_generation.max_image_bytes must be positive (env IMAGE_GENERATION__MAX_IMAGE_BYTES), got %d",
 			c.MaxImageBytes,
-		)
-	}
-
-	if c.MaxConcurrent < 1 {
-		return fmt.Errorf(
-			"image_generation.max_concurrent must be at least 1 (env IMAGE_GENERATION__MAX_CONCURRENT), got %d",
-			c.MaxConcurrent,
-		)
-	}
-
-	if c.ChatCooldown < 0 {
-		return fmt.Errorf(
-			"image_generation.chat_cooldown must not be negative (env IMAGE_GENERATION__CHAT_COOLDOWN), got %s",
-			c.ChatCooldown,
 		)
 	}
 
@@ -731,10 +703,7 @@ func applyDefaults(k *koanf.Koanf) error {
 		"content.fetch.user_agent":                   DefaultContentUserAgent,
 		"content.extract.backends":                   "readability,trafilatura,domdistiller",
 		"systemone.max_response_bytes":               int64(4 << 20),
-		"image_generation.timeout":                   "60s",
 		"image_generation.max_image_bytes":           int64(10_000_000),
-		"image_generation.max_concurrent":            2,
-		"image_generation.chat_cooldown":             "60s",
 	}
 	for key, value := range defaults {
 		if err := k.Set(key, value); err != nil {

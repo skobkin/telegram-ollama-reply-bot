@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/imagegen"
@@ -65,9 +64,7 @@ func realImageService(t *testing.T, baseURL string) *imagegen.Service {
 	svc, err := imagegen.NewFromConfig(config.ImageGenerationConfig{
 		Backend:       config.ImageGenerationBackendOpenAICompat,
 		OpenAICompat:  config.ImageGenerationOpenAICompatConfig{BaseURL: baseURL, APIToken: "integration-token"},
-		Timeout:       time.Minute,
 		MaxImageBytes: 1 << 20,
-		MaxConcurrent: 2,
 	}, http.DefaultClient, nil)
 	if err != nil {
 		t.Fatalf("new image service: %v", err)
@@ -89,7 +86,7 @@ func TestGenerateImageEndToEndThroughTheOpenAICompatibleBackend(t *testing.T) {
 
 	stub := &stubLLM{responses: imageToolCallResponses(`{"prompt":"a cat in a hat","aspect":"landscape","caption":"Whiskers"}`)}
 	sender := &stubActionSender{message: &tg.Message{MessageID: 501}}
-	r := imageLoopRuntime(t, stub, realImageService(t, provider.server.URL+"/v1"), sender, time.Minute)
+	r := imageLoopRuntime(t, stub, realImageService(t, provider.server.URL+"/v1"), sender)
 
 	result, err := r.ReplyWithTools(t.Context(), imageLoopRequest(true, "MiniMax-H3-Image"))
 	if err != nil {
@@ -137,7 +134,7 @@ func TestGenerateImageEndToEndContentRejectionSendsNothing(t *testing.T) {
 
 	stub := &stubLLM{responses: imageToolCallResponses(`{"prompt":"something the provider refuses"}`)}
 	sender := &stubActionSender{message: &tg.Message{MessageID: 502}}
-	r := imageLoopRuntime(t, stub, realImageService(t, provider.server.URL+"/v1"), sender, time.Minute)
+	r := imageLoopRuntime(t, stub, realImageService(t, provider.server.URL+"/v1"), sender)
 
 	result, err := r.ReplyWithTools(t.Context(), imageLoopRequest(true, "MiniMax-H3-Image"))
 	if err != nil {
@@ -163,7 +160,7 @@ func TestGenerateImageEndToEndProviderOutageIsNotRetried(t *testing.T) {
 
 	stub := &stubLLM{responses: imageToolCallResponses(`{"prompt":"a cat"}`)}
 	sender := &stubActionSender{message: &tg.Message{MessageID: 503}}
-	r := imageLoopRuntime(t, stub, realImageService(t, provider.server.URL+"/v1"), sender, 0)
+	r := imageLoopRuntime(t, stub, realImageService(t, provider.server.URL+"/v1"), sender)
 
 	result, err := r.ReplyWithTools(t.Context(), imageLoopRequest(true, "MiniMax-H3-Image"))
 	if err != nil {

@@ -44,9 +44,10 @@ func NewFromConfig(cfg config.ImageGenerationConfig, client Doer, logger *slog.L
 		return nil, fmt.Errorf("%w: unknown backend %q", ErrMisconfigured, cfg.Backend)
 	}
 
+	// The generation timeout and parallel limit are runtime settings applied
+	// per request; the service only enforces the timeout's hard ceiling.
 	return NewService(backend, Options{
-		Timeout:       cfg.Timeout,
+		Timeout:       MaxTimeout,
 		MaxImageBytes: cfg.MaxImageBytes,
-		MaxConcurrent: cfg.MaxConcurrent,
 	}, logger), nil
 }

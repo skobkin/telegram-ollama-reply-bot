@@ -36,22 +36,20 @@ const (
 type ImageGenerator interface {
 	// Name identifies the active backend for logs.
 	Name() string
-	// Timeout is the configured per-request cap (zero = uncapped).
-	Timeout() time.Duration
 	Generate(ctx context.Context, req imagegen.Request) (imagegen.Image, error)
 }
 
 // AttachImageGenerator wires the image generator and registers generate_image.
 // It is a no-op when g is nil, so the application layer can gate it on the
 // configured backend; while detached the tool is absent from the registry and
-// never advertised. chatCooldown spaces generation attempts per chat (zero
-// disables it). Like AttachImageAnalyzer it runs after runtime construction.
-func (r *Runtime) AttachImageGenerator(g ImageGenerator, chatCooldown time.Duration) {
+// never advertised. The per-chat cooldown, the timeout and the parallel limit
+// come from each run's settings snapshot. Like AttachImageAnalyzer it runs
+// after runtime construction.
+func (r *Runtime) AttachImageGenerator(g ImageGenerator) {
 	if g == nil {
 		return
 	}
 	r.imageGenerator = g
-	r.imageCooldownWindow = chatCooldown
 
 	r.registry.Register(Definition{
 		Name:             generateImageToolName,
@@ -83,7 +81,7 @@ func (r *Runtime) generateImagePresentation(call CallContext, p Presentation) (P
 	if r.imageGenerator == nil || run == nil || !run.canGenerateImage() {
 		return p, false
 	}
-	if r.imageCooldownWindow > 0 && r.imageCooldown.cooling(call.Scope.ChatID, r.imageClock(), r.imageCooldownWindow) {
+	if cooldown := run.runtime.ImageGenerationCooldown; cooldown > 0 && r.imageCooldown.cooling(call.Scope.ChatID, r.imageClock(), cooldown) {
 		return p, false
 	}
 
@@ -174,7 +172,8 @@ func (r *Runtime) generateImage(ctx context.Context, callCtx CallContext, args j
 	if contextDone(ctx) {
 		return imageCancelledResult("The image was cancelled before it was generated."), nil
 	}
-	budget, enoughTime := imageGenerationBudget(ctx, r.imageGenerator.Timeout())
+	settings := run.runtime
+	budget, enoughTime := imageGenerationBudget(ctx, settings.ImageGenerationTimeout)
 	if !enoughTime {
 		// Decided before the cooldown slot is reserved: a refusal for lack of
 		// time must not also cost the chat its cooldown.
@@ -184,8 +183,8 @@ func (r *Runtime) generateImage(ctx context.Context, callCtx CallContext, args j
 	// Nothing that can decline or cancel the call may sit between the
 	// admission below and the generation: a reserved cooldown slot must always
 	// be followed by a real attempt.
-	if r.imageCooldownWindow > 0 {
-		if admitted, wait := r.imageCooldown.admit(callCtx.Scope.ChatID, true, r.imageClock(), r.imageCooldownWindow); !admitted {
+	if settings.ImageGenerationCooldown > 0 {
+		if admitted, wait := r.imageCooldown.admit(callCtx.Scope.ChatID, true, r.imageClock(), settings.ImageGenerationCooldown); !admitted {
 			declined := NewToolError("image_cooldown", ErrorRateLimited, "An image was generated in this chat moments ago.", false, "Tell the user to ask again in a little while.")
 			declined.RetryAfterSeconds = int((wait + time.Second - 1) / time.Second)
 
@@ -200,13 +199,18 @@ func (r *Runtime) generateImage(ctx context.Context, callCtx CallContext, args j
 		genCtx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
-	image, err := r.imageGenerator.Generate(genCtx, imagegen.Request{Model: run.imageGenerationModel, Prompt: prompt, Aspect: aspect})
+	image, err := r.imageGenerator.Generate(genCtx, imagegen.Request{
+		Model:         run.imageGenerationModel,
+		Prompt:        prompt,
+		Aspect:        aspect,
+		MaxConcurrent: settings.ImageGenerationMaxConcurrent,
+	})
 	if err != nil {
 		if errors.Is(err, imagegen.ErrBusy) {
 			// Refused locally before any backend call: nothing was billed, so
 			// the cooldown slot is refunded. The turn's attempt stays spent so
 			// the model cannot loop on a busy service.
-			if r.imageCooldownWindow > 0 {
+			if settings.ImageGenerationCooldown > 0 {
 				r.imageCooldown.release(callCtx.Scope.ChatID)
 			}
 		}

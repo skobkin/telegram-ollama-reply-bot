@@ -150,7 +150,7 @@ func TestServiceConcurrencyCapFailsFastWithoutQueueing(t *testing.T) {
 		<-release
 
 		return Image{Data: data}, nil
-	}}, Options{MaxConcurrent: 1}, discardLogger)
+	}}, Options{}, discardLogger)
 
 	done := make(chan error, 1)
 	go func() {
@@ -177,10 +177,59 @@ func TestServiceConcurrencyCapFailsFastWithoutQueueing(t *testing.T) {
 	}
 
 	// The slot is released: a later call goes through.
-	svc2 := NewService(okBackend(t), Options{MaxConcurrent: 1}, discardLogger)
+	svc2 := NewService(okBackend(t), Options{}, discardLogger)
 	for range 3 {
 		if _, err := svc2.Generate(context.Background(), validRequest()); err != nil {
 			t.Fatalf("sequential generation after release: %v", err)
+		}
+	}
+}
+
+// The parallel limit comes with each request: lowering it refuses work above
+// it right away, raising it admits more without a restart.
+func TestServiceLimitFollowsEachRequest(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	data := pngBytes(t)
+	svc := NewService(stubBackend{generate: func(context.Context, Request) (Image, error) {
+		started <- struct{}{}
+		<-release
+
+		return Image{Data: data}, nil
+	}}, Options{}, discardLogger)
+
+	limited := func(limit int) Request {
+		req := validRequest()
+		req.MaxConcurrent = limit
+
+		return req
+	}
+	done := make(chan error, 2)
+	admit := func(limit int) {
+		t.Helper()
+		go func() {
+			_, err := svc.Generate(context.Background(), limited(limit))
+			done <- err
+		}()
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("a call within a limit of %d must run, got %v", limit, err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("a call within a limit of %d never started", limit)
+		}
+	}
+	admit(2)
+
+	if _, err := svc.Generate(context.Background(), limited(1)); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a limit of 1 must refuse while one runs, got %v", err)
+	}
+	admit(2)
+
+	close(release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatalf("admitted generation: %v", err)
 		}
 	}
 }
@@ -195,7 +244,7 @@ func TestServiceReleasesSlotAfterBackendFailure(t *testing.T) {
 		}
 
 		return Image{Data: data}, nil
-	}}, Options{MaxConcurrent: 1}, discardLogger)
+	}}, Options{}, discardLogger)
 
 	if _, err := svc.Generate(context.Background(), validRequest()); err == nil {
 		t.Fatal("expected the first call to fail")
@@ -219,9 +268,6 @@ func TestServiceAppliesTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(begin); elapsed > 2*time.Second {
 		t.Fatalf("timeout was not applied promptly: %s", elapsed)
-	}
-	if svc.Timeout() != 20*time.Millisecond {
-		t.Fatalf("unexpected Timeout(): %s", svc.Timeout())
 	}
 }
 
@@ -255,9 +301,7 @@ func TestNewFromConfigBuildsOpenAICompat(t *testing.T) {
 	svc, err := NewFromConfig(config.ImageGenerationConfig{
 		Backend:       config.ImageGenerationBackendOpenAICompat,
 		OpenAICompat:  config.ImageGenerationOpenAICompatConfig{BaseURL: "https://images.example/v1", APIToken: testToken},
-		Timeout:       45 * time.Second,
 		MaxImageBytes: 1 << 20,
-		MaxConcurrent: 3,
 	}, http.DefaultClient, nil)
 	if err != nil {
 		t.Fatalf("new from config: %v", err)
@@ -265,11 +309,8 @@ func TestNewFromConfigBuildsOpenAICompat(t *testing.T) {
 	if svc == nil || svc.Name() != BackendOpenAICompat {
 		t.Fatalf("unexpected service: %+v", svc)
 	}
-	if svc.Timeout() != 45*time.Second {
-		t.Fatalf("unexpected timeout: %s", svc.Timeout())
-	}
-	if cap(svc.slots) != 3 {
-		t.Fatalf("expected a concurrency cap of 3, got %d", cap(svc.slots))
+	if svc.opts.Timeout != MaxTimeout {
+		t.Fatalf("the service enforces only the timeout ceiling, got %s", svc.opts.Timeout)
 	}
 }
 

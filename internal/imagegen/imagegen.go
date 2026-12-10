@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/logging"
@@ -75,6 +76,10 @@ type Request struct {
 	Prompt string
 	// Aspect defaults to AspectSquare when empty.
 	Aspect Aspect
+	// MaxConcurrent caps simultaneous generations, this one included. It
+	// comes from the caller's settings snapshot, so a change applies to the
+	// next request. Zero or less means 1.
+	MaxConcurrent int
 }
 
 // Image is one generated image. MIME is detected from the bytes by Service;
@@ -98,47 +103,64 @@ type Backend interface {
 	Generate(ctx context.Context, req Request) (Image, error)
 }
 
+// MaxTimeout is the hard ceiling of one generation: the generation timeout
+// runtime setting stays within it.
+const MaxTimeout = 5 * time.Minute
+
 // Options bounds a Service.
 type Options struct {
-	// Timeout caps one Backend.Generate call. Zero disables the cap (the
-	// caller's context still applies).
+	// Timeout is the hard ceiling of one Backend.Generate call. Zero
+	// disables it (the caller's context still applies). The admin-tuned
+	// generation timeout reaches the service through the caller's context.
 	Timeout time.Duration
 	// MaxImageBytes caps the decoded image size. Zero disables the check.
 	MaxImageBytes int64
-	// MaxConcurrent caps simultaneous Backend.Generate calls. Zero means 1.
-	MaxConcurrent int
 }
 
 // Service validates requests and dispatches them to a Backend.
 type Service struct {
 	backend Backend
 	opts    Options
-	slots   chan struct{}
 	logger  *slog.Logger
+
+	mu       sync.Mutex
+	inFlight int
 }
 
 // NewService builds a Service around backend.
 func NewService(backend Backend, opts Options, logger *slog.Logger) *Service {
-	if opts.MaxConcurrent <= 0 {
-		opts.MaxConcurrent = 1
-	}
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	return &Service{
-		backend: backend,
-		opts:    opts,
-		slots:   make(chan struct{}, opts.MaxConcurrent),
-		logger:  logger,
-	}
+	return &Service{backend: backend, opts: opts, logger: logger}
 }
 
 // Name returns the active backend's name.
 func (s *Service) Name() string { return s.backend.Name() }
 
-// Timeout returns the per-request cap, or zero when uncapped.
-func (s *Service) Timeout() time.Duration { return s.opts.Timeout }
+// acquire takes a generation slot when fewer than limit generations run.
+// The limit comes with each request, so a lowered limit refuses new work
+// at once while running generations finish.
+func (s *Service) acquire(limit int) bool {
+	limit = max(limit, 1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.inFlight >= limit {
+		return false
+	}
+	s.inFlight++
+
+	return true
+}
+
+func (s *Service) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.inFlight--
+}
 
 // Generate renders one image. It never waits for a free slot: when the
 // concurrency cap is reached it fails immediately with a rate-limited
@@ -159,14 +181,12 @@ func (s *Service) Generate(ctx context.Context, req Request) (Image, error) {
 		return Image{}, ErrInvalidAspect
 	}
 
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	default:
-		logger.Warn("image generation concurrency cap reached", "backend", s.backend.Name(), "max_concurrent", s.opts.MaxConcurrent)
+	if !s.acquire(req.MaxConcurrent) {
+		logger.Warn("image generation concurrency cap reached", "backend", s.backend.Name(), "max_concurrent", max(req.MaxConcurrent, 1))
 
 		return Image{}, errors.Join(ErrBusy, provider.NewError(s.backend.Name(), provider.ErrorKindRateLimited))
 	}
+	defer s.release()
 
 	if s.opts.Timeout > 0 {
 		var cancel context.CancelFunc

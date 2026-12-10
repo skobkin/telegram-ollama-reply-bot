@@ -1461,17 +1461,8 @@ func TestLoadImageGenerationDefaults(t *testing.T) {
 	if ig.Enabled() || ig.Backend != "" {
 		t.Fatalf("expected image generation disabled by default, got backend %q", ig.Backend)
 	}
-	if ig.Timeout != 60*time.Second {
-		t.Fatalf("unexpected timeout default: %s", ig.Timeout)
-	}
 	if ig.MaxImageBytes != 10_000_000 {
 		t.Fatalf("unexpected max image bytes default: %d", ig.MaxImageBytes)
-	}
-	if ig.MaxConcurrent != 2 {
-		t.Fatalf("unexpected max concurrent default: %d", ig.MaxConcurrent)
-	}
-	if ig.ChatCooldown != 60*time.Second {
-		t.Fatalf("unexpected chat cooldown default: %s", ig.ChatCooldown)
 	}
 }
 
@@ -1480,10 +1471,7 @@ func TestLoadUsesExplicitImageGenerationConfig(t *testing.T) {
 	t.Setenv("IMAGE_GENERATION__BACKEND", "openai_compat")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL", "https://api.minimax.io/v1")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN", "image-token")
-	t.Setenv("IMAGE_GENERATION__TIMEOUT", "90s")
 	t.Setenv("IMAGE_GENERATION__MAX_IMAGE_BYTES", "5242880")
-	t.Setenv("IMAGE_GENERATION__MAX_CONCURRENT", "4")
-	t.Setenv("IMAGE_GENERATION__CHAT_COOLDOWN", "0s")
 
 	cfg, err := Load()
 	if err != nil {
@@ -1497,7 +1485,7 @@ func TestLoadUsesExplicitImageGenerationConfig(t *testing.T) {
 	if ig.OpenAICompat.BaseURL != "https://api.minimax.io/v1" || ig.OpenAICompat.APIToken != "image-token" {
 		t.Fatalf("unexpected endpoint: %+v", ig.OpenAICompat)
 	}
-	if ig.Timeout != 90*time.Second || ig.MaxImageBytes != 5<<20 || ig.MaxConcurrent != 4 || ig.ChatCooldown != 0 {
+	if ig.MaxImageBytes != 5<<20 {
 		t.Fatalf("unexpected limits: %+v", ig)
 	}
 }
@@ -1547,10 +1535,7 @@ func TestLoadRejectsInvalidImageGenerationConfig(t *testing.T) {
 		{name: "missing base url", env: with(map[string]string{"IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL": " "})},
 		{name: "missing api token", env: with(map[string]string{"IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN": ""})},
 		{name: "unsupported scheme", env: with(map[string]string{"IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL": "ftp://images.example"})},
-		{name: "zero timeout", env: map[string]string{"IMAGE_GENERATION__TIMEOUT": "0s"}},
 		{name: "zero max image bytes", env: map[string]string{"IMAGE_GENERATION__MAX_IMAGE_BYTES": "0"}},
-		{name: "zero max concurrent", env: map[string]string{"IMAGE_GENERATION__MAX_CONCURRENT": "0"}},
-		{name: "negative chat cooldown", env: map[string]string{"IMAGE_GENERATION__CHAT_COOLDOWN": "-1s"}},
 	}
 
 	for _, tc := range cases {

@@ -277,12 +277,11 @@ type Runtime struct {
 	stickerNow      func() time.Time
 	// imageGenerator is the generation backend behind generate_image; nil
 	// until AttachImageGenerator. imageCooldown spaces generation attempts per
-	// chat by imageCooldownWindow (zero disables it); imageNow overrides the
-	// clock in tests.
-	imageGenerator      ImageGenerator
-	imageCooldown       chatCooldown
-	imageCooldownWindow time.Duration
-	imageNow            func() time.Time
+	// chat by the run's cooldown setting (zero disables it); imageNow
+	// overrides the clock in tests.
+	imageGenerator ImageGenerator
+	imageCooldown  chatCooldown
+	imageNow       func() time.Time
 }
 
 type registeredCloser struct {

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/imagegen"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/provider"
@@ -35,7 +36,6 @@ func testPNG(t testing.TB) []byte {
 // stubImageGenerator records requests and replies with a fixed image or error.
 type stubImageGenerator struct {
 	mu       sync.Mutex
-	timeout  time.Duration
 	image    imagegen.Image
 	err      error
 	requests []imagegen.Request
@@ -46,8 +46,7 @@ type stubImageGenerator struct {
 	hook func(ctx context.Context)
 }
 
-func (g *stubImageGenerator) Name() string           { return "stub" }
-func (g *stubImageGenerator) Timeout() time.Duration { return g.timeout }
+func (g *stubImageGenerator) Name() string { return "stub" }
 
 func (g *stubImageGenerator) Generate(ctx context.Context, req imagegen.Request) (imagegen.Image, error) {
 	g.mu.Lock()
@@ -81,6 +80,10 @@ type imageHarness struct {
 	gen      *stubImageGenerator
 	recorder *fakeRecorder
 	clock    time.Time
+	// cooldown and timeout are the generation settings applied to every
+	// run the harness calls with (see apply).
+	cooldown time.Duration
+	timeout  time.Duration
 }
 
 func newImageHarness(t *testing.T, cooldown time.Duration) *imageHarness {
@@ -89,13 +92,14 @@ func newImageHarness(t *testing.T, cooldown time.Duration) *imageHarness {
 	h := &imageHarness{
 		t:        t,
 		sender:   &stubActionSender{message: &tg.Message{MessageID: 88, Date: sentDate}},
-		gen:      &stubImageGenerator{timeout: time.Minute, image: imagegen.Image{Data: testPNG(t), MIME: "image/png", RevisedPrompt: "a revised prompt"}},
+		gen:      &stubImageGenerator{image: imagegen.Image{Data: testPNG(t), MIME: "image/png", RevisedPrompt: "a revised prompt"}},
 		recorder: &fakeRecorder{},
 		clock:    time.Unix(sentDate, 0),
 	}
 	h.runtime = &Runtime{actions: h.sender, recorder: h.recorder}
 	h.runtime.imageGenerator = h.gen
-	h.runtime.imageCooldownWindow = cooldown
+	h.cooldown = cooldown
+	h.timeout = time.Minute
 	h.runtime.imageNow = func() time.Time { return h.clock }
 
 	return h
@@ -109,10 +113,21 @@ func imageCall(chat int64, topic int, run *runState) CallContext {
 	return CallContext{Scope: state.ConversationScope{ChatID: chat, TopicID: topic}, run: run}
 }
 
+// apply pins the harness's generation settings on the call's run, like
+// ReplyWithTools pins the turn's settings snapshot.
+func (h *imageHarness) apply(call CallContext) CallContext {
+	if call.run != nil {
+		call.run.runtime.ImageGenerationCooldown = h.cooldown
+		call.run.runtime.ImageGenerationTimeout = h.timeout
+	}
+
+	return call
+}
+
 func (h *imageHarness) call(ctx context.Context, call CallContext, args string) toolResult {
 	h.t.Helper()
 
-	result, err := h.runtime.generateImage(ctx, call, json.RawMessage(args))
+	result, err := h.runtime.generateImage(ctx, h.apply(call), json.RawMessage(args))
 	if err != nil {
 		h.t.Fatalf("generateImage(%s): unexpected error %v", args, err)
 	}
@@ -229,7 +244,7 @@ func TestGenerateImageRejectsInvalidArgumentsWithoutAnyCall(t *testing.T) {
 			h := newImageHarness(t, time.Minute)
 			run := imageRun()
 
-			_, err := h.runtime.generateImage(context.Background(), imageCall(5, 0, run), json.RawMessage(args))
+			_, err := h.runtime.generateImage(context.Background(), h.apply(imageCall(5, 0, run)), json.RawMessage(args))
 			toolErr := ClassifyError(err, true)
 			if err == nil || toolErr.Class != ErrorArguments || !toolErr.Retryable {
 				t.Fatalf("err=%v classified=%+v", err, toolErr)
@@ -412,7 +427,7 @@ func TestGenerateImageRefusesWhenTheTurnHasTooLittleTimeLeft(t *testing.T) {
 
 func TestGenerateImageCapsGenerationAtTheTurnBudget(t *testing.T) {
 	h := newImageHarness(t, 0)
-	h.gen.timeout = 5 * time.Minute
+	h.timeout = 5 * time.Minute
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 
@@ -427,7 +442,7 @@ func TestGenerateImageCapsGenerationAtTheTurnBudget(t *testing.T) {
 
 func TestGenerateImageUsesConfiguredTimeoutWhenShorterThanTheTurn(t *testing.T) {
 	h := newImageHarness(t, 0)
-	h.gen.timeout = 20 * time.Second
+	h.timeout = 20 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
@@ -447,7 +462,7 @@ func TestGenerateImageWithoutTurnDeadlineUsesTheConfiguredTimeout(t *testing.T) 
 
 	// An uncapped generator without a turn deadline gets no deadline at all.
 	uncapped := newImageHarness(t, 0)
-	uncapped.gen.timeout = 0
+	uncapped.timeout = 0
 	uncapped.call(context.Background(), imageCall(5, 0, imageRun()), `{"prompt":"a cat"}`)
 	if got := uncapped.gen.remaining[0]; got != 0 {
 		t.Fatalf("no turn deadline and no cap must add no deadline, got %s", got)
@@ -544,7 +559,7 @@ func TestGenerateImageSendFailureIsAmbiguous(t *testing.T) {
 	h := newImageHarness(t, 0)
 	h.sender.err = errors.New("connection reset by peer")
 
-	_, err := h.runtime.generateImage(context.Background(), imageCall(5, 0, imageRun()), json.RawMessage(`{"prompt":"a cat"}`))
+	_, err := h.runtime.generateImage(context.Background(), h.apply(imageCall(5, 0, imageRun())), json.RawMessage(`{"prompt":"a cat"}`))
 	if err == nil {
 		t.Fatal("a send failure must surface as an error for classification")
 	}
@@ -644,7 +659,7 @@ func TestGenerateImagePresentationGating(t *testing.T) {
 			run := imageRun()
 			tc.tweak(h, run)
 
-			_, available := h.runtime.generateImagePresentation(imageCall(5, 0, run), Presentation{})
+			_, available := h.runtime.generateImagePresentation(h.apply(imageCall(5, 0, run)), Presentation{})
 			if available != tc.want {
 				t.Fatalf("available = %v, want %v", available, tc.want)
 			}
@@ -652,21 +667,60 @@ func TestGenerateImagePresentationGating(t *testing.T) {
 	}
 
 	h := newImageHarness(t, time.Minute)
-	if _, available := h.runtime.generateImagePresentation(imageCall(5, 0, nil), Presentation{}); available {
+	if _, available := h.runtime.generateImagePresentation(h.apply(imageCall(5, 0, nil)), Presentation{}); available {
 		t.Fatal("a call without run state must be hidden")
 	}
 
 	// A cooldown that has elapsed no longer hides the tool.
 	h.runtime.imageCooldown.stamp(5, h.clock, time.Minute)
 	h.clock = h.clock.Add(2 * time.Minute)
-	if _, available := h.runtime.generateImagePresentation(imageCall(5, 0, imageRun()), Presentation{}); !available {
+	if _, available := h.runtime.generateImagePresentation(h.apply(imageCall(5, 0, imageRun())), Presentation{}); !available {
 		t.Fatal("an elapsed cooldown must not hide the tool")
 	}
 }
 
+// The cooldown, timeout and parallel limit of a generation come from the
+// run's settings snapshot.
+func TestGenerateImageFollowsTheRunSnapshot(t *testing.T) {
+	h := newImageHarness(t, 0)
+	settings := func() *runState {
+		run := imageRun()
+		run.runtime = adminconfig.DefaultRuntimeSettings()
+		run.runtime.ImageGenerationCooldown = 2 * time.Minute
+		run.runtime.ImageGenerationTimeout = 20 * time.Second
+		run.runtime.ImageGenerationMaxConcurrent = 5
+
+		return run
+	}
+
+	if result := h.runtime.mustGenerate(t, imageCall(5, 0, settings())); result.Status != "ok" {
+		t.Fatalf("first generation: %+v", result.Error)
+	}
+	if left := h.gen.remaining[0]; left <= 0 || left > 20*time.Second {
+		t.Fatalf("the snapshot's 20s timeout must bound the generation, got %s", left)
+	}
+	if got := h.gen.requests[0].MaxConcurrent; got != 5 {
+		t.Fatalf("the snapshot's parallel limit must reach the service, got %d", got)
+	}
+
+	h.clock = h.clock.Add(time.Minute)
+	requireImageError(t, h.runtime.mustGenerate(t, imageCall(5, 0, settings())), "image_cooldown", ErrorRateLimited)
+}
+
+func (r *Runtime) mustGenerate(t *testing.T, call CallContext) toolResult {
+	t.Helper()
+
+	result, err := r.generateImage(context.Background(), call, json.RawMessage(`{"prompt":"a cat"}`))
+	if err != nil {
+		t.Fatalf("generateImage: %v", err)
+	}
+
+	return result
+}
+
 func TestAttachImageGeneratorNilIsANoOp(t *testing.T) {
 	r := New(&stubLLM{}, nil, &stubExtractor{}, nil, &stubActionSender{}, nil, nil, Config{})
-	r.AttachImageGenerator(nil, time.Minute)
+	r.AttachImageGenerator(nil)
 
 	if r.imageGenerator != nil {
 		t.Fatal("a nil generator must stay detached")
@@ -678,7 +732,7 @@ func TestAttachImageGeneratorNilIsANoOp(t *testing.T) {
 
 func TestAttachImageGeneratorRegistersAPaidSideEffectingExplicitTool(t *testing.T) {
 	r := New(&stubLLM{}, nil, &stubExtractor{}, nil, &stubActionSender{}, nil, nil, Config{})
-	r.AttachImageGenerator(&stubImageGenerator{}, 30*time.Second)
+	r.AttachImageGenerator(&stubImageGenerator{})
 
 	def, registered := r.registry.Lookup(generateImageToolName)
 	if !registered {
@@ -687,9 +741,6 @@ func TestAttachImageGeneratorRegistersAPaidSideEffectingExplicitTool(t *testing.
 	found := &def
 	if !found.SideEffecting || found.InvocationPolicy != InvocationPolicyExplicitRequestOnly || found.Resolve == nil || found.Visibility != VisibilityStandard {
 		t.Fatalf("unexpected definition: %+v", found)
-	}
-	if r.imageCooldownWindow != 30*time.Second {
-		t.Fatalf("cooldown window = %s", r.imageCooldownWindow)
 	}
 
 	var schema struct {
@@ -707,13 +758,13 @@ func TestAttachImageGeneratorRegistersAPaidSideEffectingExplicitTool(t *testing.
 
 // ---- end-to-end through the tool loop ----
 
-func imageLoopRuntime(t *testing.T, stub *stubLLM, gen ImageGenerator, sender *stubActionSender, cooldown time.Duration) *Runtime {
+func imageLoopRuntime(t *testing.T, stub *stubLLM, gen ImageGenerator, sender *stubActionSender) *Runtime {
 	t.Helper()
 
 	r := newSearchGateRuntime(stub, nil)
 	r.actions = sender
 	if gen != nil {
-		r.AttachImageGenerator(gen, cooldown)
+		r.AttachImageGenerator(gen)
 	}
 
 	return r
@@ -756,9 +807,9 @@ func TestGenerateImageAdvertisedOnlyWhenFullyPermitted(t *testing.T) {
 			stub := &stubLLM{responses: []llm.Response{{Message: llm.TextMessage(llm.RoleAssistant, "done")}}}
 			var gen ImageGenerator
 			if tc.attach {
-				gen = &stubImageGenerator{timeout: time.Minute, image: imagegen.Image{Data: testPNG(t)}}
+				gen = &stubImageGenerator{image: imagegen.Image{Data: testPNG(t)}}
 			}
-			r := imageLoopRuntime(t, stub, gen, &stubActionSender{}, 0)
+			r := imageLoopRuntime(t, stub, gen, &stubActionSender{})
 
 			result, err := r.ReplyWithTools(context.Background(), imageLoopRequest(tc.enabled, tc.model))
 			if err != nil {
@@ -785,9 +836,9 @@ func imageToolCallResponses(args string) []llm.Response {
 
 func TestGenerateImageCallRejectedWhenNotPermitted(t *testing.T) {
 	stub := &stubLLM{responses: imageToolCallResponses(`{"prompt":"a cat"}`)}
-	gen := &stubImageGenerator{timeout: time.Minute, image: imagegen.Image{Data: testPNG(t)}}
+	gen := &stubImageGenerator{image: imagegen.Image{Data: testPNG(t)}}
 	sender := &stubActionSender{message: &tg.Message{MessageID: 9}}
-	r := imageLoopRuntime(t, stub, gen, sender, 0)
+	r := imageLoopRuntime(t, stub, gen, sender)
 
 	// A model that names the tool anyway (stale instructions, prompt
 	// injection) must be rejected without touching the paid backend.
@@ -809,9 +860,9 @@ func TestGenerateImageCallRejectedWhenNotPermitted(t *testing.T) {
 
 func TestGenerateImageCallExecutesAndSendsThePhoto(t *testing.T) {
 	stub := &stubLLM{responses: imageToolCallResponses(`{"prompt":"a cat in a hat","aspect":"portrait","caption":"Whiskers"}`)}
-	gen := &stubImageGenerator{timeout: time.Minute, image: imagegen.Image{Data: testPNG(t)}}
+	gen := &stubImageGenerator{image: imagegen.Image{Data: testPNG(t)}}
 	sender := &stubActionSender{message: &tg.Message{MessageID: 9}}
-	r := imageLoopRuntime(t, stub, gen, sender, time.Minute)
+	r := imageLoopRuntime(t, stub, gen, sender)
 
 	result, err := r.ReplyWithTools(context.Background(), imageLoopRequest(true, "MiniMax-H3-Image"))
 	if err != nil {
@@ -832,8 +883,8 @@ func TestGenerateImageCallExecutesAndSendsThePhoto(t *testing.T) {
 // longer sees the tool at all.
 func TestGenerateImageIsHiddenFromTheNextTurnInACoolingChat(t *testing.T) {
 	stub := &stubLLM{responses: imageToolCallResponses(`{"prompt":"a cat"}`)}
-	gen := &stubImageGenerator{timeout: time.Minute, image: imagegen.Image{Data: testPNG(t)}}
-	r := imageLoopRuntime(t, stub, gen, &stubActionSender{message: &tg.Message{MessageID: 9}}, time.Minute)
+	gen := &stubImageGenerator{image: imagegen.Image{Data: testPNG(t)}}
+	r := imageLoopRuntime(t, stub, gen, &stubActionSender{message: &tg.Message{MessageID: 9}})
 
 	if _, err := r.ReplyWithTools(context.Background(), imageLoopRequest(true, "m")); err != nil {
 		t.Fatal(err)

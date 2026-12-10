@@ -623,7 +623,7 @@ func Run(ctx context.Context) (runErr error) {
 
 		return err
 	}
-	attachImageGeneration(tools, imageGenerator, cfg.ImageGeneration.ChatCooldown)
+	attachImageGeneration(tools, imageGenerator)
 	logImageGenerationConfig(logger, cfg)
 	tools.AttachMCP("mcp", mcpManager)
 	// Decision tools are registered statically when the System One backend

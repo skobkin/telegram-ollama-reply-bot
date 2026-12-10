@@ -2,7 +2,6 @@ package app
 
 import (
 	"log/slog"
-	"time"
 
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/imagegen"
@@ -14,18 +13,19 @@ import (
 // purpose: passing a nil *imagegen.Service as the ImageGenerator interface
 // would produce a non-nil interface value, and the runtime would register a
 // tool whose every call dereferences nil.
-func attachImageGeneration(tools *tooluse.Runtime, svc *imagegen.Service, chatCooldown time.Duration) {
+func attachImageGeneration(tools *tooluse.Runtime, svc *imagegen.Service) {
 	if svc == nil {
 		return
 	}
 
-	tools.AttachImageGenerator(svc, chatCooldown)
+	tools.AttachImageGenerator(svc)
 }
 
 // logImageGenerationConfig reports whether image generation is configured.
 // Only non-sensitive settings are logged: the endpoint URL is never
-// included. Whether the processing timeout fits a generation is a runtime
-// setting combination now, shown in the admin menu's Images section.
+// included. The cooldown, timeout and parallel limit are runtime settings,
+// shown with the processing timeout check in the admin menu's Images
+// section.
 func logImageGenerationConfig(logger *slog.Logger, cfg *config.Config) {
 	ig := cfg.ImageGeneration
 	if !ig.Enabled() {
@@ -37,9 +37,6 @@ func logImageGenerationConfig(logger *slog.Logger, cfg *config.Config) {
 	logger.Info(
 		"image generation configured",
 		"backend", ig.Backend,
-		"timeout", ig.Timeout,
 		"max_image_bytes", ig.MaxImageBytes,
-		"max_concurrent", ig.MaxConcurrent,
-		"chat_cooldown", ig.ChatCooldown,
 	)
 }

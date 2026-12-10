@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/imagegen"
@@ -23,10 +22,7 @@ func enabledImageGenerationConfig() *config.Config {
 	cfg.ImageGeneration = config.ImageGenerationConfig{
 		Backend:       config.ImageGenerationBackendOpenAICompat,
 		OpenAICompat:  config.ImageGenerationOpenAICompatConfig{BaseURL: "https://images.example/v1", APIToken: "TOKENFIXTURE"},
-		Timeout:       60 * time.Second,
 		MaxImageBytes: 10_000_000,
-		MaxConcurrent: 2,
-		ChatCooldown:  time.Minute,
 	}
 
 	return cfg
@@ -44,7 +40,7 @@ func TestAttachImageGenerationKeepsToolAbsentForANilService(t *testing.T) {
 	}
 
 	runtime := newImageTestRuntime()
-	attachImageGeneration(runtime, disabledSvc, time.Minute)
+	attachImageGeneration(runtime, disabledSvc)
 	if runtime.HasTool("generate_image") {
 		t.Fatal("generate_image must stay unregistered without a generation service")
 	}
@@ -60,7 +56,7 @@ func TestAttachImageGenerationRegistersToolForARealService(t *testing.T) {
 	}
 
 	runtime := newImageTestRuntime()
-	attachImageGeneration(runtime, svc, cfg.ImageGeneration.ChatCooldown)
+	attachImageGeneration(runtime, svc)
 	if !runtime.HasTool("generate_image") {
 		t.Fatal("generate_image must be registered once a service exists")
 	}

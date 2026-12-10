@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/imagegen"
@@ -15,8 +14,7 @@ import (
 
 type turnTestImageGenerator struct{}
 
-func (turnTestImageGenerator) Name() string           { return "stub" }
-func (turnTestImageGenerator) Timeout() time.Duration { return time.Minute }
+func (turnTestImageGenerator) Name() string { return "stub" }
 func (turnTestImageGenerator) Generate(context.Context, imagegen.Request) (imagegen.Image, error) {
 	return imagegen.Image{}, nil
 }
@@ -40,7 +38,7 @@ func TestConversationTurnPassesImageGenerationSettingsToToolRuntime(t *testing.T
 			p.bot.tools = tooluse.New(p.llm, p.history, nil, nil, apiActionSender{api: p.apiBot}, nil, p.bot.logger, tooluse.Config{
 				BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName},
 			})
-			p.bot.tools.AttachImageGenerator(turnTestImageGenerator{}, 0)
+			p.bot.tools.AttachImageGenerator(turnTestImageGenerator{})
 			p.llm.responses = []llm.Response{{Message: llm.TextMessage(llm.RoleAssistant, "done")}}
 
 			toolStatsTurn(context.Background(), t, p, llmcontext.TriggerMention, adminconfig.ResolvedChatConfig{
