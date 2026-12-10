@@ -21,6 +21,17 @@ const (
 	KindBoolTriState
 	// KindEnum is a field restricted to a fixed set of supported values.
 	KindEnum
+	// KindInt is a whole number within [Min, Max], stored in decimal.
+	KindInt
+	// KindDuration is a Go duration within [Min, Max] milliseconds, stored in
+	// its compact form ("30s", "1m30s", "12h").
+	KindDuration
+	// KindByteSize is a byte count within [Min, Max], stored in decimal and
+	// entered as a number with an optional B, KiB or MiB suffix.
+	KindByteSize
+	// KindList is an ordered subset of Enum, stored comma-separated without
+	// spaces. It must hold at least MinItems entries.
+	KindList
 )
 
 // EnumOption is one selectable value of a KindEnum field.
@@ -56,6 +67,23 @@ type FieldSpec struct {
 	// It only shapes the input prompt wording; parsing and storage accept
 	// multi-line values regardless.
 	Multiline bool
+	// Help says what the setting does; screens show it next to the value.
+	Help string
+	// Min and Max bound KindInt and KindByteSize values, and KindDuration
+	// values in milliseconds.
+	Min, Max int64
+	// Unit names what a KindInt counts ("messages"); display only.
+	Unit string
+	// ZeroLabel names what a zero duration means ("Off"); display only.
+	ZeroLabel string
+	// Default is the canonical value a fresh installation starts with.
+	Default string
+	// Presets are canonical values offered as one-tap choices.
+	Presets []string
+	// MinItems is the smallest number of entries a KindList accepts.
+	MinItems int
+	// ASCIIOnly restricts a KindString to printable ASCII (header values).
+	ASCIIOnly bool
 }
 
 // GlobalFieldSpecs describes the editable global settings fields.
@@ -194,8 +222,19 @@ func (spec FieldSpec) ParseAndValidate(raw string) (string, error) {
 		if spec.MaxLen > 0 && len(value) > spec.MaxLen {
 			return "", fmt.Errorf("field %s: value exceeds %d bytes", spec.Name, spec.MaxLen)
 		}
+		if spec.ASCIIOnly && !isPrintableASCII(value) {
+			return "", fmt.Errorf("field %s: only printable ASCII characters are allowed", spec.Name)
+		}
 
 		return value, nil
+	case KindInt:
+		return spec.parseInt(raw)
+	case KindDuration:
+		return spec.parseDuration(raw)
+	case KindByteSize:
+		return spec.parseByteSize(raw)
+	case KindList:
+		return spec.parseList(raw)
 	default:
 		return "", fmt.Errorf("field %s: unsupported field kind %d", spec.Name, spec.Kind)
 	}
