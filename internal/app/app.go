@@ -342,6 +342,8 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 	defer func() { _ = persistentStore.Close() }()
+	// Reported after the migration has logged which variables it imported.
+	warnAboutUnreadEnv(os.Environ(), logger)
 
 	adminService := adminconfig.NewService(persistentStore, adminconfig.BuiltinTemplates{
 		adminconfig.PromptFeatureChat:             llm.DefaultChatPromptTemplate,
