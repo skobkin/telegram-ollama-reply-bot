@@ -105,7 +105,7 @@ func TestApplyUpgradesOnlyOldDefaultChatPrompt(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	for _, migration := range schemaMigrations[:3] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestApplyRefreshesStaleImageSectionChatPrompt(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	for _, migration := range schemaMigrations[:9] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}
@@ -179,7 +179,7 @@ func TestApplyRemovesToneAndTeasingPromptParams(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	for _, migration := range schemaMigrations[:10] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}
@@ -228,7 +228,7 @@ func TestApplyPreservesCustomChatPrompt(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	for _, migration := range schemaMigrations[:3] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}
@@ -266,7 +266,7 @@ func TestApplyUpgradesPreviousDefaultChatPromptWithBotUsername(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	for _, migration := range schemaMigrations[:8] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}
@@ -303,7 +303,7 @@ func TestApplyPreservesCustomChatPromptAcrossBotUsernameUpgrade(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	for _, migration := range schemaMigrations[:8] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}

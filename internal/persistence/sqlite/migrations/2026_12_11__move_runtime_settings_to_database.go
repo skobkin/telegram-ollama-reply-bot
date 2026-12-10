@@ -487,8 +487,9 @@ func migrateV18MoveRuntimeSettingsToDatabase(ctx context.Context, tx *sql.Tx, lo
 	}
 
 	if len(assignments) > 0 {
-		// Column names come from the fixed table above, never from input.
-		query := `UPDATE global_settings SET ` + strings.Join(assignments, ", ") + ` WHERE id = 1`
+		// Column names come from the fixed table above, never from input;
+		// the values are bound parameters.
+		query := `UPDATE global_settings SET ` + strings.Join(assignments, ", ") + ` WHERE id = 1` //nolint:gosec // column names come from the fixed v18Settings table
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 			return fmt.Errorf("seed runtime settings: %w", err)
 		}

@@ -9,10 +9,10 @@ import (
 func TestParseAndValidateInt(t *testing.T) {
 	spec := FieldSpec{Name: "history_window", Kind: KindInt, Min: 0, Max: 200}
 
-	for raw, want := range map[string]string{"15": "15", " 007 ": "7", "0": "0", "200": "200"} {
-		got, err := spec.ParseAndValidate(raw)
-		if err != nil || got != want {
-			t.Fatalf("raw %q: want %q, got %q err %v", raw, want, got, err)
+	for _, c := range []struct{ raw, want string }{{"15", "15"}, {" 007 ", "7"}, {"0", "0"}, {"200", "200"}} {
+		got, err := spec.ParseAndValidate(c.raw)
+		if err != nil || got != c.want {
+			t.Fatalf("raw %q: want %q, got %q err %v", c.raw, c.want, got, err)
 		}
 	}
 	for _, raw := range []string{"", "abc", "1.5", "-1", "201", "1e3"} {
@@ -29,10 +29,12 @@ func TestParseAndValidateInt(t *testing.T) {
 func TestParseAndValidateDuration(t *testing.T) {
 	spec := FieldSpec{Name: "processing_timeout", Kind: KindDuration, Min: (10 * time.Second).Milliseconds(), Max: (15 * time.Minute).Milliseconds()}
 
-	for raw, want := range map[string]string{"90s": "1m30s", " 2m0s ": "2m", "10s": "10s", "15m": "15m", "2m30s": "2m30s"} {
-		got, err := spec.ParseAndValidate(raw)
-		if err != nil || got != want {
-			t.Fatalf("raw %q: want %q, got %q err %v", raw, want, got, err)
+	for _, c := range []struct{ raw, want string }{
+		{"90s", "1m30s"}, {" 2m0s ", "2m"}, {"10s", "10s"}, {"15m", "15m"}, {"2m30s", "2m30s"},
+	} {
+		got, err := spec.ParseAndValidate(c.raw)
+		if err != nil || got != c.want {
+			t.Fatalf("raw %q: want %q, got %q err %v", c.raw, c.want, got, err)
 		}
 	}
 	for _, raw := range []string{"", "soon", "9s", "16m", "-30s", "10.0005s", "30"} {

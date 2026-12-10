@@ -83,11 +83,6 @@ func Apply(ctx context.Context, db *sql.DB, log *slog.Logger, opts ...Option) er
 	return nil
 }
 
-// applyMigration runs one step with an empty environment.
-func applyMigration(ctx context.Context, db *sql.DB, migration migrationStep, log *slog.Logger) error {
-	return applyMigrationWithEnv(ctx, db, migration, log, Env{})
-}
-
 func applyMigrationWithEnv(ctx context.Context, db *sql.DB, migration migrationStep, log *slog.Logger, env Env) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

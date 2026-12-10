@@ -21,7 +21,7 @@ func legacyV5Database(t *testing.T, whitelist []int64) *sql.DB {
 
 	ctx := context.Background()
 	for _, migration := range schemaMigrations[:5] {
-		if err := applyMigration(ctx, db, migration, nil); err != nil {
+		if err := applyMigration(ctx, db, migration); err != nil {
 			t.Fatalf("apply migration %s: %v", migration.name, err)
 		}
 	}
