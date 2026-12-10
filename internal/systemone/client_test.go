@@ -499,6 +499,37 @@ func TestListModels(t *testing.T) {
 	}
 }
 
+// The model list is fetched for the admin picker: it gets its own short
+// deadline instead of waiting for the per-request ceiling.
+func TestListModelsHasItsOwnDeadline(t *testing.T) {
+	client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"laya"}]}`))
+	}), func(cfg *Config) { cfg.Timeout = MaxTimeout })
+	inner := client.client.Transport
+	if inner == nil {
+		inner = http.DefaultTransport
+	}
+	var remaining time.Duration
+	client.client.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if deadline, ok := req.Context().Deadline(); ok {
+			remaining = time.Until(deadline)
+		}
+
+		return inner.RoundTrip(req)
+	})
+
+	if _, err := client.ListModels(context.Background()); err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+	if remaining <= 0 || remaining > listModelsTimeout {
+		t.Fatalf("listing must run under its own %s deadline, got %v", listModelsTimeout, remaining)
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 func TestListModelsRejectsMalformedLists(t *testing.T) {
 	cases := map[string]string{
 		"not json":    `{"data":`,

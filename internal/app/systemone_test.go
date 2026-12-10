@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"telegram-ollama-reply-bot/internal/config"
 )
@@ -17,9 +16,7 @@ func systemOneTestConfig(mainURL, ownURL string) *config.Config {
 	cfg.LLM.Backends.OpenAICompat = config.OpenAICompatBackendConfig{BaseURL: mainURL, APIToken: "main-token"}
 	cfg.SystemOne = config.SystemOneConfig{
 		BaseURL:          ownURL,
-		Timeout:          time.Second,
 		MaxResponseBytes: 1 << 20,
-		InputBudgetBytes: 1 << 20,
 	}
 
 	if ownURL != "" {

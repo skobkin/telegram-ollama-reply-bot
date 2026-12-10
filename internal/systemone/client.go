@@ -56,15 +56,30 @@ type Config struct {
 	// header (llama.cpp without --api-key requires none).
 	APIKey string
 	// Timeout bounds one HTTP request. It applies independently of the
-	// caller's context deadline; whichever fires first wins.
+	// caller's context deadline; whichever fires first wins. The bot sets
+	// MaxTimeout here and passes the admin-tuned decision timeout through
+	// the context of each call.
 	Timeout time.Duration
 	// MaxResponseBytes caps the response body read.
 	MaxResponseBytes int64
 	// InputBudgetBytes caps the serialized request body. It is the final
 	// composition bound; callers compose within it, the client refuses
-	// anything larger.
+	// anything larger. The bot sets MaxInputBudgetBytes here and composes
+	// each request within the admin-tuned size.
 	InputBudgetBytes int64
 }
+
+// Hard ceilings of the client. The admin-tuned decision timeout and request
+// size are runtime settings whose ranges stay within them, so the client
+// configured with these never refuses what a setting allows.
+const (
+	MaxTimeout          = 5 * time.Minute
+	MaxInputBudgetBytes = int64(1 << 20)
+)
+
+// listModelsTimeout bounds the model list fetch for the admin picker, which
+// must never wait for the per-request ceiling.
+const listModelsTimeout = 30 * time.Second
 
 // Client evaluates typed decision questions against one configured System
 // One backend. Evaluate performs exactly one HTTP attempt per call: bounded
@@ -241,6 +256,9 @@ func (c *Client) ListModels(ctx context.Context) ([]modelcaps.Model, error) {
 	if !c.Configured() {
 		return nil, ErrNotConfigured
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
+	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.modelsURL.String(), nil)
 	if err != nil {

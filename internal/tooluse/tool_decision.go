@@ -310,6 +310,14 @@ func (r *Runtime) evaluateDecision(ctx context.Context, callCtx CallContext, dec
 		return nil, fmt.Errorf("%w: %d bytes exceeds the %d byte budget", errDecisionRequestTooLarge, len(serialized), maxDecisionRequestBytes)
 	}
 
+	// One call runs under the decision timeout of the run's settings
+	// snapshot; the turn deadline still applies on top.
+	if timeout := callCtx.run.runtime.DecisionTimeout; timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
 	answers, err := r.decisionClient.Evaluate(ctx, request)
 	if err != nil {
 		// Defense in depth: the shared client already sanitizes its errors,

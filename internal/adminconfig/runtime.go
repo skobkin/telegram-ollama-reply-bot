@@ -325,7 +325,7 @@ var runtimeFields = []runtimeField{
 	}, func(s *RuntimeSettings) *int { return &s.DecisionHistoryLimit }),
 	durationField(FieldSpec{
 		Name: "decision_timeout", Label: "Decision timeout",
-		Help: "The longest one decision request may take. Slow CPU-only decision backends need more.",
+		Help: "The longest one decision request may take. Slow CPU-only decision backends need more. The processing timeout still bounds the whole operation.",
 		Min:  ms(5 * time.Second), Max: ms(5 * time.Minute), Default: "1m", Presets: []string{"30s", "1m", "2m"},
 	}, func(s *RuntimeSettings) *time.Duration { return &s.DecisionTimeout }),
 	byteSizeField(FieldSpec{

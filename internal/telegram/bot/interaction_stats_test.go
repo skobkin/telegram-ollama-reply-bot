@@ -208,7 +208,7 @@ func TestInteractionDecisionOutcomeClassification(t *testing.T) {
 			})
 
 			client := &fakeDecisionClient{answers: tc.answers, err: tc.err}
-			stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+			stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 			t.Cleanup(stop)
 
 			p.deliver(t, proactiveGroupUpdate("routine chatter"))
@@ -490,7 +490,7 @@ func TestInteractionExecutionEffectClasses(t *testing.T) {
 
 		// Every case decides Reply.
 		client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 		t.Cleanup(stop)
 
 		return p
@@ -546,7 +546,7 @@ func TestInteractionExecutionEffectClasses(t *testing.T) {
 		})
 
 		client := &fakeDecisionClient{answers: decisionAnswers(0.1, 1.0, 0.0)}
-		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 		t.Cleanup(stop)
 		p.llm.mu.Lock()
 		p.llm.responses = []llm.Response{
@@ -667,7 +667,7 @@ func TestInteractionExecutionEffectClasses(t *testing.T) {
 		})
 
 		client := &fakeDecisionClient{answers: decisionAnswers(0.1, 1.0, 0.0)}
-		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 		t.Cleanup(stop)
 		p.llm.mu.Lock()
 		p.llm.responses = []llm.Response{
@@ -811,7 +811,7 @@ func TestInteractionDispatchPrecedesCompletion(t *testing.T) {
 	})
 
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
 
 	// Hold the generation mid-turn so dispatch and completion separate.
@@ -884,7 +884,7 @@ func TestInteractionEffectiveGenerationModelFallback(t *testing.T) {
 	})
 
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("who made you"))
@@ -919,7 +919,7 @@ func TestInteractionResetDuringActiveInference(t *testing.T) {
 	// Gate the client mid-Evaluate: the operation is in active inference.
 	gate := make(chan struct{})
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0), gate: gate}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("inferring"))

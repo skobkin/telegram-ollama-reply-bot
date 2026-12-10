@@ -45,7 +45,7 @@ func TestProactiveDecisionIsLogged(t *testing.T) {
 			p.llm.mu.Lock()
 			p.llm.buildErr = llm.ErrTemplateProcessing
 			p.llm.mu.Unlock()
-			stop := p.bot.SetProactiveDecisions(&fakeDecisionClient{answers: tc.answers}, &fakePersonaSource{}, 96*1024, "route-model")
+			stop := p.bot.SetProactiveDecisions(&fakeDecisionClient{answers: tc.answers}, &fakePersonaSource{}, "route-model")
 			t.Cleanup(stop)
 
 			p.deliver(t, proactiveGroupUpdate("probe message"))

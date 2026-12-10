@@ -13,6 +13,7 @@ import (
 	"telegram-ollama-reply-bot/internal/interactivity"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/statistics"
+	"telegram-ollama-reply-bot/internal/systemone"
 )
 
 func runtimeWith(change func(*adminconfig.RuntimeSettings)) *adminconfig.RuntimeSettings {
@@ -45,7 +46,7 @@ func TestDecisionHistoryFollowsTheSettingsSnapshot(t *testing.T) {
 		})
 	}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.9, 0.0, 0.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("fresh chatter for evaluation"))
@@ -62,6 +63,71 @@ func TestDecisionHistoryFollowsTheSettingsSnapshot(t *testing.T) {
 	// newest history entries are the last seeded note and the trigger.
 	if strings.Contains(body, "seeded-note-4") || !strings.Contains(body, "seeded-note-6") {
 		t.Fatalf("the decision must see only the newest messages: %s", body)
+	}
+}
+
+// limitsDecisionClient answers like fakeDecisionClient and records the size
+// of each request and the deadline it ran under.
+type limitsDecisionClient struct {
+	fakeDecisionClient
+	sizes     []int
+	remaining []time.Duration
+}
+
+func (c *limitsDecisionClient) Evaluate(ctx context.Context, req systemone.Request) (map[string]systemone.Answer, error) {
+	encoded, _ := json.Marshal(req)
+	left := time.Duration(-1)
+	if deadline, ok := ctx.Deadline(); ok {
+		left = time.Until(deadline)
+	}
+	c.mu.Lock()
+	c.sizes = append(c.sizes, len(encoded))
+	c.remaining = append(c.remaining, left)
+	c.mu.Unlock()
+
+	return c.fakeDecisionClient.Evaluate(ctx, req)
+}
+
+// A proactive decision request is composed within the snapshot's request
+// size and runs under the snapshot's decision timeout.
+func TestDecisionRequestFollowsTheSnapshotLimits(t *testing.T) {
+	p := newProactiveTestBot(t, func(s *adminStoreStub) {
+		s.DefaultInteractivityMode = adminconfig.InteractivityMentionsReplies
+		s.DefaultInteractionProfile = adminconfig.ProfileTalkLow
+		s.SystemOneModel = "decision-model"
+		s.Runtime = runtimeWith(func(r *adminconfig.RuntimeSettings) {
+			r.DecisionInputBudgetBytes = 8 << 10
+			r.DecisionHistoryLimit = 40
+			r.DecisionTimeout = 2 * time.Minute
+			// The processing timeout bounds the whole operation; it must
+			// be longer for the decision timeout to be the binding one.
+			r.ProcessingTimeout = 5 * time.Minute
+		})
+	})
+	scope := state.ConversationScope{ChatID: -100999}
+	for i := 1; i <= 30; i++ {
+		p.history.AppendMessage(scope, state.Message{
+			MessageID: 100 + i,
+			Name:      "Dana",
+			Text:      fmt.Sprintf("note %d %s", i, strings.Repeat("long chatter ", 60)),
+			ChatID:    -100999,
+			CreatedAt: time.Now().Add(time.Duration(i-40) * time.Minute),
+		})
+	}
+	client := &limitsDecisionClient{fakeDecisionClient: fakeDecisionClient{answers: decisionAnswers(0.9, 0.0, 0.0)}}
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	t.Cleanup(stop)
+
+	p.deliver(t, proactiveGroupUpdate("fresh chatter for evaluation"))
+	waitFor(t, func() bool { return client.calls() >= 1 })
+
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.sizes[0] > 8<<10 {
+		t.Fatalf("the request must fit the 8 KiB snapshot budget, got %d bytes", client.sizes[0])
+	}
+	if left := client.remaining[0]; left < 110*time.Second || left > 2*time.Minute {
+		t.Fatalf("the request must run under the 2m snapshot timeout, %v left", left)
 	}
 }
 

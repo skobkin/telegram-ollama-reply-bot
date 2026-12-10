@@ -36,8 +36,6 @@ type proactiveDecisions struct {
 	// persona renders decision personas and captures the operation's
 	// template body at snapshot time.
 	persona interactivity.PersonaSource
-	// budget caps the whole serialized decision request (composition limit).
-	budget int64
 }
 
 // SetProactiveDecisions wires the proactive participation feature: eligible
@@ -45,14 +43,15 @@ type proactiveDecisions struct {
 // engine, and a positive decision runs the proactive reaction or reply turn.
 // The bot contributes the history source from its own reply-context builder;
 // the caller contributes the shared System One client, the persona renderer,
-// the request composition budget, and the environment chat route model the
+// and the environment chat route model the
 // generation falls back to when a chat override is empty (recorded as the
 // effective generation model in statistics). It returns the participation
 // runner's stop function: call it at shutdown before previews, the
 // dispatcher, and the tool runtime go away, so in-flight proactive turns
 // drain while every dependency they use is still alive. A nil client or
-// persona keeps the feature entirely off.
-func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona interactivity.PersonaSource, inputBudgetBytes int64, chatRouteModel string) func() {
+// persona keeps the feature entirely off. The request size and timeout of
+// each decision come from the operation's settings snapshot.
+func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona interactivity.PersonaSource, chatRouteModel string) func() {
 	if client == nil || persona == nil {
 		return nil
 	}
@@ -60,10 +59,7 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 	b.chatRouteModel = chatRouteModel
 
 	runner := newParticipationRunner(b.ctx, b.logger)
-	decisions := &proactiveDecisions{
-		persona: persona,
-		budget:  inputBudgetBytes,
-	}
+	decisions := &proactiveDecisions{persona: persona}
 	decisions.engineFor = func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys) interactionDecider {
 		engine, err := interactivity.NewEngine(interactivity.EngineDeps{
 			Client: &instrumentedDecisionClient{
@@ -81,7 +77,8 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 				window:  llmcontext.WindowFor(resolved.Runtime.HistoryWindow, resolved.Runtime.HistorySummaryThreshold),
 				limit:   resolved.Runtime.DecisionHistoryLimit,
 			},
-			InputBudgetBytes: decisions.budget,
+			InputBudgetBytes: resolved.Runtime.DecisionInputBudgetBytes,
+			Timeout:          resolved.Runtime.DecisionTimeout,
 		}, b.logger)
 		if err != nil {
 			// Wiring misconfiguration: treated as feature-off for this task.

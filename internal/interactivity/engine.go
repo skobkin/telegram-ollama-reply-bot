@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/state"
@@ -214,6 +215,9 @@ type EngineDeps struct {
 	// composition limit, not a fit guarantee for the backend's context
 	// window; overflow errors there fail silent to Ignore as well.
 	InputBudgetBytes int64
+	// Timeout bounds the decision request, on top of the caller's context.
+	// Zero leaves the caller's context alone.
+	Timeout time.Duration
 }
 
 // Engine is the production InteractionDecisionEngine.
@@ -278,7 +282,7 @@ func (e *Engine) Decide(ctx context.Context, input DecisionInput) (ActionDecisio
 		return ignoreDecision(ReasonEvidenceInvalid, DecisionScores{}), err
 	}
 
-	answers, err := e.deps.Client.Evaluate(ctx, request)
+	answers, err := e.evaluate(ctx, request)
 	if err != nil {
 		// The client returns sanitized, content-free errors already; keep
 		// the transport class distinct from protocol anomalies.
@@ -295,6 +299,17 @@ func (e *Engine) Decide(ctx context.Context, input DecisionInput) (ActionDecisio
 	}
 
 	return EvaluatePolicy(profile, scores), nil
+}
+
+// evaluate sends the decision request under the engine's timeout.
+func (e *Engine) evaluate(ctx context.Context, request systemone.Request) (map[string]systemone.Answer, error) {
+	if e.deps.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.deps.Timeout)
+		defer cancel()
+	}
+
+	return e.deps.Client.Evaluate(ctx, request)
 }
 
 // hydrateTarget invokes the input's lazy provider. A nil provider is an

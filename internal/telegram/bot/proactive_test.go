@@ -344,7 +344,6 @@ func (p *proactiveTestBot) wireFakeEngine(t *testing.T) *fakeDecisionEngine {
 			return engine
 		},
 		persona: &fakePersonaSource{},
-		budget:  96 * 1024,
 	}
 	p.bot.participation = newParticipationRunner(p.bot.ctx, p.bot.logger)
 	t.Cleanup(p.bot.participation.Close)
@@ -701,7 +700,7 @@ func TestProactiveNoOpIsFree(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	// Wrap the engine the wiring builds, so the test can prove the engine
@@ -794,7 +793,7 @@ func TestProactiveNoOpSkipsImageHydration(t *testing.T) {
 	p.bot.imageRecognition.Enabled = true
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, tg.Update{UpdateID: 45, Message: &tg.Message{
@@ -837,7 +836,7 @@ func TestProactiveUnconfiguredModelSkipsImageHydration(t *testing.T) {
 	// file from the Bot API and run vision inference.
 	p.bot.imageRecognition.Enabled = true
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, tg.Update{UpdateID: 46, Message: &tg.Message{
@@ -879,7 +878,7 @@ func TestProactiveQueuedTaskHonorsModeChange(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	// The flip: by the time the task acquires the slot, the chat is disabled.
@@ -917,7 +916,7 @@ func TestProactiveReactTurnIsReactionOnly(t *testing.T) {
 		// threshold; react suitable 1.0 >= .60. Reply is disallowed by flags.
 		answers: decisionAnswers(0.1, 1.0, 0.0),
 	}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 	p.llm.mu.Lock()
 	p.llm.responses = []llm.Response{
@@ -972,7 +971,7 @@ func TestProactiveReplyRunsOrdinaryPath(t *testing.T) {
 		// threshold; reply suitable 1.0 >= .70.
 		answers: decisionAnswers(0.05, 0.0, 1.0),
 	}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("does anyone know a good pho place"))
@@ -1032,7 +1031,7 @@ func TestProactiveDecisionContextCarriesReactions(t *testing.T) {
 	}
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("fresh chatter for evaluation"))
@@ -1087,7 +1086,7 @@ func TestProactiveReplyFailureIsSilent(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 	p.llm.mu.Lock()
 	p.llm.err = llm.ErrLlmBackendRequestFailed
@@ -1119,7 +1118,7 @@ func TestProactiveDecisionFailureIsSilent(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{err: systemone.ErrMalformed}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("hello from the outage"))
@@ -1454,7 +1453,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
 	gate := make(chan struct{})
 	client.gate = gate
-	stop := p.bot.SetProactiveDecisions(client, realPersonaSource{prompts: prompts, fallbackChatModel: "env-chat-model"}, 96*1024, "env-chat-model")
+	stop := p.bot.SetProactiveDecisions(client, realPersonaSource{prompts: prompts, fallbackChatModel: "env-chat-model"}, "env-chat-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("anyone up for pho later?"))
@@ -1571,7 +1570,7 @@ func TestProactiveLogsStayIdentifierFree(t *testing.T) {
 	// Scenario 1: the decision itself fails (backend anomaly class).
 	client := &fakeDecisionClient{err: systemone.ErrMalformed}
 	persona := &fakePersonaSource{}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("first probe message"))
@@ -1624,7 +1623,7 @@ func TestProactiveQueuedTaskHonorsAccessRevocation(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
 	t.Cleanup(stop)
 
 	// The flip: eligibility at Submit time (mentions_or_replies, talk-low,

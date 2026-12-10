@@ -63,7 +63,7 @@ func newRealSystemOneProactiveBot(t *testing.T, response string) (*proactiveTest
 		s.SystemOneModel = "d1-2b"
 		s.ChatModel = "generation-model"
 	})
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, 96*1024, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
 	t.Cleanup(stop)
 	p.llm.mu.Lock()
 	p.llm.responses = []llm.Response{

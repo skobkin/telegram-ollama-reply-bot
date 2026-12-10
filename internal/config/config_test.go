@@ -1327,14 +1327,8 @@ func TestLoadSystemOneDefaults(t *testing.T) {
 	if cfg.SystemOne.BaseURL != "" {
 		t.Fatalf("expected System One to be unconfigured by default, got base url %q", cfg.SystemOne.BaseURL)
 	}
-	if cfg.SystemOne.Timeout != 60*time.Second {
-		t.Fatalf("unexpected System One timeout default: %s", cfg.SystemOne.Timeout)
-	}
 	if cfg.SystemOne.MaxResponseBytes != 4<<20 {
 		t.Fatalf("unexpected System One max response bytes default: %d", cfg.SystemOne.MaxResponseBytes)
-	}
-	if cfg.SystemOne.InputBudgetBytes != 96<<10 {
-		t.Fatalf("unexpected System One input budget default: %d", cfg.SystemOne.InputBudgetBytes)
 	}
 }
 
@@ -1342,9 +1336,7 @@ func TestLoadUsesExplicitSystemOneConfig(t *testing.T) {
 	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("SYSTEMONE__BASE_URL", "http://llama-swap.internal:8080")
 	t.Setenv("SYSTEMONE__API_KEY", "decision-token")
-	t.Setenv("SYSTEMONE__TIMEOUT", "45s")
 	t.Setenv("SYSTEMONE__MAX_RESPONSE_BYTES", "1048576")
-	t.Setenv("SYSTEMONE__INPUT_BUDGET_BYTES", "49152")
 
 	cfg, err := Load()
 	if err != nil {
@@ -1357,14 +1349,8 @@ func TestLoadUsesExplicitSystemOneConfig(t *testing.T) {
 	if cfg.SystemOne.APIKey != "decision-token" {
 		t.Fatalf("unexpected System One api key: %q", cfg.SystemOne.APIKey)
 	}
-	if cfg.SystemOne.Timeout != 45*time.Second {
-		t.Fatalf("unexpected System One timeout: %s", cfg.SystemOne.Timeout)
-	}
 	if cfg.SystemOne.MaxResponseBytes != 1<<20 {
 		t.Fatalf("unexpected System One max response bytes: %d", cfg.SystemOne.MaxResponseBytes)
-	}
-	if cfg.SystemOne.InputBudgetBytes != 48<<10 {
-		t.Fatalf("unexpected System One input budget: %d", cfg.SystemOne.InputBudgetBytes)
 	}
 }
 
@@ -1388,20 +1374,8 @@ func TestLoadRejectsInvalidSystemOneConfig(t *testing.T) {
 		env  map[string]string
 	}{
 		{
-			name: "zero timeout",
-			env:  map[string]string{"SYSTEMONE__TIMEOUT": "0s"},
-		},
-		{
-			name: "negative timeout",
-			env:  map[string]string{"SYSTEMONE__TIMEOUT": "-5s"},
-		},
-		{
 			name: "zero max response bytes",
 			env:  map[string]string{"SYSTEMONE__MAX_RESPONSE_BYTES": "0"},
-		},
-		{
-			name: "zero input budget",
-			env:  map[string]string{"SYSTEMONE__INPUT_BUDGET_BYTES": "0"},
 		},
 		{
 			name: "invalid base url",
@@ -1457,9 +1431,7 @@ func TestSystemOneConfigValidateRejectsKeyWithoutBaseURL(t *testing.T) {
 	// isolate the key-without-url rule.
 	cfg := SystemOneConfig{
 		APIKey:           "orphan-token",
-		Timeout:          60 * time.Second,
 		MaxResponseBytes: 4 << 20,
-		InputBudgetBytes: 96 << 10,
 	}
 
 	if err := cfg.Validate(); err == nil {

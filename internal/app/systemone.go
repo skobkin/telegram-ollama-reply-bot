@@ -15,12 +15,14 @@ import (
 // client cannot use only leaves the client unconfigured: nothing asked for a
 // decision backend, so it must not refuse the boot.
 func newSystemOneClient(cfg *config.Config, logger *slog.Logger) (*systemone.Client, error) {
+	// The timeout and the request size are runtime settings applied per
+	// call; the client only enforces their hard ceilings.
 	connection := systemone.Config{
 		BaseURL:          cfg.SystemOne.BaseURL,
 		APIKey:           cfg.SystemOne.APIKey,
-		Timeout:          cfg.SystemOne.Timeout,
+		Timeout:          systemone.MaxTimeout,
 		MaxResponseBytes: cfg.SystemOne.MaxResponseBytes,
-		InputBudgetBytes: cfg.SystemOne.InputBudgetBytes,
+		InputBudgetBytes: systemone.MaxInputBudgetBytes,
 	}
 	if connection.BaseURL != "" {
 		return systemone.New(connection, logger)

@@ -381,19 +381,12 @@ type SystemOneConfig struct {
 	// require it; a llama.cpp server without --api-key accepts requests
 	// without any Authorization header.
 	APIKey string `koanf:"api_key"`
-	// Timeout bounds a single /v1/systemone request. Decision models answer
-	// in forward passes without token generation, but CPU-only deployments
-	// still prefill a persona-sized state, so the default is generous.
-	Timeout time.Duration `koanf:"timeout"`
 	// MaxResponseBytes caps how much of an error or answer body the client is
 	// willing to read. The protocol allows bodies up to 32 MiB; this bot never
 	// needs more than a fraction of that.
 	MaxResponseBytes int64 `koanf:"max_response_bytes"`
-	// InputBudgetBytes bounds the serialized decision request (state +
-	// questions + protocol overhead). It is a composition limit, not a
-	// guarantee that the request fits the model's context window or the
-	// server's batch limits — those are deployment concerns.
-	InputBudgetBytes int64 `koanf:"input_budget_bytes"`
+	// The decision timeout and request size are runtime settings (admin
+	// menu, 🧠 Interactivity), not deployment configuration.
 }
 
 // Validate checks the System One section so a mistyped value refuses the boot
@@ -403,24 +396,10 @@ type SystemOneConfig struct {
 // mirroring the image-recognition endpoint rules: credentials must never
 // silently attach to an unspecified destination.
 func (c SystemOneConfig) Validate() error {
-	if c.Timeout <= 0 {
-		return fmt.Errorf(
-			"systemone.timeout must be positive (env SYSTEMONE__TIMEOUT), got %s",
-			c.Timeout,
-		)
-	}
-
 	if c.MaxResponseBytes <= 0 {
 		return fmt.Errorf(
 			"systemone.max_response_bytes must be positive (env SYSTEMONE__MAX_RESPONSE_BYTES), got %d",
 			c.MaxResponseBytes,
-		)
-	}
-
-	if c.InputBudgetBytes <= 0 {
-		return fmt.Errorf(
-			"systemone.input_budget_bytes must be positive (env SYSTEMONE__INPUT_BUDGET_BYTES), got %d",
-			c.InputBudgetBytes,
 		)
 	}
 
@@ -751,9 +730,7 @@ func applyDefaults(k *koanf.Koanf) error {
 		"content.fetch.max_redirects":                5,
 		"content.fetch.user_agent":                   DefaultContentUserAgent,
 		"content.extract.backends":                   "readability,trafilatura,domdistiller",
-		"systemone.timeout":                          "60s",
 		"systemone.max_response_bytes":               int64(4 << 20),
-		"systemone.input_budget_bytes":               int64(96 << 10),
 		"image_generation.timeout":                   "60s",
 		"image_generation.max_image_bytes":           int64(10_000_000),
 		"image_generation.max_concurrent":            2,

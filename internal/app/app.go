@@ -762,7 +762,6 @@ func Run(ctx context.Context) (runErr error) {
 		stopParticipation = botService.SetProactiveDecisions(
 			systemOneClient,
 			decisionPersonaSource{prompts: prompts, fallbackChatModel: envChatRouteModel(cfg.LLM)},
-			cfg.SystemOne.InputBudgetBytes,
 			envChatRouteModel(cfg.LLM),
 		)
 		// The main connector serves decisions by default; until a model is
