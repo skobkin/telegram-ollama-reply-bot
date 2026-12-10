@@ -88,13 +88,13 @@ func TestSayNothingStopsBatchAndGeneration(t *testing.T) {
 				stub.responses = append(stub.responses, llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "must not request")})
 				recorder := &recordingDispatcher{}
 				runtime := newEventRuntime(t, stub, recorder)
-				runtime.config.MaxIterations = rounds // terminal success on the final allowed iteration
 				runtime.registry.Register(Definition{Name: "effect", SideEffecting: true, Handler: func(_ context.Context, _ CallContext, _ json.RawMessage) (toolResult, error) {
 					effects = append(effects, "done")
 
 					return toolResult{Status: execution.StatusOK}, nil
 				}})
-				result, err := runtime.ReplyWithTools(context.Background(), eventRequest())
+				// Terminal success on the final allowed iteration.
+				result, err := runtime.ReplyWithTools(context.Background(), withRounds(eventRequest(), rounds))
 				if err != nil || !result.IntentionalSilence || result.Reply != "" {
 					t.Fatalf("result = %+v, err = %v", result, err)
 				}

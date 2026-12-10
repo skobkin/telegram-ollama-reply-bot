@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/extractor"
 	"telegram-ollama-reply-bot/internal/content/search"
 	"telegram-ollama-reply-bot/internal/llm"
@@ -217,7 +218,7 @@ func TestRuntimeReturnsGenerateErrorWhenChatToolGenerateFailsImmediately(t *test
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -266,7 +267,7 @@ func TestRuntimeExecutesToolCallsAndReturnsFinalReply(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -322,7 +323,7 @@ func TestRuntimeAllowsEmptyFinalReplyAfterSuccessfulSideEffectTool(t *testing.T)
 		&stubActionSender{diceMessage: &tg.Message{MessageID: 55, Dice: &tg.Dice{Emoji: "🎲", Value: 6}}},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -365,7 +366,7 @@ func TestRuntimeAllowsNoChoicesAfterSuccessfulSideEffectTool(t *testing.T) {
 		&stubActionSender{diceMessage: &tg.Message{MessageID: 55, Dice: &tg.Dice{Emoji: "🎲", Value: 6}}},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -414,7 +415,7 @@ func TestRuntimeRejectsEmptyFinalReplyAfterNonSideEffectTool(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -461,7 +462,7 @@ func TestRuntimeRejectsNoChoicesAfterNonSideEffectTool(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -497,13 +498,17 @@ func TestRuntimeRespectsConfiguredIterationLimit(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 1},
+		Config{},
 	)
+	// The round limit comes from the turn's settings snapshot.
+	settings := adminconfig.DefaultRuntimeSettings()
+	settings.ToolLoopMaxIterations = 1
 
 	_, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
 		Scope:        state.ConversationScope{ChatID: 1},
 		PromptScope:  llm.PromptScope{ChatID: 1},
 		ReplyContext: llm.ChatReplyContext{UserMessage: llm.TextMessage(llm.RoleUser, "hi")},
+		TurnConfig:   llm.TurnConfig{Runtime: &settings},
 	})
 	if !errors.Is(err, ErrToolLoopLimitReached) {
 		t.Fatalf("expected ErrToolLoopLimitReached, got %v", err)
@@ -520,7 +525,7 @@ func TestSendPollUsesCurrentTopic(t *testing.T) {
 		sender,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, ok := runtime.registry.Lookup("send_poll")
@@ -550,7 +555,7 @@ func TestSendQuizUsesCurrentTopicAndCorrectOption(t *testing.T) {
 		sender,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, ok := runtime.registry.Lookup("send_quiz")
@@ -591,7 +596,7 @@ func TestSendQuizRejectsInvalidCorrectOptionIndex(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("send_quiz")
@@ -611,7 +616,7 @@ func TestSendDiceUsesCurrentTopicAndReturnsValue(t *testing.T) {
 		sender,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, ok := runtime.registry.Lookup("send_dice")
@@ -652,7 +657,7 @@ func TestSendDiceDefaultsAndRejectsUnsupportedEmoji(t *testing.T) {
 		sender,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("send_dice")
@@ -686,7 +691,7 @@ func TestReminderToolsAreRegisteredByDefault(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	names := make([]string, 0, len(runtime.registry.DefaultDefinitions()))
@@ -710,7 +715,7 @@ func TestNewToolsAreRegisteredByDefault(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	names := make([]string, 0, len(runtime.registry.DefaultDefinitions()))
@@ -770,7 +775,7 @@ func TestListRecentLinksUsesScopeAndDeduplicates(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, ok := runtime.registry.Lookup("list_recent_links")
@@ -819,7 +824,7 @@ func TestListRecentLinksReturnsEmptyWhenNoLinksFound(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("list_recent_links")
@@ -864,7 +869,7 @@ func TestSearchHistorySupportsAnyAllAndFuzzyMatching(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("search_history")
@@ -946,7 +951,7 @@ func TestSearchHistoryLargeLimitAndValidation(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("search_history")
@@ -1034,7 +1039,7 @@ func TestGetMessageThreadContextBuildsChainAndAdjacentReplies(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, ok := runtime.registry.Lookup("get_message_thread_context")
@@ -1129,7 +1134,7 @@ func TestGetMessageThreadContextFallsBackToEmbeddedReplyChain(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("get_message_thread_context")
@@ -1166,7 +1171,7 @@ func TestGetMessageThreadContextFallsBackToCurrentMessageWhenNotReply(t *testing
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("get_message_thread_context")
@@ -1238,7 +1243,7 @@ func TestGetMessageThreadContextRespectsCapsAndTopicScope(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	definition, _ := runtime.registry.Lookup("get_message_thread_context")
@@ -1310,7 +1315,7 @@ func TestSearchWebToolIsConditionalAndReturnsProvider(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 	if _, ok := runtimeWithoutSearch.registry.Lookup("search_web"); ok {
 		t.Fatal("did not expect search_web when search is unavailable")
@@ -1328,7 +1333,7 @@ func TestSearchWebToolIsConditionalAndReturnsProvider(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 	definition, ok := runtimeWithSearch.registry.Lookup("search_web")
 	if !ok {
@@ -1617,7 +1622,7 @@ func TestThreadContextBudgetKeepsTriggerAndReplyTarget(t *testing.T) {
 	for i := 9; i <= 11; i++ {
 		store.AppendMessage(scope, state.Message{MessageID: i, Text: strings.Repeat("adjacent ", 30), ReplyTo: previous.ReplyTo})
 	}
-	runtime := New(&stubLLM{}, store, &stubExtractor{}, nil, &stubActionSender{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{MaxIterations: 6})
+	runtime := New(&stubLLM{}, store, &stubExtractor{}, nil, &stubActionSender{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	result, err := runtime.getMessageThreadContext(context.Background(), CallContext{Scope: scope, Requester: *previous}, nil)
 	if err != nil {
 		t.Fatal(err)

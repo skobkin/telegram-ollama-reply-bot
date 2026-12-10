@@ -249,6 +249,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 				URLFetchPolicy:         resolved.URLFetchPolicy,
 				ImageGenerationEnabled: resolved.ImageGenerationEnabled,
 				ImageGenerationModel:   resolved.ImageGenerationModel,
+				Runtime:                &runtime,
 			},
 			RequesterMediaGroupID:   message.MediaGroupID,
 			AllowedTools:            opts.allowedTools,

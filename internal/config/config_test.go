@@ -25,10 +25,6 @@ func TestLoadUsesFeatureDefaults(t *testing.T) {
 	if cfg.LLM.Features.ImageRecognition.Model != "gemma4:e4b" {
 		t.Fatalf("expected image recognition model to inherit chat model, got %q", cfg.LLM.Features.ImageRecognition.Model)
 	}
-
-	if cfg.LLM.ToolLoopMaxIterations != 6 {
-		t.Fatalf("expected tool loop max iterations default to be 6, got %d", cfg.LLM.ToolLoopMaxIterations)
-	}
 }
 
 func TestLoadUsesFeatureDefaultsForEmptyOptionalModels(t *testing.T) {
@@ -55,7 +51,6 @@ func TestLoadUsesExplicitFeatureModels(t *testing.T) {
 	t.Setenv("LLM__FEATURES__IMAGE_RECOGNITION__MODEL", "vision-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", "secret")
-	t.Setenv("LLM__TOOL_LOOP_MAX_ITERATIONS", "9")
 
 	cfg, err := Load()
 	if err != nil {
@@ -74,10 +69,6 @@ func TestLoadUsesExplicitFeatureModels(t *testing.T) {
 	}
 	if cfg.LLM.Features.ImageRecognition.Model != "vision-model" {
 		t.Fatalf("unexpected image recognition model: %q", cfg.LLM.Features.ImageRecognition.Model)
-	}
-
-	if cfg.LLM.ToolLoopMaxIterations != 9 {
-		t.Fatalf("unexpected tool loop max iterations: %d", cfg.LLM.ToolLoopMaxIterations)
 	}
 }
 
@@ -861,30 +852,30 @@ func TestLoadDecodesIntegerEnvVarsInBase10(t *testing.T) {
 	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	// Leading zeros must not flip into octal parsing.
-	t.Setenv("LLM__TOOL_LOOP_MAX_ITERATIONS", "010")
+	t.Setenv("STATE__HISTORY_STREAMS_MAX", "010")
 	t.Setenv("STATE__MAX_BYTES", "010")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("load 010: %v", err)
 	}
-	if cfg.LLM.ToolLoopMaxIterations != 10 {
-		t.Fatalf("expected 010 to decode as 10, got %d", cfg.LLM.ToolLoopMaxIterations)
+	if cfg.State.HistoryStreamsMax != 10 {
+		t.Fatalf("expected 010 to decode as 10, got %d", cfg.State.HistoryStreamsMax)
 	}
 	if cfg.State.MaxBytes != 10 {
 		t.Fatalf("expected 010 to decode as 10 for int64 fields, got %d", cfg.State.MaxBytes)
 	}
 
-	t.Setenv("LLM__TOOL_LOOP_MAX_ITERATIONS", "08")
+	t.Setenv("STATE__HISTORY_STREAMS_MAX", "08")
 	t.Setenv("STATE__MAX_BYTES", "08")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("load 08: %v", err)
 	}
-	if cfg.LLM.ToolLoopMaxIterations != 8 {
-		t.Fatalf("expected 08 to decode as 8, got %d", cfg.LLM.ToolLoopMaxIterations)
+	if cfg.State.HistoryStreamsMax != 8 {
+		t.Fatalf("expected 08 to decode as 8, got %d", cfg.State.HistoryStreamsMax)
 	}
 
-	t.Setenv("LLM__TOOL_LOOP_MAX_ITERATIONS", "abc")
+	t.Setenv("STATE__HISTORY_STREAMS_MAX", "abc")
 	if _, err = Load(); err == nil {
 		t.Fatalf("expected load to fail on a non-numeric integer value")
 	}

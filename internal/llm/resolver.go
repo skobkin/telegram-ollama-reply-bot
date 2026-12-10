@@ -49,4 +49,18 @@ type TurnConfig struct {
 	// operation. Empty means none is selected and generate_image stays
 	// unavailable: there is no environment fallback for it.
 	ImageGenerationModel string
+	// Runtime is the operation's runtime settings snapshot. Nil means the
+	// defaults: a caller that forgets to set it gets the documented
+	// behavior, never a zero limit.
+	Runtime *adminconfig.RuntimeSettings
+}
+
+// RuntimeOrDefault returns the operation's runtime settings, or the
+// defaults when none were set.
+func (c TurnConfig) RuntimeOrDefault() adminconfig.RuntimeSettings {
+	if c.Runtime == nil {
+		return adminconfig.DefaultRuntimeSettings()
+	}
+
+	return *c.Runtime
 }

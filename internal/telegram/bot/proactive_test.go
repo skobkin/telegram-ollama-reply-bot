@@ -327,7 +327,7 @@ func newProactiveTestBot(t *testing.T, configure func(*adminStoreStub)) *proacti
 		apiActionSender{api: botAPI},
 		nil,
 		slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		tooluse.Config{MaxIterations: 6, BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName, Username: testBotID.Username}},
+		tooluse.Config{BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName, Username: testBotID.Username}},
 	)
 	testBot.registerRoutes(bh)
 
@@ -1448,7 +1448,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 		apiActionSender{api: p.apiBot},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		tooluse.Config{MaxIterations: 6, BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName, Username: testBotID.Username}},
+		tooluse.Config{BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName, Username: testBotID.Username}},
 	)
 
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}

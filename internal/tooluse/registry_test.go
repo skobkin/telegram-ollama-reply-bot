@@ -22,7 +22,7 @@ func newRegistryForTest(t *testing.T) *Runtime {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 }
 

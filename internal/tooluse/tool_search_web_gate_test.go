@@ -35,7 +35,7 @@ func newSearchGateRuntime(stub *stubLLM, searcher search.Searcher) *Runtime {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 }
 

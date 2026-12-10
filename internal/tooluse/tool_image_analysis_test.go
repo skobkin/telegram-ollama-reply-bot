@@ -41,7 +41,7 @@ func newImageToolsRuntime(t *testing.T) (*Runtime, *stubAnalyzer, state.Conversa
 	t.Helper()
 
 	store := memory.New(memory.Config{}, testLogger()).Conversations()
-	runtime := New(nil, store, nil, nil, nil, nil, testLogger(), Config{MaxIterations: 6})
+	runtime := New(nil, store, nil, nil, nil, nil, testLogger(), Config{})
 	analyzer := &stubAnalyzer{analysis: "fresh analysis"}
 	runtime.AttachImageAnalyzer(analyzer)
 
@@ -499,7 +499,7 @@ func TestReplyWithTools_AccountsUsageAcrossMultipleToolCalls(t *testing.T) {
 	store.AppendMessage(scope, imageMessage(31, 7, 0, "f1"))
 
 	analyzer := &stubAnalyzer{analysis: "first analysis"}
-	runtime := New(nil, store, nil, nil, nil, nil, testLogger(), Config{MaxIterations: 6})
+	runtime := New(nil, store, nil, nil, nil, nil, testLogger(), Config{})
 	runtime.AttachImageAnalyzer(analyzer)
 
 	llmStub := &stubLLM{responses: []llm.Response{

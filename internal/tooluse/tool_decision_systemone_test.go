@@ -43,7 +43,7 @@ func realDecisionRuntime(t *testing.T, response string) *Runtime {
 		&stubActionSender{},
 		nil,
 		logger,
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.AttachDecisionTools(client)
 

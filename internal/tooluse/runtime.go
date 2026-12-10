@@ -69,7 +69,6 @@ func (i BotIdentity) zero() bool {
 }
 
 type Config struct {
-	MaxIterations int
 	// BotIdentity is the bot's verified identity from the startup GetMe.
 	// The zero value disables identity-bound tools (set_reaction reports a
 	// pre-send error instead of inventing an actor).
@@ -295,9 +294,6 @@ func New(llmService llmService, history state.ConversationStore, extractor extra
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if cfg.MaxIterations <= 0 {
-		cfg.MaxIterations = 6
-	}
 
 	runtime := &Runtime{
 		llm:       llmService,
@@ -455,6 +451,7 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		imageGenerationEnabled: req.TurnConfig.ImageGenerationEnabled,
 		imageGenerationModel:   req.TurnConfig.ImageGenerationModel,
 		proactive:              req.Proactive,
+		runtime:                req.TurnConfig.RuntimeOrDefault(),
 	}
 
 	var (
@@ -488,7 +485,11 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		return Result{Usage: usagePointer(totalUsage), ToolCalls: records, AdvertisedTools: sortedNames(advertisedEver)}, err
 	}
 
-	for i := 0; i < r.config.MaxIterations; i++ {
+	// Stored values are at least 1 by the setting's range; the floor only
+	// guards a hand-built snapshot, which would otherwise never call the
+	// model at all.
+	maxIterations := max(run.runtime.ToolLoopMaxIterations, 1)
+	for i := 0; i < maxIterations; i++ {
 		r.prepareReactionAvailability(ctx, req, run)
 		definitions := r.resolveDefinitions(req, run)
 		run.advertised = make(map[string]Definition, len(definitions))

@@ -59,7 +59,7 @@ func newEventRuntime(t *testing.T, stub *stubLLM, dispatcher execution.Dispatche
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, Dispatcher: dispatcher},
+		Config{Dispatcher: dispatcher},
 	)
 }
 
@@ -283,7 +283,7 @@ func TestReplyWithToolsCompletesSideEffectOnlyRunWithoutReply(t *testing.T) {
 		&stubActionSender{diceMessage: &tg.Message{MessageID: 55, Dice: &tg.Dice{Emoji: "🎲", Value: 6}}},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, Dispatcher: recorder},
+		Config{Dispatcher: recorder},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), eventRequest())
@@ -352,12 +352,13 @@ func TestReplyWithToolsClassifiesFailureReasons(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			recorder := &recordingDispatcher{}
 			runtime := newEventRuntime(t, tt.stub, recorder)
+			req := request
 			if tt.wantReason == execution.ReasonLoopLimit {
-				runtime.config.MaxIterations = 1
+				req = withRounds(req, 1)
 			}
 			_ = baseResponse
 
-			_, err := runtime.ReplyWithTools(context.Background(), request)
+			_, err := runtime.ReplyWithTools(context.Background(), req)
 			if err == nil {
 				t.Fatal("expected error")
 			}

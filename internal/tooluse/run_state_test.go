@@ -63,7 +63,7 @@ func TestToolCallContextCarriesEffectiveRunIDAndMediaGroup(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 	runtime.registry.Register(probe)
 

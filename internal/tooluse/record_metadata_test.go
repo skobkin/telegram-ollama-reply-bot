@@ -219,11 +219,10 @@ func TestResultPreparationFailureKeepsConfirmedSideEffectAndExecutionStatus(t *t
 
 func TestRecordsAndAdvertisementSurviveLoopExhaustion(t *testing.T) {
 	r, model := restrictedRuntime(t, &stubActionSender{})
-	r.config.MaxIterations = 2
 	r.registry.Register(Definition{Name: "probe", Handler: okHandler})
 	model.responses = []llm.Response{toolCalls("probe"), toolCalls("probe"), toolCalls("probe")}
 
-	result, err := r.ReplyWithTools(context.Background(), ChatRequest{AllowedTools: []string{"probe"}})
+	result, err := r.ReplyWithTools(context.Background(), withRounds(ChatRequest{AllowedTools: []string{"probe"}}, 2))
 	if !errors.Is(err, ErrToolLoopLimitReached) {
 		t.Fatalf("expected the loop limit, got %v", err)
 	}

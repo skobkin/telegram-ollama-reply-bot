@@ -76,7 +76,6 @@ const (
 type LLMConfig struct {
 	Backends                BackendConfig          `koanf:"backends"`
 	Features                FeatureConfig          `koanf:"features"`
-	ToolLoopMaxIterations   int                    `koanf:"tool_loop_max_iterations"`
 	ImageRecognitionEnabled bool                   `koanf:"image_recognition_enabled"`
 	ImageRecognition        ImageRecognitionConfig `koanf:"image_recognition"`
 }
@@ -783,7 +782,6 @@ func Load() (*Config, error) {
 // these defaults.
 func applyDefaults(k *koanf.Koanf) error {
 	defaults := map[string]any{
-		"llm.tool_loop_max_iterations":               6,
 		"llm.image_recognition_enabled":              true,
 		"llm.image_recognition.recognizer":           ImageRecognizerOpenAICompat,
 		"llm.image_recognition.max_image_bytes":      int64(10 << 20),

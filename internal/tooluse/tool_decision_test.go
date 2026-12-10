@@ -47,7 +47,7 @@ func decisionTestRuntime(t *testing.T, client *stubDecisionClient) *Runtime {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.AttachDecisionTools(client)
 
@@ -100,7 +100,7 @@ func TestDecisionToolsDetachedWithoutClient(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.AttachDecisionTools(nil)
 
@@ -656,7 +656,7 @@ func TestDecisionToolsNotAdvertisedWithoutModel(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.AttachDecisionTools(&stubDecisionClient{})
 	stub.responses = []llm.Response{{Message: llm.TextMessage(llm.RoleAssistant, "done")}}
@@ -708,7 +708,7 @@ func TestDecisionToolExecutionRejectsUnconfiguredTurn(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.AttachDecisionTools(client)
 	stub.responses = []llm.Response{

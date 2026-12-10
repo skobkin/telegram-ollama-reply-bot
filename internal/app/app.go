@@ -603,9 +603,8 @@ func Run(ctx context.Context) (runErr error) {
 		reminderService,
 		logManager.Logger("tooluse"),
 		tooluse.Config{
-			MaxIterations: cfg.LLM.ToolLoopMaxIterations,
-			BotIdentity:   botIdentityFromUser(botUser),
-			Dispatcher:    dispatcher,
+			BotIdentity: botIdentityFromUser(botUser),
+			Dispatcher:  dispatcher,
 		},
 	)
 	tools.AttachReactionAvailability(reactionavailability.New(telegramAPI, logManager.Logger("reactionavailability")))

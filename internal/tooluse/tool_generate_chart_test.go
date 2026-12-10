@@ -178,7 +178,7 @@ func TestReplyWithToolsRecordsConfirmedChartSideEffect(t *testing.T) {
 	}}
 	sender := &stubActionSender{message: &tg.Message{MessageID: 55}}
 	runtime := New(stub, memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations(),
-		&stubExtractor{}, nil, sender, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{MaxIterations: 6})
+		&stubExtractor{}, nil, sender, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 
 	result, err := runtime.ReplyWithTools(context.Background(), eventRequest())
 	if err != nil {

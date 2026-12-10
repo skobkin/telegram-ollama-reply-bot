@@ -15,7 +15,7 @@ import (
 
 func attachmentTestRuntime(history state.ConversationStore) *Runtime {
 	return New(&stubLLM{}, history, &stubExtractor{}, nil, &stubActionSender{}, nil,
-		slog.New(slog.NewTextHandler(io.Discard, nil)), Config{MaxIterations: 6})
+		slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 }
 
 func botPollMessage(id int) state.Message {

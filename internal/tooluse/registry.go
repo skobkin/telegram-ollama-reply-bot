@@ -149,6 +149,9 @@ type runState struct {
 	// runtime's sequential calls mutate them.
 	stickerAttempted bool
 	stickerMisses    int
+	// runtime is the run's runtime settings snapshot (tool rounds, sticker
+	// cooldown, …), pinned like webSearchEnabled.
+	runtime adminconfig.RuntimeSettings
 }
 
 type CallContext struct {

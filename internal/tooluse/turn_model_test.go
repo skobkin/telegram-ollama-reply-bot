@@ -46,7 +46,7 @@ func TestReplyWithToolsThreadsTurnModelAcrossIterations(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{
@@ -104,7 +104,7 @@ func TestReplyWithToolsUnsetTurnConfigKeepsEnvironmentFallback(t *testing.T) {
 		&stubActionSender{},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	if _, err := runtime.ReplyWithTools(context.Background(), ChatRequest{

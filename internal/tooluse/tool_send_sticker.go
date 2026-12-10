@@ -14,11 +14,6 @@ import (
 const (
 	sendStickerToolName = "send_sticker"
 
-	// stickerProactiveCooldown is the per-chat spacing between a sticker
-	// send and the next PROACTIVE one. Explicit requests (mention, reply to
-	// the bot, private chat) are never declined by it.
-	stickerProactiveCooldown = 30 * time.Second
-
 	// stickerMissLimit bounds unknown or malformed sticker ids per turn;
 	// they never consume the send attempt, but guessing is not unlimited.
 	stickerMissLimit = 3
@@ -40,10 +35,13 @@ func (s *runState) canSendSticker() bool {
 }
 
 // proactivelyCooling reports whether this run is proactive and its chat is
-// inside the sticker cooldown.
+// inside the sticker cooldown. The cooldown is the per-chat spacing between
+// a sticker send and the next PROACTIVE one, from the run's settings
+// snapshot (0 = off). Explicit requests (mention, reply to the bot, private
+// chat) are never declined by it.
 func (r *Runtime) proactivelyCooling(call CallContext) bool {
 	return call.run != nil && call.run.proactive &&
-		r.stickerCooldown.cooling(call.Scope.ChatID, r.stickerClock(), stickerProactiveCooldown)
+		r.stickerCooldown.cooling(call.Scope.ChatID, r.stickerClock(), call.run.runtime.StickerProactiveCooldown)
 }
 
 // sendStickerPresentation hides send_sticker whenever calling it cannot
@@ -110,7 +108,7 @@ func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args jso
 	if contextDone(ctx) {
 		return stickerCancelledResult(), nil
 	}
-	if admitted, wait := r.stickerCooldown.admit(callCtx.Scope.ChatID, run.proactive, r.stickerClock(), stickerProactiveCooldown); !admitted {
+	if admitted, wait := r.stickerCooldown.admit(callCtx.Scope.ChatID, run.proactive, r.stickerClock(), run.runtime.StickerProactiveCooldown); !admitted {
 		declined := NewToolError("sticker_cooldown", ErrorRateLimited, "A sticker was sent in this chat moments ago.", false, "Reply with text or say nothing instead.")
 		declined.RetryAfterSeconds = int((wait + time.Second - 1) / time.Second)
 

@@ -43,7 +43,7 @@ func newSetReactionRuntime(t *testing.T, store state.ConversationStore, sender *
 		sender,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.reactions.spacing = 10 * time.Millisecond
 	runtime.reactions.pad = 10 * time.Millisecond

@@ -54,7 +54,7 @@ func restrictedRuntime(t *testing.T, sender *stubActionSender) (*Runtime, *stubL
 		sender,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6, BotIdentity: testBotIdentity},
+		Config{BotIdentity: testBotIdentity},
 	)
 	runtime.reactions.spacing = 10 * time.Millisecond
 	runtime.reactions.pad = 10 * time.Millisecond
@@ -322,12 +322,12 @@ func TestRestrictedRunTextOnlyResponseEndsRun(t *testing.T) {
 	}
 }
 
-// TestRestrictedRunIterationLimitStillApplies pins that MaxIterations bounds
-// a restricted run whose model keeps calling the (failing) allowed tool.
+// TestRestrictedRunIterationLimitStillApplies pins that the round limit
+// bounds a restricted run whose model keeps calling the (failing) allowed
+// tool.
 func TestRestrictedRunIterationLimitStillApplies(t *testing.T) {
 	sender := &stubActionSender{reactionErr: errors.New("backend down")}
 	runtime, stub := restrictedRuntime(t, sender)
-	runtime.config.MaxIterations = 3
 
 	call := llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
 		{ID: "call", Name: "set_reaction", Arguments: json.RawMessage(`{"emoji":"🎉"}`)},
@@ -338,12 +338,12 @@ func TestRestrictedRunIterationLimitStillApplies(t *testing.T) {
 		{Message: llm.TextMessage(llm.RoleAssistant, "unreachable")},
 	}
 
-	_, err := runtime.ReplyWithTools(context.Background(), restrictedReactionRequest())
+	_, err := runtime.ReplyWithTools(context.Background(), withRounds(restrictedReactionRequest(), 3))
 	if !errors.Is(err, ErrToolLoopLimitReached) {
 		t.Fatalf("iteration limit must still bound restricted runs, got %v", err)
 	}
 	if stub.buildCount != 3 {
-		t.Fatalf("expected exactly MaxIterations builds, got %d", stub.buildCount)
+		t.Fatalf("expected exactly one build per allowed round, got %d", stub.buildCount)
 	}
 }
 
@@ -368,7 +368,7 @@ func TestUnrestrictedRunIgnoresCompletionFlag(t *testing.T) {
 		&stubActionSender{diceMessage: &tg.Message{MessageID: 55, Dice: &tg.Dice{Emoji: "🎲", Value: 6}}},
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{MaxIterations: 6},
+		Config{},
 	)
 
 	result, err := runtime.ReplyWithTools(context.Background(), ChatRequest{

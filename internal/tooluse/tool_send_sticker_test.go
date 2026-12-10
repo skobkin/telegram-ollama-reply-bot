@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
 
@@ -38,8 +39,47 @@ func directSticker(tst *testing.T, sender *stubActionSender) (*Runtime, *time.Ti
 	return r, &clock
 }
 
+// testStickerCooldown is the default proactive sticker cooldown.
+var testStickerCooldown = adminconfig.DefaultRuntimeSettings().StickerProactiveCooldown
+
+// withRounds sets the tool-call round limit of a request's settings
+// snapshot.
+func withRounds(req ChatRequest, rounds int) ChatRequest {
+	settings := req.TurnConfig.RuntimeOrDefault()
+	settings.ToolLoopMaxIterations = rounds
+	req.TurnConfig.Runtime = &settings
+
+	return req
+}
+
 func stickerCall(chat int64, topic int, proactive bool) CallContext {
-	return CallContext{Scope: state.ConversationScope{ChatID: chat, TopicID: topic}, run: &runState{proactive: proactive}}
+	return stickerCallWith(chat, topic, proactive, adminconfig.DefaultRuntimeSettings())
+}
+
+func stickerCallWith(chat int64, topic int, proactive bool, runtime adminconfig.RuntimeSettings) CallContext {
+	return CallContext{Scope: state.ConversationScope{ChatID: chat, TopicID: topic}, run: &runState{proactive: proactive, runtime: runtime}}
+}
+
+// The proactive sticker cooldown comes from the run's settings snapshot: a
+// longer cooldown declines where the default would admit, and 0 turns the
+// cooldown off.
+func TestStickerCooldownFollowsTheRunSnapshot(tst *testing.T) {
+	long := adminconfig.DefaultRuntimeSettings()
+	long.StickerProactiveCooldown = 2 * time.Minute
+	r, clock := directSticker(tst, sentOK())
+	sendStickerID(tst, r, stickerCallWith(5, 0, true, long), "sticker_01")
+	*clock = clock.Add(time.Minute)
+	if result := sendStickerID(tst, r, stickerCallWith(5, 0, true, long), "sticker_02"); result.Error == nil || result.Error.Code != "sticker_cooldown" {
+		tst.Fatalf("a 2m cooldown must decline after 1m: %+v", result)
+	}
+
+	off := adminconfig.DefaultRuntimeSettings()
+	off.StickerProactiveCooldown = 0
+	r, _ = directSticker(tst, sentOK())
+	sendStickerID(tst, r, stickerCallWith(5, 0, true, off), "sticker_01")
+	if result := sendStickerID(tst, r, stickerCallWith(5, 0, true, off), "sticker_02"); result.Status != "ok" {
+		tst.Fatalf("a 0 cooldown must never decline: %+v", result.Error)
+	}
 }
 
 func sendStickerID(tst *testing.T, r *Runtime, call CallContext, id string) toolResult {
@@ -251,7 +291,7 @@ func TestOnlyADispatchAttemptAffectsTheCooldown(tst *testing.T) {
 	cancel()
 	_, _ = r.sendSticker(ctx, proactiveNow(), json.RawMessage(`{"id":"sticker_01"}`)) // pre-dispatch cancel
 	_, _ = r.sendSticker(context.Background(), proactiveNow(), json.RawMessage(`{"bad":1}`))
-	if r.stickerCooldown.cooling(5, r.stickerClock(), stickerProactiveCooldown) {
+	if r.stickerCooldown.cooling(5, r.stickerClock(), testStickerCooldown) {
 		tst.Fatalf("declined, invalid and cancelled calls must not stamp the cooldown")
 	}
 	if len(sender.stickerCalls()) != 0 {
@@ -375,7 +415,7 @@ func TestStickerToolsAreHiddenWhenTheyCannotSucceed(tst *testing.T) {
 	if !available(send, stickerCall(6, 0, true)) {
 		tst.Fatalf("the cooldown is per chat")
 	}
-	*clock = clock.Add(stickerProactiveCooldown)
+	*clock = clock.Add(testStickerCooldown)
 	if !available(send, stickerCall(5, 0, true)) {
 		tst.Fatalf("the tool returns after the window")
 	}
@@ -385,18 +425,18 @@ func TestStickerLimiterIsBounded(tst *testing.T) {
 	var l chatCooldown
 	now := stickerTestNow
 	for chat := int64(0); chat < chatCooldownMaxEntries+500; chat++ {
-		l.admit(chat, false, now, stickerProactiveCooldown)
+		l.admit(chat, false, now, testStickerCooldown)
 	}
 	if len(l.last) > chatCooldownMaxEntries {
 		tst.Fatalf("the cooldown map must stay bounded, has %d entries", len(l.last))
 	}
-	if !l.cooling(chatCooldownMaxEntries+499, now, stickerProactiveCooldown) {
+	if !l.cooling(chatCooldownMaxEntries+499, now, testStickerCooldown) {
 		tst.Fatalf("the most recent chat must still be stamped")
 	}
 
 	// Expired entries are pruned first when the cap is hit.
-	later := now.Add(2 * stickerProactiveCooldown)
-	l.admit(1_000_000, false, later, stickerProactiveCooldown)
+	later := now.Add(2 * testStickerCooldown)
+	l.admit(1_000_000, false, later, testStickerCooldown)
 	if len(l.last) > 2 {
 		tst.Fatalf("expired entries must be pruned at the cap, have %d", len(l.last))
 	}

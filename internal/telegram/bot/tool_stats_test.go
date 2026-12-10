@@ -23,6 +23,9 @@ func toolStatsTurn(ctx context.Context, t *testing.T, p *proactiveTestBot, trigg
 	msg := *pipelineGroupUpdate(21, "hello").Message
 	user := state.Message{MessageID: msg.MessageID, ChatID: msg.Chat.ID, FromID: 21, Text: msg.Text}
 	p.history.AppendMessage(scopeFromMessage(msg), user)
+	// A resolved config always carries a settings snapshot; these fixtures
+	// build theirs by hand, so they take the defaults.
+	resolved.Runtime = adminconfig.DefaultRuntimeSettings()
 
 	p.bot.runConversationTurn(ctx, msg, user, resolved, turnOptions{
 		trigger: trigger, errorPolicy: silentErrors, delivery: discardText,
@@ -122,8 +125,7 @@ func TestConversationTurnCancelledTurnKeepsToolStatistics(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p.bot.tools = tooluse.New(p.llm, p.history, nil, nil, apiActionSender{api: p.apiBot}, nil, p.bot.logger, tooluse.Config{
-		MaxIterations: 6,
-		BotIdentity:   tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName},
+		BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName},
 		Dispatcher: silenceEventHook(func(event execution.Event) {
 			if _, ok := event.(execution.ToolCompleted); ok {
 				cancel() // cancelled right after the tool executed
@@ -178,8 +180,7 @@ func TestConversationTurnHallucinatedToolFoldsIntoUnregistered(t *testing.T) {
 func TestConversationTurnToolResetDuringTurnDropsTheTurn(t *testing.T) {
 	p := newProactiveTestBot(t, nil)
 	p.bot.tools = tooluse.New(p.llm, p.history, nil, nil, apiActionSender{api: p.apiBot}, nil, p.bot.logger, tooluse.Config{
-		MaxIterations: 6,
-		BotIdentity:   tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName},
+		BotIdentity: tooluse.BotIdentity{UserID: testBotID.ID, Name: testBotID.FirstName},
 		Dispatcher: silenceEventHook(func(event execution.Event) {
 			if _, ok := event.(execution.ToolCompleted); ok {
 				p.bot.stats.ResetToolUsage() // an admin reset while the turn is in flight

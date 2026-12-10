@@ -26,8 +26,7 @@ func newRecordingRuntime(t *testing.T, sender *stubActionSender) (*Runtime, stat
 
 	history := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	runtime := New(&stubLLM{}, history, &stubExtractor{}, nil, sender, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{
-		MaxIterations: 6,
-		BotIdentity:   BotIdentity{UserID: 999, Name: "Kitsu Bot", Username: "kitsubot"},
+		BotIdentity: BotIdentity{UserID: 999, Name: "Kitsu Bot", Username: "kitsubot"},
 	})
 
 	return runtime, history
@@ -294,8 +293,7 @@ func TestReplyWithToolsRecordsASendExactlyOnce(t *testing.T) {
 	sender := &stubActionSender{message: &tg.Message{MessageID: 61, Date: sentDate}}
 	history := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	runtime := New(stub, history, &stubExtractor{}, nil, sender, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{
-		MaxIterations: 6,
-		BotIdentity:   BotIdentity{UserID: 999, Name: "Kitsu Bot", Username: "kitsubot"},
+		BotIdentity: BotIdentity{UserID: 999, Name: "Kitsu Bot", Username: "kitsubot"},
 	})
 
 	req := eventRequest()
