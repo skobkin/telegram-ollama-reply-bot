@@ -10,7 +10,10 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 )
 
-var sectionCodes = []string{"pe", "md", "ia", "rs", "tl"}
+// sectionPaths lists every leaf section as the codes tapped from the hub.
+var sectionPaths = [][]string{
+	{"pe"}, {"md"}, {"ia"}, {"rs"}, {"ls"}, {"tl", "tg"}, {"tl", "tw"}, {"tl", "ti"}, {"sy"},
+}
 
 func openChatHub(t *testing.T, c *Controller, session *Session) *Screen {
 	t.Helper()
@@ -18,14 +21,25 @@ func openChatHub(t *testing.T, c *Controller, session *Session) *Screen {
 	return tap(t, c, session, VerbChat, strconv.FormatInt(testGroupID, 10)).Render.Built
 }
 
-// sectionFields opens every section from the hub on screen and returns the
-// fields their buttons edit.
+// sectionFields opens every section reachable from the hub on screen and
+// returns the fields their buttons edit.
 func sectionFields(t *testing.T, c *Controller, session *Session, global bool) []string {
 	t.Helper()
 
 	seen := map[string]bool{}
-	for _, code := range sectionCodes {
-		screen := tap(t, c, session, VerbSection, code).Render.Built
+	for _, path := range sectionPaths {
+		var outcome Outcome
+		for _, code := range path {
+			outcome = tap(t, c, session, VerbSection, code)
+		}
+		if outcome.Render == nil {
+			if global {
+				t.Fatalf("section %v must open in the global scope", path)
+			}
+
+			continue // global-only section
+		}
+		screen := outcome.Render.Built
 		for _, row := range screen.Rows {
 			for _, button := range row {
 				action, err := DecodeAction(button.Data)
@@ -42,7 +56,9 @@ func sectionFields(t *testing.T, c *Controller, session *Session, global bool) [
 				seen[name] = true
 			}
 		}
-		tap(t, c, session, VerbBack)
+		for range path {
+			tap(t, c, session, VerbBack)
+		}
 	}
 
 	names := make([]string, 0, len(seen))
@@ -73,8 +89,9 @@ func TestBothScopesShareOneHubLayout(t *testing.T) {
 	global := tap(t, c, session, VerbGlobalSet).Render.Built
 	want := []string{
 		"👤 Persona › | 🤖 Models ›",
-		"🧠 Interactivity › | 💬 Replies & summaries ›",
-		"🛠 Tools › | 📝 Prompts ›",
+		"🧠 Interactivity › | 💬 Replies & history ›",
+		"📰 Link summaries › | 🛠 Tools ›",
+		"📝 Prompts › | ⚙ System ›",
 		"‹ Back | ⌂ Home | ✕ Close",
 	}
 	labels := func(screen *Screen) []string {
@@ -97,11 +114,12 @@ func TestBothScopesShareOneHubLayout(t *testing.T) {
 	tap(t, c, session, VerbHome)
 	chat := openChatHub(t, c, session)
 	got := labels(chat)
-	if len(got) != 7 || !slices.Equal(got[:3], want[:3]) || got[6] != want[3] {
+	// The chat hub has no System section: it holds global settings only.
+	if len(got) != 8 || !slices.Equal(got[:3], want[:3]) || got[3] != "📝 Prompts ›" || got[7] != want[4] {
 		t.Fatalf("chat hub rows: %q", got)
 	}
-	if !strings.Contains(got[3], "allowlist") || !strings.Contains(got[4], "Reset") || !strings.Contains(got[5], "Reset ALL") {
-		t.Fatalf("chat actions: %q", got[3:6])
+	if !strings.Contains(got[4], "allowlist") || !strings.Contains(got[5], "Reset") || !strings.Contains(got[6], "Reset ALL") {
+		t.Fatalf("chat actions: %q", got[4:7])
 	}
 	for _, text := range []string{"Access: ", "Overrides: none — everything is inherited."} {
 		if !strings.Contains(chat.Text, text) {
@@ -153,27 +171,24 @@ func TestSectionsHideWhatTheDeploymentCannotUse(t *testing.T) {
 			t.Errorf("chat %s must be hidden while previews are off", hidden)
 		}
 	}
-	// The URL fetch policy needs no backend, so it is all the Tools section
+	// The URL fetch policy needs no backend, so it is all the Web section
 	// has left here.
-	tools := tap(t, c, session, VerbSection, "tl").Render.Built
-	if buttons := screenButtons(tools); !strings.Contains(buttons, "URL fetching") || strings.Contains(buttons, "Web search") {
-		t.Errorf("tools section:\n%s", buttons)
+	tap(t, c, session, VerbSection, "tl")
+	web := tap(t, c, session, VerbSection, "tw").Render.Built
+	if buttons := screenButtons(web); !strings.Contains(buttons, "URL fetching") || strings.Contains(buttons, "Web search") {
+		t.Errorf("web section:\n%s", buttons)
 	}
 }
 
-// No real section can end up empty today, so the notice is checked on one
-// reduced to a setting the preview master switch hides.
+// The chat Tools ▸ General section holds only keep tool history, which the
+// preview master switch hides: the screen says so instead of staying blank.
 func TestEmptySectionSaysSo(t *testing.T) {
-	index := slices.IndexFunc(settingsSections, func(s settingsSection) bool { return s.code == "tl" })
-	original := settingsSections[index]
-	t.Cleanup(func() { settingsSections[index] = original })
-	settingsSections[index].chat = []string{"preview_mode"}
-
 	c, _ := newTestController(t)
 	session := mustOpen(t, c)
 	openChatHub(t, c, session)
 
-	empty := tap(t, c, session, VerbSection, "tl").Render.Built
+	tap(t, c, session, VerbSection, "tl")
+	empty := tap(t, c, session, VerbSection, "tg").Render.Built
 	if !strings.Contains(empty.Text, "No settings are available here right now.") {
 		t.Errorf("empty section: %q", empty.Text)
 	}

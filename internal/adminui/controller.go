@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -276,10 +277,28 @@ type ControllerOptions struct {
 	// configured proactive participation from seeing group messages. Nil
 	// never warns.
 	PrivacyModeBlocks func(context.Context) bool
+	// Unavailable maps a field to the enum or list options this deployment
+	// cannot use, each with the reason shown to the admin (a provider
+	// without an API key). Such options are shown but cannot be selected.
+	Unavailable map[string]map[string]string
 }
 
 // ControllerOption mutates ControllerOptions at wiring time.
 type ControllerOption func(*ControllerOptions)
+
+// WithUnavailableOption marks one option of an enum or list field as
+// unusable in this deployment, with the reason the editor shows.
+func WithUnavailableOption(field, value, reason string) ControllerOption {
+	return func(o *ControllerOptions) {
+		if o.Unavailable == nil {
+			o.Unavailable = map[string]map[string]string{}
+		}
+		if o.Unavailable[field] == nil {
+			o.Unavailable[field] = map[string]string{}
+		}
+		o.Unavailable[field][value] = reason
+	}
+}
 
 // StatsReportRenderer renders the PNG report presenter for one snapshot
 // (internal/statistics/pngreport). The seam keeps the chart dependency
@@ -815,10 +834,17 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		return nil
 
 	case VerbSection:
-		if s.Screen.Kind != ScreenHub || len(action.Args) != 1 {
+		if len(action.Args) != 1 {
 			return errInvalidArg
 		}
-		if _, ok := sectionByCode(action.Args[0]); !ok {
+		section, ok := sectionByCode(action.Args[0])
+		if !ok || !section.availableIn(s.Screen.ChatID == 0) {
+			return errInvalidArg
+		}
+		// Top-level sections open from the hub, children from their parent.
+		fromHub := s.Screen.Kind == ScreenHub && section.parent == ""
+		fromParent := s.Screen.Kind == ScreenSection && section.parent != "" && s.Screen.Section == section.parent
+		if !fromHub && !fromParent {
 			return errInvalidArg
 		}
 		s.PushScreen(ScreenState{Kind: ScreenSection, Section: action.Args[0], ChatID: s.Screen.ChatID})
@@ -844,7 +870,9 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err != nil {
 			return err
 		}
-		if spec.Kind != adminconfig.KindString {
+		switch spec.Kind {
+		case adminconfig.KindString, adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
+		default:
 			return errInvalidArg
 		}
 		current, err := c.currentFieldValue(ctx, scopeFromScreen(s), name)
@@ -1287,10 +1315,22 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 	case VerbModelPick:
 		return c.handleModelPick(ctx, adminID, s, action)
 
+	case VerbListToggle, VerbListUp, VerbListDown:
+		return c.handleListVerb(ctx, adminID, s, action)
+
 	case VerbClearGlobal:
 		name, spec, err := fieldFromArgs(s, action)
 		if err != nil {
 			return err
+		}
+		if scopeFromScreen(s) == 0 && canResetToDefault(spec) {
+			if err := c.service.SetGlobalSetting(ctx, name, spec.Default, adminID); err != nil {
+				return err
+			}
+			s.setNotice(NoticeSuccess, "Reset to the default.")
+			s.MarkRerender()
+
+			return nil
 		}
 		if scopeFromScreen(s) != 0 || !spec.Clearable || !isClearableModelField(name) {
 			return errInvalidArg
@@ -1468,6 +1508,14 @@ func (c *Controller) handleValueVerb(ctx context.Context, adminID int64, s *Sess
 	switch spec.Kind {
 	case adminconfig.KindEnum:
 		// validated inside the service Set operation
+		if reason, unavailable := c.opts.Unavailable[name][value]; unavailable {
+			s.setNotice(NoticeWarning, spec.EnumLabel(value)+" is unavailable: "+reason)
+			s.MarkRerender()
+
+			return nil
+		}
+	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
+		// presets, validated inside the service Set operation
 	case adminconfig.KindBool:
 		switch value {
 		case "on":
@@ -1512,6 +1560,74 @@ func (c *Controller) handleValueVerb(ctx context.Context, adminID int64, s *Sess
 		return err
 	}
 
+	s.setNotice(NoticeSuccess, "Saved.")
+	s.MarkRerender()
+
+	return nil
+}
+
+// handleListVerb adds, removes or moves one entry of an ordered list field.
+// Unavailable entries cannot be added, and the list keeps MinItems entries.
+func (c *Controller) handleListVerb(ctx context.Context, adminID int64, s *Session, action Action) error {
+	if len(action.Args) != 2 || s.Screen.Kind != ScreenFieldEditor {
+		return errInvalidArg
+	}
+	scope := scopeFromScreen(s)
+	name, spec, err := fieldFromArgs(s, action)
+	if err != nil || spec.Kind != adminconfig.KindList {
+		return errInvalidArg
+	}
+	entry := action.Args[1]
+	if !slices.ContainsFunc(spec.Enum, func(o adminconfig.EnumOption) bool { return o.Value == entry }) {
+		return errInvalidArg
+	}
+	current, err := c.currentFieldValue(ctx, scope, name)
+	if err != nil {
+		return err
+	}
+
+	list := splitList(current)
+	index := slices.Index(list, entry)
+	switch action.Verb {
+	case VerbListToggle:
+		switch {
+		case index >= 0 && len(list) <= spec.MinItems:
+			s.setNotice(NoticeWarning, fmt.Sprintf("%s: keep at least %d — add another entry first.", spec.Label, spec.MinItems))
+			s.MarkRerender()
+
+			return nil
+		case index >= 0:
+			list = slices.Delete(list, index, index+1)
+		default:
+			if reason, unavailable := c.opts.Unavailable[name][entry]; unavailable {
+				s.setNotice(NoticeWarning, spec.EnumLabel(entry)+" is unavailable: "+reason)
+				s.MarkRerender()
+
+				return nil
+			}
+			list = append(list, entry)
+		}
+	case VerbListUp:
+		if index <= 0 {
+			return clearNotice(s)
+		}
+		list[index-1], list[index] = list[index], list[index-1]
+	case VerbListDown:
+		if index < 0 || index == len(list)-1 {
+			return clearNotice(s)
+		}
+		list[index], list[index+1] = list[index+1], list[index]
+	}
+
+	value := strings.Join(list, ",")
+	if scope == 0 {
+		err = c.service.SetGlobalSetting(ctx, name, value, adminID)
+	} else {
+		err = c.service.SetChatSetting(ctx, scope, name, value, adminID)
+	}
+	if err != nil {
+		return err
+	}
 	s.setNotice(NoticeSuccess, "Saved.")
 	s.MarkRerender()
 
@@ -2591,8 +2707,27 @@ func stringInputPrompt(spec adminconfig.FieldSpec, current string) string {
 	if spec.MaxLen > 0 {
 		text += fmt.Sprintf("\nUp to %d bytes.", spec.MaxLen)
 	}
+	if spec.ASCIIOnly {
+		text += " Plain ASCII characters only."
+	}
+	if spec.Help != "" {
+		text += "\n\n" + spec.Help
+	}
+	if constraints := spec.ConstraintsLine(); constraints != "" {
+		text += "\n" + constraints
+	}
+	if examples := inputExamples[spec.Kind]; examples != "" {
+		text += "\n" + examples
+	}
 
 	return text
+}
+
+// inputExamples shows the accepted notation of the numeric kinds.
+var inputExamples = map[adminconfig.FieldKind]string{
+	adminconfig.KindInt:      "Send a whole number.",
+	adminconfig.KindDuration: "Examples: 45s, 2m30s, 1h, 12h.",
+	adminconfig.KindByteSize: "Examples: 524288, 512KiB, 4MiB.",
 }
 
 // stringInputPromptPreviewRunes bounds the current-value preview in input

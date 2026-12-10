@@ -88,7 +88,7 @@ type FieldSpec struct {
 
 // GlobalFieldSpecs describes the editable global settings fields.
 func GlobalFieldSpecs() []FieldSpec {
-	return []FieldSpec{
+	specs := []FieldSpec{
 		{Name: "character_name", Label: "Character name", Kind: KindString, MaxLen: 128},
 		{Name: "language", Label: "Language", Kind: KindString, MaxLen: 64},
 		{Name: "gender", Label: "Gender", Kind: KindString, MaxLen: 64},
@@ -96,10 +96,11 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "default_auto_summary_enabled", Label: "Auto summary", Kind: KindBool},
 		{Name: "show_reply_previews", Label: "Show reply previews", Kind: KindBool},
 		{Name: "default_preview_mode", Label: "Preview mode", Kind: KindEnum, Enum: GlobalPreviewModeEnumOptions()},
-		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBool},
-		{Name: "web_search_enabled", Label: "Web search", Kind: KindBool},
-		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions()},
-		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBool},
+		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBool, Help: keepToolHistoryHelp},
+		{Name: "web_search_enabled", Label: "Web search", Kind: KindBool, Help: webSearchHelp},
+		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions(), Help: urlFetchPolicyHelp},
+		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBool, Help: imageGenerationHelp},
+		{Name: "image_recognition_enabled", Label: "Image recognition", Kind: KindBool, Help: imageRecognitionHelp},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "summarize_model", Label: "Summarize model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "image_recognition_model", Label: "Image recognition model", Kind: KindString, MaxLen: 128, Clearable: true},
@@ -108,7 +109,18 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "default_interaction_profile", Label: "Interaction profile", Kind: KindEnum, Enum: InteractionProfileEnumOptions()},
 		{Name: "decision_instructions", Label: "Decision instructions", Kind: KindString, MaxLen: 4000, Clearable: true, Multiline: true},
 	}
+
+	return append(specs, RuntimeFieldSpecs()...)
 }
+
+// Help texts shared by the global and chat specs of a setting.
+const (
+	keepToolHistoryHelp  = "Appends completed tool calls to replies while live previews are enabled."
+	webSearchHelp        = "External search can consume paid provider resources. It applies only while a search provider is selected and has an API key."
+	urlFetchPolicyHelp   = "Which links the model may open by itself. Known links only means links from users' messages and web search results."
+	imageGenerationHelp  = "Image generation is billed per image. It applies only while a generation backend and a generation model are configured."
+	imageRecognitionHelp = "Describes images users send, so replies and decisions can take them into account. Off keeps images out of both."
+)
 
 // ChatFieldSpecs describes the editable per-chat settings fields.
 func ChatFieldSpecs() []FieldSpec {
@@ -119,10 +131,11 @@ func ChatFieldSpecs() []FieldSpec {
 		{Name: "interactivity_mode", Label: "Interactivity mode", Kind: KindEnum, Enum: InteractivityEnumOptions()},
 		{Name: "auto_summary_enabled", Label: "Auto summary", Kind: KindBoolTriState},
 		{Name: "preview_mode", Label: "Preview mode", Kind: KindEnum, Enum: ChatPreviewModeEnumOptions()},
-		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBoolTriState},
-		{Name: "web_search_enabled", Label: "Web search", Kind: KindBoolTriState},
-		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions()},
-		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBoolTriState},
+		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBoolTriState, Help: keepToolHistoryHelp},
+		{Name: "web_search_enabled", Label: "Web search", Kind: KindBoolTriState, Help: webSearchHelp},
+		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions(), Help: urlFetchPolicyHelp},
+		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBoolTriState, Help: imageGenerationHelp},
+		{Name: "image_recognition_enabled", Label: "Image recognition", Kind: KindBoolTriState, Help: imageRecognitionHelp},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128},
 		{Name: "systemone_model", Label: "System One decision model", Kind: KindString, MaxLen: 128},
 		{Name: "interaction_profile", Label: "Interaction profile", Kind: KindEnum, Enum: InteractionProfileEnumOptions()},

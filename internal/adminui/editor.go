@@ -32,6 +32,9 @@ type FieldEditorData struct {
 	// the shown 1-based page of that list.
 	Models    []string
 	ModelPage int
+	// Unavailable maps the enum or list options this deployment cannot use
+	// to the reason; they are shown but refused.
+	Unavailable map[string]string
 }
 
 // editorValueRunes bounds one value shown in the editor text, and
@@ -59,6 +62,24 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 		text.WriteString(" (inherited from global)")
 	}
 	text.WriteString("\n")
+	if data.Spec.Help != "" {
+		fmt.Fprintf(&text, "\n%s\n", data.Spec.Help)
+	}
+	if constraints := data.Spec.ConstraintsLine(); constraints != "" {
+		fmt.Fprintf(&text, "%s\n", constraints)
+	}
+	optionLabel := func(option adminconfig.EnumOption) string {
+		if _, unavailable := data.Unavailable[option.Value]; unavailable {
+			return "🚫 " + option.Label
+		}
+
+		return option.Label
+	}
+	for _, option := range data.Spec.Enum {
+		if reason, unavailable := data.Unavailable[option.Value]; unavailable {
+			fmt.Fprintf(&text, "\n🚫 %s: %s\n", option.Label, reason)
+		}
+	}
 
 	var rows []ButtonRow
 	code, _ := FieldCode(data.Spec.Name)
@@ -85,8 +106,19 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 	switch data.Spec.Kind {
 	case adminconfig.KindEnum:
 		for _, option := range data.Spec.Enum {
-			rows = append(rows, ButtonRow{b.btn(boolMark(chosen(option.Value))+" "+option.Label, VerbValue, code, option.Value)})
+			rows = append(rows, ButtonRow{b.btn(boolMark(chosen(option.Value))+" "+optionLabel(option), VerbValue, code, option.Value)})
 		}
+	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
+		var row ButtonRow
+		for _, preset := range data.Spec.Presets {
+			row = append(row, b.btn(boolMark(chosen(preset))+" "+data.Spec.FormatValue(preset), VerbValue, code, preset))
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+		rows = append(rows, ButtonRow{b.btn("✏️ Enter value…", VerbString, code)})
+	case adminconfig.KindList:
+		rows = append(rows, b.listRows(code, data.Spec, data.Value, optionLabel)...)
 	case adminconfig.KindBool, adminconfig.KindBoolTriState:
 		rows = append(rows,
 			ButtonRow{b.btn(boolMark(chosen("true"))+" On", VerbValue, code, "on")},
@@ -117,10 +149,54 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 			rows = append(rows, ButtonRow{b.danger(label, VerbClearGlobal, code)})
 		}
 	}
+	if data.Global && canResetToDefault(data.Spec) && data.Value != data.Spec.Default {
+		label := "↺ Reset to default (" + truncateRunes(data.Spec.FormatValue(data.Spec.Default), editorButtonRunes) + ")"
+		rows = append(rows, ButtonRow{b.danger(label, VerbClearGlobal, code)})
+	}
 
 	rows = append(rows, b.footerRow())
 
 	return &Screen{Text: text.String(), Rows: rows}
+}
+
+// canResetToDefault reports whether the editor offers a reset to the
+// setting's default: runtime settings always have one.
+func canResetToDefault(spec adminconfig.FieldSpec) bool {
+	return adminconfig.IsRuntimeField(spec.Name)
+}
+
+// listRows renders an ordered list: the chosen entries in their order with
+// move buttons, then the remaining options.
+func (b screenBuilder) listRows(code string, spec adminconfig.FieldSpec, value string, label func(adminconfig.EnumOption) string) []ButtonRow {
+	chosen := splitList(value)
+	rows := make([]ButtonRow, 0, len(spec.Enum))
+	for _, entry := range chosen {
+		option := adminconfig.EnumOption{Value: entry, Label: spec.EnumLabel(entry)}
+		rows = append(rows, ButtonRow{
+			b.btn("✅ "+label(option), VerbListToggle, code, entry),
+			b.btn("▲", VerbListUp, code, entry),
+			b.btn("▼", VerbListDown, code, entry),
+		})
+	}
+	for _, option := range spec.Enum {
+		if !slices.Contains(chosen, option.Value) {
+			rows = append(rows, ButtonRow{b.btn("⬜ "+label(option), VerbListToggle, code, option.Value)})
+		}
+	}
+
+	return rows
+}
+
+// splitList parses a stored list value.
+func splitList(value string) []string {
+	var entries []string
+	for _, entry := range strings.Split(value, ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			entries = append(entries, entry)
+		}
+	}
+
+	return entries
 }
 
 // modelPickerPages is the page count of a cached model list.
@@ -187,6 +263,7 @@ func (c *Controller) fieldEditorData(ctx context.Context, state ScreenState) (Fi
 		ModelPage:    state.Page,
 		HasDiscovery: c.discoveryFor(state.Field) != nil,
 		EnvDefaults:  c.opts.EnvModelDefaults,
+		Unavailable:  c.opts.Unavailable[state.Field],
 	}
 	if data.Global {
 		settings, err := c.service.Store().GetGlobalSettings(ctx)

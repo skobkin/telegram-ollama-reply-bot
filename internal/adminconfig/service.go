@@ -32,21 +32,27 @@ func (s *Service) Store() Store {
 }
 
 func (s *Service) GlobalFields() []string {
-	return []string{
+	fields := []string{
 		"character_name", "language", "gender", "default_interactivity_mode",
 		"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode",
-		"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled", "chat_model",
-		"summarize_model",
+		"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled",
+		"image_recognition_enabled", "chat_model", "summarize_model",
 		"image_recognition_model", "image_generation_model",
 		"systemone_model", "default_interaction_profile", "decision_instructions",
 	}
+	for _, spec := range RuntimeFieldSpecs() {
+		fields = append(fields, spec.Name)
+	}
+
+	return fields
 }
 
 func (s *Service) ChatFields() []string {
 	return []string{
 		"character_name", "language", "gender", "interactivity_mode",
 		"auto_summary_enabled", "preview_mode", "keep_tool_history", "web_search_enabled", "url_fetch_policy",
-		"image_generation_enabled", "chat_model", "systemone_model", "interaction_profile", "decision_instructions",
+		"image_generation_enabled", "image_recognition_enabled", "chat_model", "systemone_model", "interaction_profile",
+		"decision_instructions",
 	}
 }
 

@@ -16,10 +16,13 @@ func requireSection(t *testing.T, outcome Outcome, code string) *Screen {
 	return outcome.Render.Built
 }
 
-func openToolsSection(t *testing.T, c *Controller, session *Session) *Screen {
+// openToolsSection opens one child of the Tools sub-hub from a hub.
+func openToolsSection(t *testing.T, c *Controller, session *Session, child string) *Screen {
 	t.Helper()
 
-	return requireSection(t, tap(t, c, session, VerbSection, "tl"), "tl")
+	requireSection(t, tap(t, c, session, VerbSection, "tl"), "tl")
+
+	return requireSection(t, tap(t, c, session, VerbSection, child), child)
 }
 
 func TestToolsSectionGlobalFlow(t *testing.T) {
@@ -29,25 +32,29 @@ func TestToolsSectionGlobalFlow(t *testing.T) {
 	session := mustOpen(t, c)
 
 	tap(t, c, session, VerbGlobalSet)
-	tools := openToolsSection(t, c, session)
-	for _, want := range []string{"🛠 Tools — 🌍 Global", "paid provider resources"} {
-		if !strings.Contains(tools.Text, want) {
-			t.Fatalf("tools section missing %q: %q", want, tools.Text)
+	web := openToolsSection(t, c, session, "tw")
+	for _, want := range []string{"🔍 Web — 🌍 Global", "paid provider resources"} {
+		if !strings.Contains(web.Text, want) {
+			t.Fatalf("web section missing %q: %q", want, web.Text)
 		}
 	}
-	for _, want := range []string{"Web search: On ›", "Keep tool history: On ›"} {
-		if !strings.Contains(screenButtons(tools), want) {
-			t.Fatalf("tools section missing %q:\n%s", want, screenButtons(tools))
-		}
+	if !strings.Contains(screenButtons(web), "Web search: On ›") {
+		t.Fatalf("web section:\n%s", screenButtons(web))
 	}
 
 	tap(t, c, session, VerbField, "ws")
 	tap(t, c, session, VerbValue, "ws", "off")
 	store.assertCalls(t, "SetGlobalField:web_search_enabled=false")
 
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
-	if !strings.Contains(screenButtons(tools), "Web search: Off ›") {
-		t.Fatalf("section must reflect the saved value:\n%s", screenButtons(tools))
+	web = requireSection(t, tap(t, c, session, VerbBack), "tw")
+	if !strings.Contains(screenButtons(web), "Web search: Off ›") {
+		t.Fatalf("section must reflect the saved value:\n%s", screenButtons(web))
+	}
+
+	tap(t, c, session, VerbBack)
+	general := requireSection(t, tap(t, c, session, VerbSection, "tg"), "tg")
+	if !strings.Contains(screenButtons(general), "Keep tool history: On ›") {
+		t.Fatalf("general section:\n%s", screenButtons(general))
 	}
 }
 
@@ -60,21 +67,21 @@ func TestToolsSectionChatOverrideFlow(t *testing.T) {
 	chat := strconv.FormatInt(testGroupID, 10)
 
 	openChatHub(t, c, session)
-	tools := openToolsSection(t, c, session)
+	tools := openToolsSection(t, c, session, "tw")
 	if !strings.Contains(screenButtons(tools), "Web search: On · global ›") {
 		t.Fatalf("an untouched chat must show an inherited value:\n%s", screenButtons(tools))
 	}
 
 	tap(t, c, session, VerbField, "ws")
 	tap(t, c, session, VerbValue, "ws", "off")
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
+	tools = requireSection(t, tap(t, c, session, VerbBack), "tw")
 	if !strings.Contains(screenButtons(tools), "Web search: Off · override ›") {
 		t.Fatalf("override must show its source:\n%s", screenButtons(tools))
 	}
 
 	tap(t, c, session, VerbField, "ws")
 	tap(t, c, session, VerbValue, "ws", "inh")
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
+	tools = requireSection(t, tap(t, c, session, VerbBack), "tw")
 	if !strings.Contains(screenButtons(tools), "Web search: On · global ›") {
 		t.Fatalf("clearing the override must return to inheritance:\n%s", screenButtons(tools))
 	}
@@ -94,39 +101,39 @@ func TestToolsSectionKeepToolHistoryFollowsPreviewMasterSwitch(t *testing.T) {
 		session := mustOpen(t, c)
 
 		openChatHub(t, c, session)
-		tools := openToolsSection(t, c, session)
-
-		if got := strings.Contains(screenButtons(tools), "Keep tool history"); got != previews {
-			t.Fatalf("keep tool history shown = %v, want %v:\n%s", got, previews, screenButtons(tools))
+		general := openToolsSection(t, c, session, "tg")
+		if got := strings.Contains(screenButtons(general), "Keep tool history"); got != previews {
+			t.Fatalf("keep tool history shown = %v, want %v:\n%s", got, previews, screenButtons(general))
 		}
-		if !strings.Contains(screenButtons(tools), "Web search") {
-			t.Fatalf("web search must stay available:\n%s", screenButtons(tools))
+		tap(t, c, session, VerbBack)
+		web := requireSection(t, tap(t, c, session, VerbSection, "tw"), "tw")
+		if !strings.Contains(screenButtons(web), "Web search") {
+			t.Fatalf("web search must stay available:\n%s", screenButtons(web))
 		}
 	}
 }
 
 func TestToolsSectionListsSettingsInTheSameOrderInBothScopes(t *testing.T) {
-	c, store := newTestController(t)
-	store.global.ShowReplyPreviews = true
+	c, _ := newTestController(t)
 	session := mustOpen(t, c)
 
-	positions := func(screen *Screen) (web, keep int) {
+	positions := func(screen *Screen) (search, fetch int) {
 		buttons := screenButtons(screen)
 
-		return strings.Index(buttons, "Web search"), strings.Index(buttons, "Keep tool")
+		return strings.Index(buttons, "Web search"), strings.Index(buttons, "URL fetching")
 	}
 
 	tap(t, c, session, VerbGlobalSet)
-	globalWeb, globalKeep := positions(openToolsSection(t, c, session))
+	globalSearch, globalFetch := positions(openToolsSection(t, c, session, "tw"))
 
 	tap(t, c, session, VerbHome)
 	openChatHub(t, c, session)
-	chatWeb, chatKeep := positions(openToolsSection(t, c, session))
+	chatSearch, chatFetch := positions(openToolsSection(t, c, session, "tw"))
 
-	if globalWeb < 0 || globalKeep < 0 || chatWeb < 0 || chatKeep < 0 {
-		t.Fatalf("both screens must offer both editors: global=%d/%d chat=%d/%d", globalWeb, globalKeep, chatWeb, chatKeep)
+	if globalSearch < 0 || globalFetch < 0 || chatSearch < 0 || chatFetch < 0 {
+		t.Fatalf("both screens must offer both editors: global=%d/%d chat=%d/%d", globalSearch, globalFetch, chatSearch, chatFetch)
 	}
-	if (globalWeb < globalKeep) != (chatWeb < chatKeep) {
-		t.Fatalf("the global and chat Tools sections list the settings in a different order")
+	if (globalSearch < globalFetch) != (chatSearch < chatFetch) {
+		t.Fatalf("the global and chat Web sections list the settings in a different order")
 	}
 }

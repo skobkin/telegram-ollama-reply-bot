@@ -11,12 +11,21 @@ import (
 )
 
 // settingsSection is one group of settings, the same in both scopes; only the
-// storage names differ. Codes travel in callback data.
+// storage names differ. Codes travel in callback data. A section with
+// children is a sub-hub that lists them instead of fields; a child opens only
+// from its parent. A section without chat fields or children is global-only.
 type settingsSection struct {
-	code   string
-	title  string
-	global []string
-	chat   []string
+	code     string
+	title    string
+	global   []string
+	chat     []string
+	parent   string
+	children []string
+}
+
+// availableIn reports whether the section has anything to show in a scope.
+func (s settingsSection) availableIn(global bool) bool {
+	return global || len(s.chat) > 0 || len(s.children) > 0
 }
 
 // settingsSections is the home of every setting: a new field goes into exactly
@@ -39,22 +48,68 @@ var settingsSections = []settingsSection{
 		chat: []string{"chat_model", systemOneModelField},
 	},
 	{
-		code:   "ia",
-		title:  "🧠 Interactivity",
-		global: []string{"default_interactivity_mode", "default_interaction_profile", systemOneModelField},
-		chat:   []string{"interactivity_mode", "interaction_profile", systemOneModelField},
+		code:  "ia",
+		title: "🧠 Interactivity",
+		global: []string{
+			"default_interactivity_mode", "default_interaction_profile", systemOneModelField,
+			"decision_history_limit", "decision_timeout", "decision_input_budget_bytes",
+		},
+		chat: []string{"interactivity_mode", "interaction_profile", systemOneModelField},
 	},
 	{
-		code:   "rs",
-		title:  "💬 Replies & summaries",
-		global: []string{"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode"},
-		chat:   []string{"auto_summary_enabled", "preview_mode"},
+		code:  "rs",
+		title: "💬 Replies & history",
+		global: []string{
+			"show_reply_previews", "default_preview_mode", "processing_timeout",
+			"history_window", "history_summary_threshold",
+		},
+		chat: []string{"preview_mode"},
 	},
 	{
-		code:   "tl",
-		title:  "🛠 Tools",
-		global: []string{"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled"},
-		chat:   []string{"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled"},
+		code:  "ls",
+		title: "📰 Link summaries",
+		global: []string{
+			"default_auto_summary_enabled", "auto_summary_min_text_length",
+			"auto_summary_url_cooldown", "auto_summary_max_links",
+		},
+		chat: []string{"auto_summary_enabled"},
+	},
+	{
+		code:     "tl",
+		title:    "🛠 Tools",
+		children: []string{"tg", "tw", "ti"},
+	},
+	{
+		code:   "tg",
+		title:  "⚙ General",
+		parent: "tl",
+		global: []string{"tool_loop_max_iterations", "keep_tool_history", "sticker_proactive_cooldown"},
+		chat:   []string{"keep_tool_history"},
+	},
+	{
+		code:   "tw",
+		title:  "🔍 Web",
+		parent: "tl",
+		global: []string{
+			"web_search_enabled", "search_providers", "url_fetch_policy", "fetch_timeout",
+			"fetch_max_body_bytes", "fetch_max_redirects", "fetch_user_agent", "content_extractors",
+		},
+		chat: []string{"web_search_enabled", "url_fetch_policy"},
+	},
+	{
+		code:   "ti",
+		title:  "🖼 Images",
+		parent: "tl",
+		global: []string{
+			"image_recognition_enabled", "image_recognizer", "image_generation_enabled",
+			"image_generation_cooldown", "image_generation_timeout", "image_generation_max_concurrent",
+		},
+		chat: []string{"image_recognition_enabled", "image_generation_enabled"},
+	},
+	{
+		code:   "sy",
+		title:  "⚙ System",
+		global: []string{"log_level"},
 	},
 }
 
@@ -74,14 +129,6 @@ var previewFieldNames = map[string]bool{
 	"keep_tool_history": true,
 }
 
-// toolsFieldNotes explains settings whose effect is not obvious from the label.
-var toolsFieldNotes = map[string]string{
-	"web_search_enabled":       "External search can consume paid provider resources. It applies only while a search backend is configured on the server.",
-	"url_fetch_policy":         "Which links the model may open by itself. Known links only means links from users' messages and web search results.",
-	"image_generation_enabled": "Image generation is billed per image. It applies only while a generation backend and a generation model are configured.",
-	"keep_tool_history":        "Appends completed tool calls to replies while live previews are enabled.",
-}
-
 // fieldHidden reports whether a setting has no effect in this deployment or
 // scope. Hiding is render-time only: stored values stay untouched.
 func (c *Controller) fieldHidden(name string, global, previewsOn bool) bool {
@@ -92,7 +139,9 @@ func (c *Controller) fieldHidden(name string, global, previewsOn bool) bool {
 		return c.opts.HideImageModel
 	case name == "web_search_enabled":
 		return c.opts.HideWebSearch
-	case name == "image_generation_enabled", name == "image_generation_model":
+	case name == "image_generation_enabled", name == "image_generation_model",
+		name == "image_generation_cooldown", name == "image_generation_timeout",
+		name == "image_generation_max_concurrent":
 		return c.opts.HideImageGeneration
 	default:
 		return false
@@ -176,10 +225,15 @@ func (b screenBuilder) hub(data HubData) *Screen {
 
 		return b.btn(found.title+" ›", VerbSection, code)
 	}
+	last := ButtonRow{b.btn("📝 Prompts ›", VerbPrompts)}
+	if data.Global {
+		last = append(last, section("sy"))
+	}
 	rows := []ButtonRow{
 		{section("pe"), section("md")},
 		{section("ia"), section("rs")},
-		{section("tl"), b.btn("📝 Prompts ›", VerbPrompts)},
+		{section("ls"), section("tl")},
+		last,
 	}
 	if !data.Global {
 		verb, label := VerbAllowAdd, "✅ Add to allowlist"
@@ -298,6 +352,9 @@ type SectionData struct {
 	ChatName    string
 	Fields      []SectionField
 	EnvDefaults map[string]string
+	// Children are the sub-sections of a sub-hub, in order; a sub-hub has
+	// no fields of its own.
+	Children []settingsSection
 }
 
 // sectionValueRunes bounds the value part of a section button; labels are
@@ -311,11 +368,14 @@ func (b screenBuilder) section(data SectionData) *Screen {
 		scope = "💬 " + truncateRunes(data.ChatName, 40)
 	}
 	fmt.Fprintf(&text, "%s — %s\n", data.Title, scope)
-	if len(data.Fields) == 0 {
+
+	rows := make([]ButtonRow, 0, len(data.Fields)+len(data.Children)+1)
+	for _, child := range data.Children {
+		rows = append(rows, ButtonRow{b.btn(child.title+" ›", VerbSection, child.code)})
+	}
+	if len(data.Fields)+len(data.Children) == 0 {
 		text.WriteString("\nNo settings are available here right now.\n")
 	}
-
-	rows := make([]ButtonRow, 0, len(data.Fields)+1)
 	for _, field := range data.Fields {
 		code, _ := FieldCode(field.Spec.Name)
 		label := field.Spec.Label + ": " + truncateRunes(formatValue(field.Spec, field.Value, data.EnvDefaults), sectionValueRunes)
@@ -328,19 +388,44 @@ func (b screenBuilder) section(data SectionData) *Screen {
 		}
 		rows = append(rows, ButtonRow{b.btn(label+" ›", VerbField, code)})
 
-		if note := toolsFieldNotes[field.Spec.Name]; note != "" {
-			fmt.Fprintf(&text, "\n%s: %s\n", field.Spec.Label, note)
-		}
+		writeFieldHelp(&text, field.Spec)
 	}
 	rows = append(rows, b.footerRow())
 
 	return &Screen{Text: text.String(), Rows: rows}
 }
 
+// writeFieldHelp explains one setting: what it does and which values it
+// takes. Settings without either write nothing.
+func writeFieldHelp(text *strings.Builder, spec adminconfig.FieldSpec) {
+	constraints := spec.ConstraintsLine()
+	if spec.Help == "" && constraints == "" {
+		return
+	}
+	fmt.Fprintf(text, "\n%s: %s\n", spec.Label, spec.Help)
+	if constraints != "" {
+		fmt.Fprintf(text, "%s\n", constraints)
+	}
+}
+
 func (c *Controller) sectionData(ctx context.Context, state ScreenState) (SectionData, error) {
 	section, ok := sectionByCode(state.Section)
 	if !ok {
 		return SectionData{}, fmt.Errorf("unknown settings section %q", state.Section)
+	}
+	if len(section.children) > 0 {
+		data := SectionData{Title: section.title, Global: state.ChatID == 0}
+		if !data.Global {
+			data.ChatName = c.chatDisplayName(ctx, state.ChatID)
+		}
+		for _, code := range section.children {
+			child, _ := sectionByCode(code)
+			if child.availableIn(data.Global) {
+				data.Children = append(data.Children, child)
+			}
+		}
+
+		return data, nil
 	}
 	values, global, _, err := c.scopeSettings(ctx, state.ChatID)
 	if err != nil {

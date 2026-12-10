@@ -15,14 +15,14 @@ func TestImageGenerationPermissionInTools(t *testing.T) {
 	chat := strconv.FormatInt(testGroupID, 10)
 
 	openChatHub(t, c, session)
-	tools := openToolsSection(t, c, session)
+	tools := openToolsSection(t, c, session, "ti")
 	if !strings.Contains(screenButtons(tools), "Image generation: On · global ›") || !strings.Contains(tools.Text, "billed per image") {
 		t.Fatalf("tools section: %q\n%s", tools.Text, screenButtons(tools))
 	}
 
 	tap(t, c, session, VerbField, "ig")
 	tap(t, c, session, VerbValue, "ig", "off")
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
+	tools = requireSection(t, tap(t, c, session, VerbBack), "ti")
 	if !strings.Contains(screenButtons(tools), "Image generation: Off · override ›") {
 		t.Fatalf("override must show its source:\n%s", screenButtons(tools))
 	}
@@ -44,12 +44,17 @@ func TestImageGenerationSettingsHiddenWithoutBackend(t *testing.T) {
 	session := mustOpen(t, c)
 
 	tap(t, c, session, VerbGlobalSet)
-	for _, code := range []string{"md", "tl"} {
-		screen := tap(t, c, session, VerbSection, code).Render.Built
-		if strings.Contains(screen.Text+screenButtons(screen), "Image generation") {
-			t.Fatalf("section %s must hide image generation: %q\n%s", code, screen.Text, screenButtons(screen))
+	for _, path := range [][]string{{"md"}, {"tl", "ti"}} {
+		var screen *Screen
+		for _, code := range path {
+			screen = tap(t, c, session, VerbSection, code).Render.Built
 		}
-		tap(t, c, session, VerbBack)
+		if strings.Contains(screen.Text+screenButtons(screen), "Image generation") {
+			t.Fatalf("section %v must hide image generation: %q\n%s", path, screen.Text, screenButtons(screen))
+		}
+		for range path {
+			tap(t, c, session, VerbBack)
+		}
 	}
 
 	if !store.global.ImageGenerationEnabled || store.global.ImageGenerationModel != "MiniMax-H3-Image" {

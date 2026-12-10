@@ -14,7 +14,7 @@ func TestURLFetchPolicyGlobalFlow(t *testing.T) {
 	session := mustOpen(t, c)
 
 	tap(t, c, session, VerbGlobalSet)
-	tools := openToolsSection(t, c, session)
+	tools := openToolsSection(t, c, session, "tw")
 	if !strings.Contains(screenButtons(tools), "URL fetching: Known links only ›") {
 		t.Fatalf("tools section must offer the policy:\n%s", screenButtons(tools))
 	}
@@ -26,7 +26,7 @@ func TestURLFetchPolicyGlobalFlow(t *testing.T) {
 	tap(t, c, session, VerbValue, "uf", "unrestricted")
 	store.assertCalls(t, "SetGlobalField:url_fetch_policy=unrestricted")
 
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
+	tools = requireSection(t, tap(t, c, session, VerbBack), "tw")
 	if !strings.Contains(screenButtons(tools), "URL fetching: Any URL ›") {
 		t.Fatalf("section must reflect the saved value:\n%s", screenButtons(tools))
 	}
@@ -39,21 +39,21 @@ func TestURLFetchPolicyChatOverrideFlow(t *testing.T) {
 	chat := strconv.FormatInt(testGroupID, 10)
 
 	openChatHub(t, c, session)
-	tools := openToolsSection(t, c, session)
+	tools := openToolsSection(t, c, session, "tw")
 	if !strings.Contains(screenButtons(tools), "URL fetching: Known links only · global ›") {
 		t.Fatalf("an untouched chat must show an inherited value:\n%s", screenButtons(tools))
 	}
 
 	tap(t, c, session, VerbField, "uf")
 	tap(t, c, session, VerbValue, "uf", "off")
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
+	tools = requireSection(t, tap(t, c, session, VerbBack), "tw")
 	if !strings.Contains(screenButtons(tools), "URL fetching: Off · override ›") {
 		t.Fatalf("override must show its source:\n%s", screenButtons(tools))
 	}
 
 	tap(t, c, session, VerbField, "uf")
 	tap(t, c, session, VerbClear, "uf")
-	tools = requireSection(t, tap(t, c, session, VerbBack), "tl")
+	tools = requireSection(t, tap(t, c, session, VerbBack), "tw")
 	if !strings.Contains(screenButtons(tools), "URL fetching: Known links only · global ›") {
 		t.Fatalf("clearing the override must return to inheritance:\n%s", screenButtons(tools))
 	}

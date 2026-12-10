@@ -51,6 +51,7 @@ func newRecordingStore() *recordingStore {
 		Language:                 "English",
 		Gender:                   "female",
 		DefaultInteractivityMode: adminconfig.InteractivityMentionsOnly,
+		ImageRecognitionEnabled:  true,
 	}
 	store.catalog = []adminconfig.ChatCatalogEntry{
 		{ChatID: testGroupID, ChatType: "supergroup", Title: "Group Foo", Username: "groupfoo"},
@@ -143,6 +144,16 @@ func (s *recordingStore) SetGlobalField(_ context.Context, field, value string, 
 		s.global.DefaultInteractionProfile = adminconfig.InteractionProfile(value)
 	case "decision_instructions":
 		s.global.DecisionInstructions = value
+	case "image_recognition_enabled":
+		s.global.ImageRecognitionEnabled = value == "true"
+	default:
+		if adminconfig.IsRuntimeField(field) {
+			runtime := s.global.RuntimeOrDefault()
+			if err := runtime.SetFieldValue(field, value); err != nil {
+				return err
+			}
+			s.global.Runtime = &runtime
+		}
 	}
 
 	return nil
@@ -185,6 +196,9 @@ func (s *recordingStore) GetChatSettings(_ context.Context, chatID int64) (admin
 	}
 	if value, ok := fields["image_generation_enabled"]; ok {
 		settings.ImageGenerationEnabled = adminconfig.BoolPointer(value == "true")
+	}
+	if value, ok := fields["image_recognition_enabled"]; ok {
+		settings.ImageRecognitionEnabled = adminconfig.BoolPointer(value == "true")
 	}
 
 	return settings, true, nil

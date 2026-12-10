@@ -30,6 +30,8 @@ func formatValue(spec adminconfig.FieldSpec, raw string, envDefaults map[string]
 		}
 
 		return spec.EnumLabel(raw)
+	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize, adminconfig.KindList:
+		return spec.FormatValue(raw)
 	case adminconfig.KindString:
 	}
 
@@ -110,7 +112,11 @@ func globalSettingsValue(settings adminconfig.GlobalSettings, spec adminconfig.F
 		return string(settings.DefaultInteractionProfile)
 	case "decision_instructions":
 		return settings.DecisionInstructions
+	case "image_recognition_enabled":
+		return strconv.FormatBool(settings.ImageRecognitionEnabled)
 	default:
-		return ""
+		value, _ := settings.RuntimeOrDefault().FieldValue(spec.Name)
+
+		return value
 	}
 }

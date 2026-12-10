@@ -73,7 +73,12 @@ const (
 	VerbModelList   = "ml" // args: <code> → fetch and cache the backend model list
 	VerbModelPage   = "mg" // args: <page> → paginate the cached model list
 	VerbModelPick   = "mo" // args: <code>,<index> → apply cached model at index
-	VerbClearGlobal = "cg" // args: <code> → clear a clearable global field
+	VerbClearGlobal = "cg" // args: <code> → clear a clearable global field, or reset a runtime field to its default
+
+	// Ordered list editor (search providers, extractors).
+	VerbListToggle = "lt" // args: <code>,<value> → add or remove an entry
+	VerbListUp     = "lu" // args: <code>,<value> → move an entry up
+	VerbListDown   = "ld" // args: <code>,<value> → move an entry down
 
 	// Sticker catalog management.
 	VerbStickers         = "stk" // [args: <page>] → stickers screen
@@ -98,6 +103,7 @@ var knownVerbs = map[string]bool{
 	VerbConfirmYes: true, VerbConfirmNo: true, VerbStats: true,
 	VerbModelList: true, VerbModelPage: true,
 	VerbModelPick: true, VerbClearGlobal: true,
+	VerbListToggle: true, VerbListUp: true, VerbListDown: true,
 	VerbStatsExport: true, VerbStatsProfile: true, VerbStatsModel: true,
 	VerbStatsScope: true, VerbStatsScopeSet: true,
 	VerbStatsResetI: true, VerbStatsResetG: true,
@@ -182,6 +188,31 @@ var fieldCodes = map[string]string{
 	"interaction_profile":          "ip",
 	"default_interaction_profile":  "ip",
 	"decision_instructions":        "di",
+	"image_recognition_enabled":    "ir",
+
+	// Runtime settings (global-only).
+	"tool_loop_max_iterations":        "tr",
+	"sticker_proactive_cooldown":      "sc",
+	"processing_timeout":              "pt",
+	"history_window":                  "hw",
+	"history_summary_threshold":       "ht",
+	"decision_history_limit":          "dh",
+	"decision_timeout":                "dt",
+	"decision_input_budget_bytes":     "db",
+	"auto_summary_min_text_length":    "al",
+	"auto_summary_url_cooldown":       "ac",
+	"auto_summary_max_links":          "ak",
+	"image_recognizer":                "rz",
+	"image_generation_cooldown":       "gc",
+	"image_generation_timeout":        "gt",
+	"image_generation_max_concurrent": "gp",
+	"search_providers":                "sp",
+	"content_extractors":              "ce",
+	"fetch_timeout":                   "ft",
+	"fetch_max_body_bytes":            "fb",
+	"fetch_max_redirects":             "fr",
+	"fetch_user_agent":                "fu",
+	"log_level":                       "ll",
 }
 
 var codeFields = func() map[string]string {
@@ -211,6 +242,7 @@ var scopedFieldNames = map[string]struct {
 	"ws": {global: "web_search_enabled", chat: "web_search_enabled"},
 	"uf": {global: "url_fetch_policy", chat: "url_fetch_policy"},
 	"ig": {global: "image_generation_enabled", chat: "image_generation_enabled"},
+	"ir": {global: "image_recognition_enabled", chat: "image_recognition_enabled"},
 	"cm": {global: "chat_model", chat: "chat_model"},
 	"so": {global: "systemone_model", chat: "systemone_model"},
 	"ip": {global: "default_interaction_profile", chat: "interaction_profile"},
