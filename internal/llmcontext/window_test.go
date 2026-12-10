@@ -36,8 +36,31 @@ func TestWindowForDerivesTheSummaryTail(t *testing.T) {
 	if got := WindowFor(15, 5); got != (Window{Recent: 15, SummaryTail: 25}) {
 		t.Fatalf("WindowFor(15, 5) = %+v", got)
 	}
-	if got := WindowFor(0, 5); got.Recent != 0 {
+	if got := WindowFor(0, 5); got != (Window{}) {
 		t.Fatalf("a zero limit keeps the full history: %+v", got)
+	}
+}
+
+// A history window of 0 sends the whole stored history. Switching to it at
+// runtime in a chat that already has a summary must not keep clamping the raw
+// tail: summarization has stopped, so messages left out would never return.
+func TestZeroHistoryWindowKeepsTheTailAfterAnEarlierSummary(t *testing.T) {
+	builder, scope, store := windowTestBuilder(t, 100)
+	if !store.SetEarlierSummary(scope, "earlier", 20, 0) {
+		t.Fatal("summary not stored")
+	}
+
+	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+		Chat:           ChatContext{Type: "group"},
+		Scope:          scope,
+		CurrentMessage: state.Message{Name: "Alice", Text: "current"},
+		Window:         WindowFor(0, 5),
+	})
+	if len(ctx.History) != 80 {
+		t.Fatalf("got %d messages after the summary, want all 80", len(ctx.History))
+	}
+	if ctx.EarlierSummary != "earlier" {
+		t.Fatalf("summary = %q", ctx.EarlierSummary)
 	}
 }
 

@@ -73,7 +73,14 @@ type Window struct {
 
 // WindowFor derives the window from the history window and summarize
 // threshold settings: the summary tail allows two summarize steps of slack.
+// A history window of 0 keeps the whole history even after an earlier
+// summary: summarization has stopped, so a clamped tail would drop messages
+// for good.
 func WindowFor(historyWindow, summaryThreshold int) Window {
+	if historyWindow <= 0 {
+		return Window{}
+	}
+
 	return Window{
 		Recent:      max(historyWindow, 0),
 		SummaryTail: max(historyWindow+2*summaryThreshold, 0),

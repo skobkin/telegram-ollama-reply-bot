@@ -368,9 +368,14 @@ func v18SearchProviders(env Env) (providers string, used []string, problems map[
 		return "kagi", used, problems
 	case "chain":
 		chain, _ := env.Lookup("SEARCH__CHAIN")
-		if chain != "" {
-			used = append(used, "SEARCH__CHAIN")
+		if chain == "" {
+			// Only migrated names get a WARN, so report the empty chain on
+			// the backend that asked for it.
+			problems["SEARCH__BACKEND"] = "chain without SEARCH__CHAIN; web search is off"
+
+			return "", used, problems
 		}
+		used = append(used, "SEARCH__CHAIN")
 		list, unknown := v18List(chain, "tavily", "kagi")
 		if unknown || list == "" {
 			problems["SEARCH__CHAIN"] = "unknown or no providers listed; known providers are kept"

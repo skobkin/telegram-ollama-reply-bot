@@ -282,26 +282,35 @@ func TestV18RepairsBadValues(t *testing.T) {
 }
 
 func TestV18MapsSearchBackends(t *testing.T) {
+	// warn names the variable a WARN must mention, "" when none is expected.
 	cases := []struct {
 		env  []string
 		want string
+		warn string
 	}{
-		{[]string{"SEARCH__BACKEND=none"}, ""},
-		{[]string{"SEARCH__BACKEND=tavily"}, "tavily"},
-		{[]string{"SEARCH__BACKEND=Kagi"}, "kagi"},
-		{[]string{"SEARCH__BACKEND=chain", "SEARCH__CHAIN=tavily,kagi"}, "tavily,kagi"},
-		{[]string{"SEARCH__BACKEND=chain", "SEARCH__CHAIN=bing,kagi,kagi"}, "kagi"},
-		{[]string{"SEARCH__BACKEND=chain"}, ""},
-		{[]string{"SEARCH__BACKEND=chain", "SEARCH__CHAIN=bing"}, ""},
-		{[]string{"SEARCH__BACKEND=google"}, ""},
-		{[]string{"SEARCH__CHAIN=kagi"}, ""},
+		{[]string{"SEARCH__BACKEND=none"}, "", ""},
+		{[]string{"SEARCH__BACKEND=tavily"}, "tavily", ""},
+		{[]string{"SEARCH__BACKEND=Kagi"}, "kagi", ""},
+		{[]string{"SEARCH__BACKEND=chain", "SEARCH__CHAIN=tavily,kagi"}, "tavily,kagi", ""},
+		{[]string{"SEARCH__BACKEND=chain", "SEARCH__CHAIN=bing,kagi,kagi"}, "kagi", "SEARCH__CHAIN"},
+		{[]string{"SEARCH__BACKEND=chain"}, "", "SEARCH__BACKEND"},
+		{[]string{"SEARCH__BACKEND=chain", "SEARCH__CHAIN=bing"}, "", "SEARCH__CHAIN"},
+		{[]string{"SEARCH__BACKEND=google"}, "", "SEARCH__BACKEND"},
+		{[]string{"SEARCH__CHAIN=kagi"}, "", ""},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.env, "|"), func(t *testing.T) {
 			db := legacyV17Database(t, "")
-			migrateV18(t, db, EnvFromEnviron(c.env))
+			logs := migrateV18(t, db, EnvFromEnviron(c.env))
 			if got := readV18Columns(t, db)["search_providers"]; got != c.want {
 				t.Fatalf("search_providers = %q, want %q", got, c.want)
+			}
+			warned := strings.Contains(logs, "level=WARN")
+			if c.warn == "" && warned {
+				t.Fatalf("unexpected warning:\n%s", logs)
+			}
+			if c.warn != "" && (!warned || !strings.Contains(logs, "variable="+c.warn)) {
+				t.Fatalf("want a warning naming %s, got:\n%s", c.warn, logs)
 			}
 		})
 	}
