@@ -20,7 +20,6 @@ VOLUME ["/data"]
 ENV LLM__BACKENDS__OPENAI_COMPAT__BASE_URL="" \
     LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN="" \
     BOT__TELEGRAM__TOKEN="" \
-    PERSISTENT__STORE_PATH="/data/db.sqlite" \
-    LOG__LEVEL="info"
+    PERSISTENT__STORE_PATH="/data/db.sqlite"
 
 CMD ["/app/app"]

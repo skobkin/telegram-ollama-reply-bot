@@ -28,8 +28,9 @@ setting or feature must fit these rules rather than add its own.
 
 Settings hub (one screen for global and for a chat)
   [👤 Persona ›]         [🤖 Models ›]
-  [🧠 Interactivity ›]   [💬 Replies & summaries ›]
-  [🛠 Tools ›]           [📝 Prompts ›]
+  [🧠 Interactivity ›]   [💬 Replies & history ›]
+  [📰 Link summaries ›]  [🛠 Tools ›]
+  [📝 Prompts ›]         [⚙ System ›]        System: global only
   chat only:
   [✅ Add to allowlist | 🚫 Remove from allowlist]
   [↺ Reset settings (keep prompts)]
@@ -47,16 +48,27 @@ overrides, settings and prompt templates separately.
 |---|---|---|
 | 👤 Persona | character name, language, gender | same |
 | 🤖 Models | generation, summarize, image recognition, image generation, System One decision | generation, System One decision |
-| 🧠 Interactivity | interactivity mode, interaction profile, System One decision model | same |
-| 💬 Replies & summaries | auto summary, show reply previews, preview mode | auto summary, preview mode |
-| 🛠 Tools | keep tool history, web search, image generation | same |
+| 🧠 Interactivity | interactivity mode, interaction profile, System One decision model, decision history, decision timeout, decision request size | interactivity mode, interaction profile, System One decision model |
+| 💬 Replies & history | show reply previews, preview mode, processing timeout, history window, summarize after | preview mode |
+| 📰 Link summaries | auto summary, minimum article length, repost cooldown, links per message | auto summary |
+| 🛠 Tools ▸ ⚙ General | tool-call rounds, keep tool history, sticker cooldown | keep tool history |
+| 🛠 Tools ▸ 🔍 Web | web search, search providers, URL fetching, fetch timeout, fetch size limit, fetch redirects, fetch user agent, extractors | web search, URL fetching |
+| 🛠 Tools ▸ 🖼 Images | image recognition, image recognizer, image generation, generation cooldown, generation timeout, parallel generations | image recognition, image generation |
+| ⚙ System | log level | not shown |
 | 📝 Prompts | chat, summarize, image recognition, decision instructions | same |
+
+🛠 Tools is a sub-hub of three sections. The Images section starts with a
+status line naming the recognizer in use, its connection and model, or why
+recognition is off (MiniMax without a usable key); it also warns while the
+processing timeout is too short for image generation. The runtime settings
+(numbers, durations, sizes, ordered lists, the log level) are described in
+`docs/specs/runtime_settings.md`.
 
 Hiding rules are render-time only; stored values are never changed:
 
 - image recognition model: hidden when the active recognizer takes no model;
 - image generation (setting and model): hidden without a generation backend;
-- web search: hidden without a search backend;
+- web search and search providers: hidden without a search provider key;
 - chat preview mode and chat keep tool history: hidden while reply previews are
   globally off.
 
@@ -84,8 +96,13 @@ Effective: English (inherited from global)
 - In a chat, "Use global" is the first option and carries the `●/○` mark like
   the others, so an override equal to the global value is still visible as an
   override.
-- The reset button names the default: the environment route model, `none`
-  (image generation) or `unconfigured` (System One).
+- A selected global model can be cleared: `✕ Clear` for the generation,
+  summarize and image recognition models (an unset summarize or image
+  recognition model uses the generation model; no generation model means no
+  replies), `↺ Reset to default (none)` for image generation and
+  `↺ Reset to default (unconfigured)` for System One.
+- The dashboard warns while no generation model is selected and while debug
+  logging is on.
 - Choosing an interactive profile as the global default asks for confirmation
   and shows how many chats inherit it.
 

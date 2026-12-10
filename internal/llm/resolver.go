@@ -46,7 +46,7 @@ type TurnConfig struct {
 	ImageGenerationEnabled bool
 	// ImageGenerationModel is the effective generation model name for this
 	// operation. Empty means none is selected and generate_image stays
-	// unavailable: there is no environment fallback for it.
+	// unavailable: it has no fallback.
 	ImageGenerationModel string
 	// ImageRecognitionEnabled is the effective image recognition switch for
 	// this operation: on only while the chat allows it and the selected

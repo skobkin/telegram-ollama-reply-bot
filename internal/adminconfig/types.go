@@ -229,8 +229,8 @@ type GlobalSettings struct {
 	// a collapsible section to final replies when previews are enabled.
 	KeepToolHistory bool
 	// WebSearchEnabled is the global default for whether the model may use
-	// external web search. It only matters when a search backend is configured
-	// in the environment; it can never create a search capability.
+	// external web search. It only matters while a search provider is
+	// selected and has its API key; it can never create a search capability.
 	WebSearchEnabled bool
 	// URLFetchPolicy is the global default for which URLs the model may open.
 	// "" resolves to DefaultURLFetchPolicy.
@@ -251,15 +251,15 @@ type GlobalSettings struct {
 	// the selected recognizer is MiniMax, which takes no model selection.
 	ImageRecognitionModel string
 	// ImageGenerationModel is the global image-generation model name passed to
-	// the generation backend. There is no environment fallback (#139): ""
+	// the generation backend. It has no fallback: ""
 	// means no model is selected, and the generate_image tool stays
 	// unavailable until an operator sets one. Global-only, like
 	// ImageRecognitionModel.
 	ImageGenerationModel string
 	// SystemOneModel is the global default decision model used by the
-	// interaction engine and the decision tools. Unlike the generation
-	// models there is no environment fallback: "" means the decision backend
-	// is unconfigured for chats without an explicit override.
+	// interaction engine and the decision tools. It has no fallback: ""
+	// means the decision backend is unconfigured for chats without an
+	// explicit override.
 	SystemOneModel string
 	// DefaultInteractionProfile is the global default proactive-participation
 	// profile. "" resolves to Non-Interactive.

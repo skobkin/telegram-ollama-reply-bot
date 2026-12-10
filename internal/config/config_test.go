@@ -8,20 +8,33 @@ import (
 	"time"
 )
 
-func TestDockerfileDoesNotBakeFeatureModelDefaults(t *testing.T) {
+// The image bakes only variables the bot reads: a retired setting set there
+// would trigger the startup warning on every deployment. LOG__LEVEL is
+// exempt from that warning (#231) but no longer belongs in the image.
+func TestDockerfileSetsOnlyReadVariables(t *testing.T) {
 	data, err := os.ReadFile("../../Dockerfile")
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
 
-	for _, name := range []string{
-		"LLM__FEATURES__CHAT__MODEL",
-		"LLM__FEATURES__SUMMARIZE__MODEL",
-		"LLM__FEATURES__IMAGE_RECOGNITION__MODEL",
-	} {
-		if strings.Contains(string(data), name+"=") {
-			t.Fatalf("Dockerfile must not define %s default", name)
+	var environ []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), "\\"))
+		line = strings.TrimPrefix(line, "ENV ")
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || name == "" || strings.ContainsAny(name, " \t") || strings.ToUpper(name) != name {
+			continue
 		}
+		environ = append(environ, name+"=set")
+		if name == "LOG__LEVEL" {
+			t.Fatal("Dockerfile must not set LOG__LEVEL: the log level is a runtime setting")
+		}
+	}
+	if len(environ) == 0 {
+		t.Fatal("no ENV variables found in the Dockerfile")
+	}
+	if unread := UnreadEnvVars(environ); len(unread) != 0 {
+		t.Fatalf("Dockerfile sets variables the bot does not read: %v", unread)
 	}
 }
 

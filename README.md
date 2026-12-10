@@ -21,7 +21,7 @@
   - Current-time lookup
   - Poll creation
   - Durable reminders
-- Runtime model selection: global defaults and per-chat overrides for the generation, summarize, image-recognition, and System One decision models, managed from the admin UI (a stored model overrides the `LLM__FEATURES__*` ENV route when set)
+- Runtime model selection: global defaults and per-chat overrides for the generation, summarize, image-recognition, and System One decision models, managed from the admin UI (summarize and image recognition use the generation model until set)
 - Opt-in interactive participation: when a chat's interaction profile enables it, a System One decision engine evaluates ordinary group messages that did not explicitly trigger the bot and reacts or replies when the profile finds them suitable (private chats are never evaluated proactively)
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
@@ -29,7 +29,12 @@
 
 ## Configuration
 
-The bot can be configured using the following environment variables:
+Deployment configuration — endpoints, credentials, budgets of memory and
+storage, hard switches — comes from the following environment variables. The
+settings an admin tunes while the bot runs (models, timeouts, limits, search
+providers, the log level) live in the admin menu instead: see "Runtime
+settings" below. At startup the bot warns, by name, about every set variable
+under its prefixes that it does not read.
 
 | Variable                                            | Description                                                                                                       | Required | Default                  |
 |-----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|----------|--------------------------|
@@ -37,15 +42,9 @@ The bot can be configured using the following environment variables:
 | `BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES`            | When `true`, turns the bot's Telegram privacy mode off at startup, so it receives all group messages. `false` leaves the setting as it is; it does not turn privacy mode back on.| No       | `false`                  |
 | `LLM__BACKENDS__OPENAI_COMPAT__BASE_URL`            | Base URL for OpenAI-compatible backend                                                                            | No       | empty                    |
 | `LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN`           | API token for OpenAI-compatible backend                                                                           | No       | empty                    |
-| `LLM__FEATURES__CHAT__MODEL`                        | Model name for normal chat requests                                                                               | Yes      | -                        |
-| `LLM__FEATURES__SUMMARIZE__MODEL`                   | Model name for summarization                                                                                      | No       | chat model               |
-| `LLM__FEATURES__IMAGE_RECOGNITION__MODEL`           | Model name for image recognition                                                                                  | No       | chat model               |
-| `LLM__TOOL_LOOP_MAX_ITERATIONS`                     | Maximum tool-use loop iterations for one conversational reply                                                     | No       | `6`                      |
-| `LLM__IMAGE_RECOGNITION_ENABLED`                    | Toggle image recognition. Set to `false` to treat images as placeholders without making vision model calls.       | No       | `true`                   |
-| `LLM__IMAGE_RECOGNITION__RECOGNIZER`                | Image-recognition back-end: `openai_compat` (multimodal chat model) or `minimax_vlm` (MiniMax Coding Plan VLM).   | No       | `openai_compat`          |
 | `LLM__IMAGE_RECOGNITION__MAX_IMAGE_BYTES`           | Client-side bound on downloaded image size in bytes (this bot's own choice; see the back-ends section).            | No       | `10485760`               |
 | `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__BASE_URL`     | MiniMax VLM endpoint base URL (`https://api.minimax.io` global, `https://api.minimaxi.com` China; must match key). | No       | `https://api.minimax.io` |
-| `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY`      | MiniMax API key. Required when the recognizer is `minimax_vlm`; never inherited from the OpenAI-compatible token.  | No       | -                        |
+| `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY`      | MiniMax API key. Without it the MiniMax recognizer cannot be selected in the admin menu; never inherited from the OpenAI-compatible token. | No | - |
 | `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__TIMEOUT`      | Per-request timeout for MiniMax VLM calls. Accepts Go duration strings.                                            | No       | `60s`                    |
 | `LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__BASE_URL`   | Optional dedicated OpenAI-compatible endpoint for image recognition. Empty reuses the conversational backend.      | No       | empty                    |
 | `LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__API_TOKEN`  | Token for the dedicated image endpoint. Only valid together with its `BASE_URL`.                                  | No       | empty                    |
@@ -54,37 +53,18 @@ The bot can be configured using the following environment variables:
 | `STATE__HISTORY_STREAMS_MAX`                        | Maximum number of active conversation scopes kept in RAM                                                          | No       | `1024`                   |
 | `STATE__IMAGE_CACHE_MAX_BYTES`                      | Maximum image-description cache size in bytes                                                                     | No       | `67108864`               |
 | `STATE__IMAGE_CACHE_TTL`                            | TTL for cached image descriptions. Accepts Go duration strings (e.g. `1h`, `24h`).                                | No       | `24h`                    |
-| `LLM__UNCOMPRESSED_HISTORY_LIMIT`                   | Recent chat messages sent verbatim to LLM; older ones summarized. Set to `0` to disable summarization             | No       | 15                       |
-| `LLM__HISTORY_SUMMARY_THRESHOLD`                    | Extra messages beyond the limit before summarization triggers again                                               | No       | 5                        |
-| `BOT__PROCESSING_TIMEOUT`                           | Timeout for processing incoming requests (includes LLM calls). Accepts Go duration strings (e.g. `45s`, `1m30s`). | No       | `30s`                    |
-| `BOT__AUTO_SUMMARY__MIN_TEXT_LENGTH`                | Minimum extracted article length (in runes) for the auto-summarizer to summarize a link.                          | No       | `2000`                   |
-| `BOT__AUTO_SUMMARY__URL_COOLDOWN`                   | How long a URL stays suppressed per chat after an automatic summary. Go duration string.                          | No       | `12h`                    |
-| `BOT__AUTO_SUMMARY__MAX_LINKS_PER_MESSAGE`          | How many distinct links of one message the auto-summarizer processes.                                             | No       | `3`                      |
-| `SEARCH__BACKEND`                                   | External search backend for the `search_web` tool: `none`, `tavily`, `kagi`, or `chain`                           | No       | `none`                   |
-| `SEARCH__CHAIN`                                     | Comma-separated backend order used when `SEARCH__BACKEND=chain`                                                   | No       | empty                    |
-| `CONTENT__FETCH__TIMEOUT`                           | Whole-exchange budget per article fetch (dial to last body byte). Go duration string.                             | No       | `10s`                    |
-| `CONTENT__FETCH__MAX_BODY_BYTES`                    | Maximum decoded response body size per fetched page in bytes.                                                     | No       | `2097152`                |
-| `CONTENT__FETCH__MAX_REDIRECTS`                     | Maximum redirects followed per fetch; exceeding it fails the fetch.                                               | No       | `5`                      |
-| `CONTENT__FETCH__USER_AGENT`                        | User-Agent sent with article fetch requests.                                                                      | No       | Firefox-like desktop UA  |
 | `CONTENT__FETCH__DENY_DOMAINS`                      | Comma-separated domains (with subdomains, IDN supported) blocked in addition to the built-in SSRF policy.          | No       | empty                    |
 | `CONTENT__FETCH__DENY_CIDRS`                        | Comma-separated IPv4/IPv6 addresses or CIDR ranges blocked in addition to the built-in SSRF policy.               | No       | empty                    |
-| `CONTENT__EXTRACT__BACKENDS`                        | Comma-separated extraction backend order: `readability`, `trafilatura`, or `domdistiller`. The listed order is the base order and tiebreak — the bot may re-rank it per page (see UPGRADE.md). | No       | `readability,trafilatura,domdistiller` |
 | `PROVIDERS__TAVILY__API_KEY`                        | Tavily provider API key                                                                                           | No       | empty                    |
 | `PROVIDERS__KAGI__API_KEY`                          | Kagi provider API key                                                                                             | No       | empty                    |
 | `SYSTEMONE__BASE_URL`                               | System One decision backend base URL, e.g. `http://llama-swap:8080/v1` (Jev protocol, `POST /v1/systemone`; llama.cpp ≥ b11361 or llama-swap ≥ v262). A URL with a path is used as given, like the LLM backend URL; `/v1` is added only to a bare server address. Empty means the main LLM backend (URL and token) serves decisions. Either way proactive participation and the decision tools stay off until a decision model is selected in the admin UI. | No | empty |
 | `SYSTEMONE__API_KEY`                                | Optional bearer token for the decision backend (llama-swap deployments typically require it). Only valid together with `BASE_URL`. | No | empty |
-| `SYSTEMONE__TIMEOUT`                                | Per-request timeout for decision requests. Go duration string.                                                     | No       | `60s`                    |
 | `SYSTEMONE__MAX_RESPONSE_BYTES`                     | Maximum decision response body size the client is willing to read.                                                 | No       | `4194304`                |
-| `SYSTEMONE__INPUT_BUDGET_BYTES`                     | Composition limit for the entire serialized decision request (state + questions + overhead). Fitting the decision model's context window stays the operator's responsibility. | No | `98304` |
 | `IMAGE_GENERATION__BACKEND`                         | Image generation backend: `openai_compat`, or empty to disable the feature (no tool, no admin settings). See "Image generation". | No | empty |
 | `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL`         | OpenAI-style base URL **including the version segment** (MiniMax: `https://api.minimax.io/v1`); `/images/generations` is appended. Leave it and the token both empty to use the main LLM backend. | Cond. | empty |
 | `IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN`        | Bearer token for the generation endpoint. Required with its `BASE_URL`; scrubbed from logs and errors.            | Cond.    | empty                    |
 | `IMAGE_GENERATION__OPENAI_COMPAT__OMIT_RESPONSE_FORMAT` | Do not send `response_format` (required for OpenAI gpt-image models). | No | `false` |
-| `IMAGE_GENERATION__TIMEOUT`                         | Upper bound for one generation request. Go duration string. Also set `BOT__PROCESSING_TIMEOUT` to at least this plus `30s`. | No | `60s` |
 | `IMAGE_GENERATION__MAX_IMAGE_BYTES`                 | Largest accepted generated image (decimal bytes; Telegram photos are limited to 10 MB).                            | No       | `10000000`               |
-| `IMAGE_GENERATION__MAX_CONCURRENT`                  | Simultaneous generation requests across all chats; a full cap fails fast instead of queueing.                      | No       | `2`                      |
-| `IMAGE_GENERATION__CHAT_COOLDOWN`                   | Spacing between generation attempts per chat (failed attempts count, they may be billed). `0s` disables it.        | No       | `60s`                    |
-| `LOG__LEVEL`                                        | Structured log verbosity: `debug`, `info`, `warn`, or `error`                                                     | No       | `info`                   |
 | `SENTRY__DSN`                                       | Sentry DSN for error tracking                                                                                     | No       | empty                    |
 | `PERSISTENT__STORE_PATH`                            | Path to the SQLite database used for durable bot data                                                             | No       | `/data/db.sqlite`        |
 | `BOT__ADMIN_IDS`                                    | Comma-separated list of admin user IDs                                                                            | No       | empty                    |
@@ -100,6 +80,49 @@ The bot can be configured using the following environment variables:
 | `MCP__SERVERS__<NAME>__ALLOWED_TOOLS`              | Comma-separated whitelist of tool names to expose from this server. Misnamed entries fail at startup.             | No       | empty                    |
 | `MCP__SERVERS__<NAME>__RESTRICTED_TOOLS`           | Comma-separated deny-list of tool names to drop from this server. Misnamed entries fail at startup.               | No       | empty                    |
 | `MCP__SERVERS__<NAME>__OPTIONAL`                   | When `true`, a connection failure on startup is logged and skipped instead of aborting the bot                    | No       | `false`                  |
+
+### Runtime settings
+
+These settings are stored in the SQLite database and changed in the admin menu
+(🌍 Global settings) without a restart; each one shows its help text, range and
+default there. On the first start of 0.35.0 the bot imports the value of the
+former environment variable once (see UPGRADE.md); after that the variable is
+no longer read.
+
+| Setting (menu section ▸ label)                    | Former variable                                   | Default                  |
+|---------------------------------------------------|---------------------------------------------------|--------------------------|
+| 🤖 Models ▸ Generation model                      | `LLM__FEATURES__CHAT__MODEL`                      | none (the bot cannot reply until one is selected) |
+| 🤖 Models ▸ Summarize model                       | `LLM__FEATURES__SUMMARIZE__MODEL`                 | the generation model     |
+| 🤖 Models ▸ Image recognition model               | `LLM__FEATURES__IMAGE_RECOGNITION__MODEL`         | the generation model     |
+| 🧠 Interactivity ▸ Decision history               | — (new)                                           | `10` messages            |
+| 🧠 Interactivity ▸ Decision timeout               | `SYSTEMONE__TIMEOUT`                              | `60s`                    |
+| 🧠 Interactivity ▸ Decision request size          | `SYSTEMONE__INPUT_BUDGET_BYTES`                   | `96 KiB`                 |
+| 💬 Replies & history ▸ Processing timeout         | `BOT__PROCESSING_TIMEOUT`                         | `30s`                    |
+| 💬 Replies & history ▸ History window             | `LLM__UNCOMPRESSED_HISTORY_LIMIT`                 | `15` messages            |
+| 💬 Replies & history ▸ Summarize after            | `LLM__HISTORY_SUMMARY_THRESHOLD`                  | `5` messages             |
+| 📰 Link summaries ▸ Minimum article length        | `BOT__AUTO_SUMMARY__MIN_TEXT_LENGTH`              | `2000` characters        |
+| 📰 Link summaries ▸ Repost cooldown               | `BOT__AUTO_SUMMARY__URL_COOLDOWN`                 | `12h`                    |
+| 📰 Link summaries ▸ Links per message             | `BOT__AUTO_SUMMARY__MAX_LINKS_PER_MESSAGE`        | `3`                      |
+| 🛠 Tools ▸ ⚙ General ▸ Tool-call rounds           | `LLM__TOOL_LOOP_MAX_ITERATIONS`                   | `6`                      |
+| 🛠 Tools ▸ ⚙ General ▸ Sticker cooldown           | — (new; was a fixed 30 s)                         | `30s`                    |
+| 🛠 Tools ▸ 🔍 Web ▸ Search providers              | `SEARCH__BACKEND`, `SEARCH__CHAIN`                | from the former variables; empty turns web search off |
+| 🛠 Tools ▸ 🔍 Web ▸ Extractors                    | `CONTENT__EXTRACT__BACKENDS`                      | `readability, trafilatura, domdistiller` |
+| 🛠 Tools ▸ 🔍 Web ▸ Fetch timeout                 | `CONTENT__FETCH__TIMEOUT`                         | `10s`                    |
+| 🛠 Tools ▸ 🔍 Web ▸ Fetch size limit              | `CONTENT__FETCH__MAX_BODY_BYTES`                  | `2 MiB`                  |
+| 🛠 Tools ▸ 🔍 Web ▸ Fetch redirects               | `CONTENT__FETCH__MAX_REDIRECTS`                   | `5`                      |
+| 🛠 Tools ▸ 🔍 Web ▸ Fetch user agent              | `CONTENT__FETCH__USER_AGENT`                      | Firefox-like desktop UA  |
+| 🛠 Tools ▸ 🖼 Images ▸ Image recognition          | `LLM__IMAGE_RECOGNITION_ENABLED` (now also per chat) | on                    |
+| 🛠 Tools ▸ 🖼 Images ▸ Image recognizer           | `LLM__IMAGE_RECOGNITION__RECOGNIZER`              | OpenAI-compatible        |
+| 🛠 Tools ▸ 🖼 Images ▸ Generation cooldown        | `IMAGE_GENERATION__CHAT_COOLDOWN`                 | `1m`                     |
+| 🛠 Tools ▸ 🖼 Images ▸ Generation timeout         | `IMAGE_GENERATION__TIMEOUT`                       | `1m`                     |
+| 🛠 Tools ▸ 🖼 Images ▸ Parallel generations       | `IMAGE_GENERATION__MAX_CONCURRENT`                | `2`                      |
+| ⚙ System ▸ Log level                              | `LOG__LEVEL`                                      | `info`                   |
+
+Search providers can only be selected while their API key is set
+(`PROVIDERS__TAVILY__API_KEY`, `PROVIDERS__KAGI__API_KEY`); MiniMax image
+recognition likewise needs `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY`. If a
+selected provider or recognizer loses its key, it is skipped (search) or image
+recognition turns off with a startup warning (MiniMax); the menu says why.
 
 ### Network routing and the System One endpoint
 
@@ -168,9 +191,9 @@ You can also interact with the bot by:
 
 Conversation requests automatically include a compact timestamp/timezone and retained-history metadata block, independent of custom persona templates. Retained history is RAM-only and is not complete Telegram history.
 
-Ordinary chat replies always use the tool-capable chat workflow. `LLM__FEATURES__CHAT__MODEL` must point to a model and backend combination that supports OpenAI-compatible tool calls. The current tool set is:
+Ordinary chat replies always use the tool-capable chat workflow. The generation model selected in the admin menu (🤖 Models) must be one the backend serves with OpenAI-compatible tool calls; until one is selected, the bot answers mentions with a hint to select it and stays silent otherwise. The current tool set is:
 
-- `search_web` for explicit internet lookups when `SEARCH__BACKEND` is configured to something other than `none` and web search is permitted for the chat (see "Web search permission")
+- `search_web` for explicit internet lookups when at least one search provider is selected in the admin menu and web search is permitted for the chat (see "Web search permission")
 - `get_current_time` for time-sensitive reasoning and schedule anchoring
 - `datetime_math` for exact datetime diff, shift, weekday, and timezone conversion
 - `datetime_format` for compact user-facing timestamp formatting
@@ -275,7 +298,7 @@ Reminder behavior in the first implementation slice:
 
 `/summarize` still uses the direct extractor-plus-summary workflow and does not depend on the tool loop.
 
-If `SEARCH__BACKEND` is unset or set to `none`, the `search_web` tool is not exposed to the model.
+If no search provider is selected (🛠 Tools ▸ 🔍 Web ▸ Search providers), the `search_web` tool is not exposed to the model.
 
 By default, chat interactivity is `disabled`. Configure it from an admin DM before expecting the bot to answer normal
 chat messages.
@@ -283,8 +306,8 @@ chat messages.
 ### Web search permission
 
 External search can consume paid provider resources, so administrators can control it per chat without touching the
-provider configuration. Providers, credentials and the backend chain stay in ENV; the permission is a runtime setting
-in the admin UI (`🛠 Tools` section):
+provider configuration. Credentials stay in ENV; the provider order and the permission are runtime settings in the
+admin UI (`🛠 Tools ▸ 🔍 Web`):
 
 - Global `Web search` (default **on**, so existing deployments keep their behavior) and a per-chat override with three
   states: inherit the global value, enabled, disabled.
@@ -292,8 +315,8 @@ in the admin UI (`🛠 Tools` section):
   only later requests.
 - When disabled, `search_web` is hidden from the model's tools and prompt, and the tool runtime also rejects a call to
   it (`tool_unavailable`) without contacting the search provider.
-- The permission can only narrow an existing capability: without a configured `SEARCH__BACKEND` the tool is never
-  registered, and the setting is hidden from the admin UI.
+- The permission can only narrow an existing capability: without a provider key the providers and the permission
+  are hidden from the admin UI, and with an empty provider list the tool is never offered.
 
 ### URL fetch policy
 
@@ -341,11 +364,12 @@ at three levels and spend-bounded:
   until one is set the tool stays unavailable) and an `Image generation` permission in the `🛠 Tools` section: global default **on** plus a
   per-chat override (inherit / on / off).
 - **Per turn:** at most one billed attempt per turn (a failed attempt counts), a per-chat cooldown
-  (`IMAGE_GENERATION__CHAT_COOLDOWN`), and a global concurrency cap.
+  (`🖼 Images ▸ Generation cooldown`), and a global limit of parallel generations.
 
-**Raise `BOT__PROCESSING_TIMEOUT` when enabling it.** The default `30s` bounds the whole turn (model call, generation
-and reply) and cannot fit a generation that takes up to a minute. Set it to at least
-`IMAGE_GENERATION__TIMEOUT + 30s` (`90s` with the defaults); the bot warns at boot when it is shorter. The tool never
+**Raise the processing timeout when enabling it.** The default `30s` (`💬 Replies & history ▸ Processing timeout`)
+bounds the whole turn (model call, generation and reply) and cannot fit a generation that takes up to a minute. Set it
+to at least the generation timeout plus `30s` (`90s` with the defaults); the Images section warns while it is shorter.
+The tool never
 starts a billed request it cannot finish in the remaining turn time. The default is not raised globally because it
 applies to every turn, including text-only replies.
 
@@ -372,11 +396,11 @@ fetches the article and posts an automatic summary as a reply to the linking mes
 - The mode is **independent of the interactivity mode**: a chat with interactivity `disabled` but auto-summary on still
   gets automatic summaries. Messages the bot already answers conversationally (mentions, replies to it, private DMs)
   are never auto-summarized — no double answers. As a consequence, fully interactive private chats never trigger it.
-- Content counts as "long" at `BOT__AUTO_SUMMARY__MIN_TEXT_LENGTH` runes (default `2000`); shorter articles are
+- Content counts as "long" at the `Minimum article length` (📰 Link summaries, default `2000` characters); shorter articles are
   skipped without a model call. Markdown extraction is preferred for the summary, falling back to plain text.
-- The per-message link budget is `BOT__AUTO_SUMMARY__MAX_LINKS_PER_MESSAGE` (default `3`); each distinct qualifying
+- The per-message link budget is `Links per message` (default `3`); each distinct qualifying
   link gets its own summary reply.
-- A per-chat, in-memory URL cooldown (`BOT__AUTO_SUMMARY__URL_COOLDOWN`, default `12h`) suppresses reposts of the same
+- A per-chat, in-memory URL cooldown (`Repost cooldown`, default `12h`) suppresses reposts of the same
   link. It resets on restart. Failed attempts release the cooldown so a repost can retry; deliberately skipped
   (too-short) links stay suppressed.
 - Failures are silent: automatic summaries never post error messages, they are only logged (and reported to Sentry).
@@ -582,16 +606,23 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
   |---|---|---|
   | `👤 Persona` | character name, language, gender | same |
   | `🤖 Models` | generation, summarize, image recognition, image generation, System One decision | generation, System One decision |
-  | `🧠 Interactivity` | interactivity mode, interaction profile, System One decision model | same |
-  | `💬 Replies & summaries` | auto summary, show reply previews, preview mode | auto summary, preview mode |
-  | `🛠 Tools` | keep tool history, web search, URL fetching, image generation | same |
+  | `🧠 Interactivity` | interactivity mode, interaction profile, System One decision model, decision history, decision timeout, decision request size | interactivity mode, interaction profile, System One decision model |
+  | `💬 Replies & history` | show reply previews, preview mode, processing timeout, history window, summarize after | preview mode |
+  | `📰 Link summaries` | auto summary, minimum article length, repost cooldown, links per message | auto summary |
+  | `🛠 Tools ▸ ⚙ General` | tool-call rounds, keep tool history, sticker cooldown | keep tool history |
+  | `🛠 Tools ▸ 🔍 Web` | web search, search providers, URL fetching, fetch timeout, size limit, redirects, user agent, extractors | web search, URL fetching |
+  | `🛠 Tools ▸ 🖼 Images` | image recognition, image recognizer, image generation, generation cooldown, timeout, parallel generations | image recognition, image generation |
+  | `⚙ System` | log level | — |
   | `📝 Prompts` | chat, summarize, image recognition, decision instructions | same |
+
+  Every setting shows its help text, and numeric settings their range and default.
 
 - **Field editor** — enum and on/off settings are buttons; in a chat the first option is `Use global`. Text fields ask
   for a reply (three attempts on invalid input, then the input is cancelled). Model fields also offer a picker fed by
   the backend that serves that feature (see [Model capabilities](#model-capabilities)). A stored global model can be
-  reset to its default: the `LLM__FEATURES__*` route, none (image generation) or unconfigured (System One; chats with
-  their own model keep it). Leaving the global default profile `non_interactive` asks for a confirmation that shows
+  cleared: no generation model means no replies, summarize and image recognition fall back to the generation model,
+  image generation to none, and System One to unconfigured (chats with their own model keep it). Numeric settings
+  offer presets plus manual entry, ordered lists (search providers, extractors) toggle and move entries. Leaving the global default profile `non_interactive` asks for a confirmation that shows
   how many chats inherit it.
 - **Hidden settings** — web search and image generation are hidden without a configured backend, the image recognition
   model when the recognizer takes none, and a chat's preview mode and tool history while reply previews are globally
@@ -657,12 +688,9 @@ docker run \
   -e BOT__TELEGRAM__TOKEN=12345 \
   -e LLM__BACKENDS__OPENAI_COMPAT__BASE_URL=http://ollama.localhost:11434/v1 \
   -e LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN=dummy \
-  -e LLM__FEATURES__CHAT__MODEL=gemma4:e4b \
   -e PERSISTENT__STORE_PATH=/data/db.sqlite \
   -e STATE__HISTORY_STREAMS_MAX=1024 \
   -e STATE__IMAGE_CACHE_TTL=24h \
-  -e LLM__UNCOMPRESSED_HISTORY_LIMIT=15 \
-  -e LOG__LEVEL=info \
   -e SENTRY__DSN=https://your-sentry-dsn \
   -e BOT__ADMIN_IDS=123456789,987654321 \
   -e MCP__ENABLED=true \
@@ -674,23 +702,24 @@ docker run \
 
 The conversational LLM uses only the OpenAI-compatible API. For Ollama deployments, use Ollama's `/v1` OpenAI-compatible endpoint rather than the native Ollama API.
 
-`LLM__FEATURES__SUMMARIZE__MODEL` and `LLM__FEATURES__IMAGE_RECOGNITION__MODEL` normally inherit `LLM__FEATURES__CHAT__MODEL`.
-Set them only when you intentionally want summarization or image recognition to use different models.
+After the first start, open the admin menu from a DM (`/admin`) and select the generation model in 🌍 Global settings
+▸ 🤖 Models. The summarize and image recognition models use it until you select different ones.
 
 ### Image recognition back-ends
 
-Image recognition is extracted behind its own recognizer layer and supports two back-ends, selected with
-`LLM__IMAGE_RECOGNITION__RECOGNIZER`:
+Image recognition is extracted behind its own recognizer layer and supports two back-ends, selected in the admin
+menu (🛠 Tools ▸ 🖼 Images ▸ Image recognizer); the section's status line shows which one is in use and with which model:
 
-- **`openai_compat` (default)** — the multimodal chat model on the OpenAI-compatible backend (`LLM__FEATURES__IMAGE_RECOGNITION__MODEL`,
-  inheriting the chat model). Optionally point recognition at a dedicated endpoint by setting
+- **OpenAI-compatible (default)** — the multimodal model on the OpenAI-compatible backend (the image recognition model,
+  else the generation model). Optionally point recognition at a dedicated endpoint by setting
   `LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__BASE_URL` (with an optional `API_TOKEN`); when unset, recognition shares the
   conversational connection. The startup model check verifies the image model against whichever connection actually
   serves it.
-- **`minimax_vlm`** — the MiniMax Coding Plan VLM API (`POST /v1/coding_plan/vlm`, no model selection; the M Plan
+- **MiniMax VLM** — the MiniMax Coding Plan VLM API (`POST /v1/coding_plan/vlm`, no model selection; the M Plan
   subscription tied to the key selects it). Requires `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY`, which is **never
   inherited** from the OpenAI-compatible token — recognition credentials for an unrelated endpoint must be set
-  explicitly, and startup refuses the selection while the key is missing. The base URL must match the key's region
+  explicitly. Without the key the option cannot be selected; if it is selected and the key is missing or rejected at
+  startup, image recognition turns off (no fallback to the other back-end) and the bot logs a warning. The base URL must match the key's region
   (`https://api.minimax.io` global, `https://api.minimaxi.com` China). The VLM API bills per request; the response
   carries no token usage, so this route reports nothing to `/stats` usage accounting.
 
@@ -699,7 +728,7 @@ metadata or file names) — this is signature detection, not full image integrit
 as a recognition error. `LLM__IMAGE_RECOGNITION__MAX_IMAGE_BYTES` (default 10 MiB) is this bot's own conservative
 client-side bound on downloads and recognition input: the MiniMax API documents no image size limit (its official
 client transfers unbounded data), so no provider limit is claimed. The bound sits below Telegram's 20 MB bot file
-download ceiling. The `LLM__IMAGE_RECOGNITION_ENABLED` switch keeps working as before for both back-ends.
+download ceiling. The `Image recognition` switch (global, with a per-chat override) applies to both back-ends.
 
 #### Hybrid: cached baseline plus model-prompted re-analysis
 

@@ -72,12 +72,18 @@ Deployment configuration (environment): endpoints, credentials and budgets.
 | `IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL` | Endpoint base including the version segment. Leave empty together with the token to use `LLM__BACKENDS__OPENAI_COMPAT__*`. | empty |
 | `IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN` | Bearer token. Required with a `BASE_URL`; the two are never mixed with the main connector's. Registered in the secret scrubber. | empty |
 | `IMAGE_GENERATION__OPENAI_COMPAT__OMIT_RESPONSE_FORMAT` | Do not send `response_format`. Set for OpenAI gpt-image models. | `false` |
-| `IMAGE_GENERATION__TIMEOUT` | Upper bound for one generation request | `60s` |
 | `IMAGE_GENERATION__MAX_IMAGE_BYTES` | Largest accepted decoded image. The default is Telegram's "10 MB" photo limit read as decimal bytes. | `10000000` |
-| `IMAGE_GENERATION__MAX_CONCURRENT` | Simultaneous generation requests across all chats | `2` |
-| `IMAGE_GENERATION__CHAT_COOLDOWN` | Spacing between generation attempts per chat; `0s` disables it | `60s` |
 
-Limits are validated at boot. Connection settings are only validated once a backend is selected, so a disabled feature
+The spending limits are runtime settings in the admin menu (🛠 Tools ▸ 🖼 Images), applied per request without a
+restart; until 0.35.0 they were the variables named in brackets:
+
+| Setting | Meaning | Default |
+|---|---|---|
+| Generation timeout (`IMAGE_GENERATION__TIMEOUT`) | Upper bound for one generation request, 10s–5m | `1m` |
+| Parallel generations (`IMAGE_GENERATION__MAX_CONCURRENT`) | Simultaneous generation requests across all chats, 1–16 | `2` |
+| Generation cooldown (`IMAGE_GENERATION__CHAT_COOLDOWN`) | Spacing between generation attempts per chat, 0–24h; `0` disables it | `1m` |
+
+The image size limit is validated at boot, the runtime settings by the admin menu. Connection settings are only validated once a backend is selected, so a disabled feature
 demands nothing. The URL check accepts `http` and `https` (like the other optional endpoints).
 
 Runtime settings (SQLite, admin UI), per the configuration boundary (#139):
@@ -114,16 +120,16 @@ and charges again. Hence:
 - **No retries** anywhere (backend, service or tool).
 - **One attempt per turn.** The attempt is consumed the moment a request is dispatched, so a failed or timed-out
   attempt also uses it up.
-- **Per-chat cooldown** (`IMAGE_GENERATION__CHAT_COOLDOWN`). The slot is reserved atomically right before the request,
+- **Per-chat cooldown** (Generation cooldown). The slot is reserved atomically right before the request,
   so concurrent turns in one chat cannot both pass. Attempts count even when they fail, because a failed request may
   still be billed. Invalid arguments, an expired turn and "not enough time" do **not** consume it.
-- **Global concurrency cap** (`IMAGE_GENERATION__MAX_CONCURRENT`). A full cap fails immediately with a rate-limited
+- **Global concurrency cap** (Parallel generations). A full cap fails immediately with a rate-limited
   error; it never waits, so queueing cannot eat into the turn.
 - **Time budget.** See below.
 
 ### Turn deadline
 
-`BOT__PROCESSING_TIMEOUT` (default `30s`) bounds the **whole** turn: the model call that picks the tool, the
+The processing timeout (💬 Replies & history, default `30s`) bounds the **whole** turn: the model call that picks the tool, the
 generation, and the model call that writes the reply. Image generation commonly takes 10–60 seconds, so the default
 cannot fit it.
 
@@ -131,15 +137,15 @@ The tool never starts a request it cannot finish:
 
 ```
 available = time left in the turn − 10s (reserved for the reply)
-budget    = min(IMAGE_GENERATION__TIMEOUT, available)
+budget    = min(generation timeout, available)
 ```
 
 If `available` is below 15 seconds the tool refuses (`insufficient_time`, class `cancelled`, nothing sent, nothing
 consumed) instead of making a billed request that is bound to be cut off. Without a turn deadline the configured
 timeout applies on its own.
 
-**Operators:** when enabling image generation set `BOT__PROCESSING_TIMEOUT` to at least
-`IMAGE_GENERATION__TIMEOUT + 30s` (for the defaults, `90s`). The bot logs a warning at boot when it is shorter. The
+**Operators:** when enabling image generation set the processing timeout to at least the generation timeout plus
+`30s` (for the defaults, `90s`). The Images section of the admin menu warns while it is shorter. The
 default is deliberately **not** raised globally: it applies to every turn, including text-only replies and proactive
 participation, so a larger default would also keep a hung model call, the typing indicator and the chat's turn
 occupied for twice as long on deployments that never generate images.
@@ -196,8 +202,8 @@ accounting, and adding the generated photo to history as a describable image.
 
 ## Verification checklist for a real deployment
 
-1. `IMAGE_GENERATION__BACKEND=openai_compat`, `…BASE_URL=https://api.minimax.io/v1`, `…API_TOKEN=…`,
-   `BOT__PROCESSING_TIMEOUT=90s`.
+1. `IMAGE_GENERATION__BACKEND=openai_compat`, `…BASE_URL=https://api.minimax.io/v1`, `…API_TOKEN=…`; in the admin
+   UI set the processing timeout to `90s`.
 2. In the admin UI set the global `Image generation model` to `MiniMax-H3-Image`.
 3. Ask the bot for a picture (also inside a forum topic) and check the photo, the caption, the cooldown message on a
    second request and the retained history entry.

@@ -8,7 +8,7 @@ Measure real tool utilization and reliability, compare generation models and fin
 
 One observation per conversation turn, recorded in `runConversationTurn` immediately after the generation/tool loop ended and **before** any final Telegram text delivery, on every exit path (success, intentional silence, failure, cancellation, timeout, loop exhaustion). Its input is the authoritative runtime result (`tooluse.Result`): the `ToolCallRecord`s and `AdvertisedTools`, never best-effort events. The tool statistics epoch is captured before the run; a reset while the turn is in flight drops the whole turn (advertisement and calls).
 
-The observation carries the chat, the mode (`explicit` or `proactive`, from the turn trigger), the **effective** generation model (the chat override, otherwise the environment route model, wired unconditionally), the advertised set, the call facts and a run-failure class. The run-failure class (`timeout`, `cancelled`, `generation`) describes the generation/runtime outcome at the observation point only; it does not include final delivery failures, which interaction execution statistics own.
+The observation carries the chat, the mode (`explicit` or `proactive`, from the turn trigger), the **effective** generation model (the chat override, otherwise the global generation model), the advertised set, the call facts and a run-failure class. The run-failure class (`timeout`, `cancelled`, `generation`) describes the generation/runtime outcome at the observation point only; it does not include final delivery failures, which interaction execution statistics own.
 
 ## 3. Counting semantics
 

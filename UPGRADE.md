@@ -2,6 +2,61 @@
 
 ## 0.35.0 — changes since 0.34.0
 
+### Runtime settings move to the admin menu (#139)
+
+The database is migrated automatically (schema v18). On the first start the migration copies the values of the
+variables below into the global settings, or their defaults when unset. From then on the bot no longer reads them:
+change them in the admin menu (🌍 Global settings), without a restart. At startup a warning lists, by name only,
+every variable under the bot's prefixes that is set but not read; remove those from your environment or compose file
+once the upgrade is confirmed. `README.md` ("Runtime settings") shows where each setting lives.
+
+| Retired variable | Setting |
+|---|---|
+| `LLM__FEATURES__CHAT__MODEL`, `…SUMMARIZE__MODEL`, `…IMAGE_RECOGNITION__MODEL` | 🤖 Models |
+| `LLM__TOOL_LOOP_MAX_ITERATIONS` | 🛠 Tools ▸ ⚙ General ▸ Tool-call rounds |
+| `BOT__PROCESSING_TIMEOUT` | 💬 Replies & history ▸ Processing timeout |
+| `LLM__UNCOMPRESSED_HISTORY_LIMIT` / `BOT__UNCOMPRESSED_HISTORY_LIMIT` | 💬 Replies & history ▸ History window |
+| `LLM__HISTORY_SUMMARY_THRESHOLD` / `BOT__HISTORY_SUMMARY_THRESHOLD` | 💬 Replies & history ▸ Summarize after |
+| `SYSTEMONE__TIMEOUT`, `SYSTEMONE__INPUT_BUDGET_BYTES` | 🧠 Interactivity ▸ Decision timeout, Decision request size |
+| `BOT__AUTO_SUMMARY__MIN_TEXT_LENGTH`, `…URL_COOLDOWN`, `…MAX_LINKS_PER_MESSAGE` | 📰 Link summaries |
+| `SEARCH__BACKEND`, `SEARCH__CHAIN` | 🛠 Tools ▸ 🔍 Web ▸ Search providers |
+| `CONTENT__EXTRACT__BACKENDS`, `CONTENT__FETCH__TIMEOUT`, `…MAX_BODY_BYTES`, `…MAX_REDIRECTS`, `…USER_AGENT` | 🛠 Tools ▸ 🔍 Web |
+| `LLM__IMAGE_RECOGNITION_ENABLED`, `LLM__IMAGE_RECOGNITION__RECOGNIZER` | 🛠 Tools ▸ 🖼 Images ▸ Image recognition, Image recognizer |
+| `IMAGE_GENERATION__CHAT_COOLDOWN`, `…TIMEOUT`, `…MAX_CONCURRENT` | 🛠 Tools ▸ 🖼 Images |
+| `LOG__LEVEL` | ⚙ System ▸ Log level |
+
+Endpoints, credentials, memory budgets, `PROVIDERS__*__API_KEY`, the MiniMax connection, the deny lists and the other
+variables in the README table stay in the environment.
+
+- **Imported values**: a value that does not parse becomes the default and a value out of range is clamped, each with a
+  warning that names the variable (never the value). A negative value becomes the default.
+  **`BOT__PROCESSING_TIMEOUT=0`** ("no deadline") becomes `15m`, the new maximum. `LLM__TOOL_LOOP_MAX_ITERATIONS` of
+  `0` or less meant `6` and stays `6`.
+- **Breaking — models**: there are no environment model routes any more. The migration keeps every effective model as
+  it was. An unset summarize or image recognition model now means "use the generation model". In the menu the
+  "↺ Reset to default (…)" button of these three models became "✕ Clear".
+- **Breaking — a missing model no longer stops the boot**: the bot logs a warning (and sends a Sentry message),
+  the dashboard warns, mentions and `/summarize` get "No chat model is selected yet…", and proactive replies, link
+  summaries, history summaries and image descriptions wait quietly until a model is selected. A model list the backend
+  cannot deliver still stops the boot.
+- **Search**: `SEARCH__BACKEND` and `SEARCH__CHAIN` become one ordered provider list; a chain without a known provider
+  imports as an empty list, which turns web search off. A provider can only be selected while its API key is set; a
+  selected provider whose key is removed later is skipped.
+- **Image recognition**: the recognizer is chosen in the menu, and image recognition can now also be switched per
+  chat. MiniMax can only be selected while `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY` is set. MiniMax selected
+  without a key, or with a key rejected at startup, **no longer aborts the boot**: image recognition is off (images are
+  never sent to the other back-end instead), the bot logs a warning and the 🖼 Images section says why.
+- **Log level**: applied from the database as soon as it is open, before the Telegram checks; only the first lines
+  use `info`. The dashboard warns while it is `debug`. The official image no longer sets `LOG__LEVEL`; the variable is
+  exempt from the startup warning because the planned history daemon will read it.
+- **New settings**: `Decision history` (🧠 Interactivity, default `10` messages) caps the history sent to System One
+  decisions, which used to get the whole reply window and could exceed the backend's context. `Sticker cooldown`
+  (🛠 Tools ▸ ⚙ General) replaces the fixed 30-second spacing of proactive stickers.
+- The short-processing-timeout warning for image generation moved from the boot log to the 🖼 Images section.
+- **Downgrade**: an older version ignores the new columns and reads the environment again, so keep the retired
+  variables until the upgrade is confirmed. Settings changed in the menu after the upgrade are not seen by an older
+  version.
+
 ### URL fetching policy (#213)
 
 The database is migrated automatically (schema v17). No configuration change is needed.

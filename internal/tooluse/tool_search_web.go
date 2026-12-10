@@ -66,8 +66,8 @@ func (r *Runtime) rememberSearchURLs(callCtx CallContext, result search.Result) 
 }
 
 // webSearchPresentation gates search_web on the run's web search permission.
-// The permission can only narrow availability: the tool is registered at all
-// only when a search backend is configured in the environment.
+// The permission can only narrow availability: the run must also have a
+// searcher, i.e. at least one selected provider with an API key.
 func (r *Runtime) webSearchPresentation(call CallContext, p Presentation) (Presentation, bool) {
 	if call.run == nil || !call.run.webSearchEnabled || r.runSearcher(call.run) == nil {
 		return p, false

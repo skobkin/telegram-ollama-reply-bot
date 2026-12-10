@@ -84,9 +84,12 @@ Notes:
   Images section and a startup WARN say why. Images are never sent to a
   recognizer the administrator did not pick.
 - **Models**: there is no environment fallback any more. Without a chat model
-  the bot still starts; explicit turns and /summarize answer that no model is
-  selected, and the dashboard warns. Summarize and image recognition fall back
-  to the global chat model.
+  the bot still starts with a startup WARN and a Sentry message; explicit turns
+  and /summarize answer that no model is selected, and the dashboard warns.
+  Proactive turns and link summaries do not start, and history compaction and
+  image description skip without reporting an error. Summarize and image
+  recognition fall back to the global chat model. A model list that cannot be
+  fetched at startup still stops the boot.
 - **Log level**: applied as soon as the database is open, before the Telegram
   checks. Only the lines before that use info. While it is debug, the
   dashboard warns: debug logs may contain private details.

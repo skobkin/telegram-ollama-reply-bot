@@ -20,8 +20,9 @@
 
 ## Configuration Boundary
 
-- Runtime-tunable settings — model selections, interaction profiles, prompts, per-chat overrides — live in SQLite via `internal/adminconfig` (FieldSpec system) and are managed from the admin UI; they are operation snapshots, not deployment configuration.
-- Deployment configuration — endpoints, credentials, budgets, hard toggles — stays in ENV via `internal/config`. Endpoint URLs and credentials must never move into the database; when adding a backend connection, follow the ENV-section pattern (validation at boot, secrets excluded from logs).
+- Runtime-tunable settings — model selections, interaction profiles, prompts, per-chat overrides, and the spend and behavior limits admins tune (timeouts, history and tool-loop limits, cooldowns, search provider and extractor order, fetch limits, the log level) — live in SQLite via `internal/adminconfig` (FieldSpec system, `RuntimeSettings`) and are managed from the admin UI; they are operation snapshots, not deployment configuration. See `docs/specs/runtime_settings.md`.
+- Deployment configuration — endpoints, credentials, infrastructure, memory and storage budgets, hard toggles — stays in ENV via `internal/config`. Endpoint URLs and credentials must never move into the database; when adding a backend connection, follow the ENV-section pattern (validation at boot, secrets excluded from logs).
+- Retiring an environment variable means importing its value in a migration (with a comment naming where each hard-coded default comes from) and removing it from `Config`; the startup warning (`config.UnreadEnvVars`) then reports it to operators who still set it.
 - Do not add new runtime settings as environment variables, and do not add new endpoints or credentials as database fields; pick the side that matches the kind of value (#139).
 
 ## Privacy And State

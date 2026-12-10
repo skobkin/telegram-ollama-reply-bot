@@ -45,8 +45,9 @@ func (s *Service) SetChatSetting(ctx context.Context, chatID int64, field, rawVa
 }
 
 // ClearGlobalSetting empties a clearable global field, restoring its unset
-// semantics. For the generation model fields the unset state means the
-// environment-configured model routes take effect again; for systemone_model
+// semantics. For the chat model the unset state means no replies until one
+// is selected; summarize and image recognition then use the chat model;
+// image generation has no model; for systemone_model
 // it means the decision backend is unconfigured for chats without a per-chat
 // override — clearing the global default does not disable the backend where
 // overrides exist. Only fields marked Clearable in their spec may be cleared;
