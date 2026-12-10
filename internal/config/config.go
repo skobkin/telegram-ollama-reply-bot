@@ -32,7 +32,6 @@ type Config struct {
 	Sentry      SentryConfig      `koanf:"sentry"`
 	Bot         BotConfig         `koanf:"bot"`
 	State       StateConfig       `koanf:"state"`
-	Logging     LoggingConfig     `koanf:"log"`
 	Persistence PersistenceConfig `koanf:"persistent"`
 	Providers   ProvidersConfig   `koanf:"providers"`
 	Content     ContentConfig     `koanf:"content"`
@@ -68,7 +67,11 @@ type SentryConfig struct {
 	DSN string `koanf:"dsn"`
 }
 
-// LoggingConfig contains configuration for structured logging.
+// LoggingConfig contains configuration for structured logging. The bot no
+// longer reads it: its log level is the log_level runtime setting.
+//
+// REBASE(#231): kept on purpose for HistorydConfig.Log — the history daemon
+// reads its level from the environment. Remove this note after the rebase.
 type LoggingConfig struct {
 	Level string `koanf:"level"`
 }
@@ -607,7 +610,6 @@ func applyDefaults(k *koanf.Koanf) error {
 		"state.history_streams_max":                  1024,
 		"state.image_cache_max_bytes":                int64(64 << 20),
 		"state.image_cache_ttl":                      "24h",
-		"log.level":                                  "info",
 		"persistent.store_path":                      "/data/db.sqlite",
 		"systemone.max_response_bytes":               int64(4 << 20),
 		"image_generation.max_image_bytes":           int64(10_000_000),

@@ -89,6 +89,8 @@ type DashboardData struct {
 	Stickers bool
 	// PrivacyModeBlocked warns that participation cannot see group messages.
 	PrivacyModeBlocked bool
+	// DebugLogging warns that the stored log level is debug.
+	DebugLogging bool
 }
 
 func (b screenBuilder) dashboard(data DashboardData) *Screen {
@@ -99,6 +101,10 @@ func (b screenBuilder) dashboard(data DashboardData) *Screen {
 	if data.PrivacyModeBlocked {
 		text.WriteString("\n⚠️ Privacy mode is on: proactive participation sees all messages only in groups " +
 			"where the bot is an admin. Disable it in @BotFather or set BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES=true.\n")
+	}
+	if data.DebugLogging {
+		text.WriteString("\n⚠️ Debug logging is on: logs carry more detail than usual. " +
+			"Set the log level back in 🌍 Global settings ▸ ⚙ System when the investigation is done.\n")
 	}
 
 	rows := make([]ButtonRow, 0, 5)

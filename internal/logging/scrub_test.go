@@ -28,10 +28,7 @@ func scrubTestLogger(t *testing.T, scrubber *secretscrub.Scrubber) (*slog.Logger
 
 	var buf bytes.Buffer
 
-	handler, err := buildHandler(Options{Level: "debug", Writer: &buf}, scrubber)
-	if err != nil {
-		t.Fatalf("buildHandler: %v", err)
-	}
+	handler := buildHandler(Options{Writer: &buf}, slog.LevelDebug, scrubber)
 
 	return slog.New(handler), &buf
 }

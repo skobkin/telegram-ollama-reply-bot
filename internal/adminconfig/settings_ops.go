@@ -20,7 +20,12 @@ func (s *Service) SetGlobalSetting(ctx context.Context, field, rawValue string, 
 		return err
 	}
 
-	return s.store.SetGlobalField(ctx, field, value, actorID)
+	if err := s.store.SetGlobalField(ctx, field, value, actorID); err != nil {
+		return err
+	}
+	s.notifyGlobalChanged(ctx, field, value, actorID)
+
+	return nil
 }
 
 // SetChatSetting validates raw UI input for a chat settings field and stores
@@ -55,7 +60,12 @@ func (s *Service) ClearGlobalSetting(ctx context.Context, field string, actorID 
 		return fmt.Errorf("field %s has no unset state and cannot be cleared", field)
 	}
 
-	return s.store.SetGlobalField(ctx, field, "", actorID)
+	if err := s.store.SetGlobalField(ctx, field, "", actorID); err != nil {
+		return err
+	}
+	s.notifyGlobalChanged(ctx, field, "", actorID)
+
+	return nil
 }
 
 // ClearChatOverride removes one chat override so the field inherits the

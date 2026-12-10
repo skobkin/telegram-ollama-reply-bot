@@ -246,8 +246,8 @@ func TestLoadIgnoresPlainEnvVarsWithoutDelimiter(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 
-	if cfg.Logging.Level != "info" {
-		t.Fatalf("expected logging level default to survive plain env vars, got %q", cfg.Logging.Level)
+	if cfg.State.HistoryStreamsMax == 0 {
+		t.Fatal("expected the state defaults to survive plain env vars")
 	}
 	if cfg.LLM.Features.Chat.Model != "gemma4:e4b" {
 		t.Fatalf("unexpected chat model: %q", cfg.LLM.Features.Chat.Model)

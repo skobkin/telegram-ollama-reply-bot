@@ -158,3 +158,47 @@ func TestNewRequestIDFormat(t *testing.T) {
 		t.Fatalf("unexpected request ID format: %q", requestID)
 	}
 }
+
+// The level is shared by every logger the manager handed out: a change
+// applies to loggers created before it, and an unknown level changes
+// nothing.
+func TestManagerSetLevelAppliesToExistingLoggers(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	mgr, err := NewManager(Options{Writer: &buf, Level: "info"})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	child := mgr.Logger("internal/test")
+
+	child.Debug("hidden")
+	if buf.Len() != 0 {
+		t.Fatalf("debug must be filtered at info, got %q", buf.String())
+	}
+
+	if err := mgr.SetLevel("debug"); err != nil {
+		t.Fatalf("SetLevel: %v", err)
+	}
+	child.Debug("visible")
+	if !strings.Contains(buf.String(), `"msg":"visible"`) {
+		t.Fatalf("an existing logger must follow the new level, got %q", buf.String())
+	}
+
+	if err := mgr.SetLevel("verbose"); err == nil {
+		t.Fatal("an unknown level must be refused")
+	}
+	child.Debug("still visible")
+	if !strings.Contains(buf.String(), `"msg":"still visible"`) {
+		t.Fatalf("a refused level must keep the current one, got %q", buf.String())
+	}
+
+	if err := mgr.SetLevel("error"); err != nil {
+		t.Fatalf("SetLevel: %v", err)
+	}
+	buf.Reset()
+	child.Warn("quiet")
+	if buf.Len() != 0 {
+		t.Fatalf("warn must be filtered at error, got %q", buf.String())
+	}
+}

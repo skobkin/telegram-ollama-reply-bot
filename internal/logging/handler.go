@@ -20,21 +20,11 @@ type Options struct {
 	Scrubber *secretscrub.Scrubber
 }
 
-func buildLogger(opts Options, scrubber *secretscrub.Scrubber) (*slog.Logger, error) {
-	handler, err := buildHandler(opts, scrubber)
-	if err != nil {
-		return nil, err
-	}
-
-	return slog.New(handler), nil
+func buildLogger(opts Options, level slog.Leveler, scrubber *secretscrub.Scrubber) *slog.Logger {
+	return slog.New(buildHandler(opts, level, scrubber))
 }
 
-func buildHandler(opts Options, scrubber *secretscrub.Scrubber) (slog.Handler, error) {
-	level, err := parseLevel(opts.Level)
-	if err != nil {
-		return nil, err
-	}
-
+func buildHandler(opts Options, level slog.Leveler, scrubber *secretscrub.Scrubber) slog.Handler {
 	writer := opts.Writer
 	if writer == nil {
 		writer = os.Stdout
@@ -48,5 +38,5 @@ func buildHandler(opts Options, scrubber *secretscrub.Scrubber) (slog.Handler, e
 		handler = newScrubHandler(scrubber, handler)
 	}
 
-	return handler, nil
+	return handler
 }

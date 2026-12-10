@@ -2061,12 +2061,17 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 		if err != nil {
 			return nil, err
 		}
+		global, err := c.service.Store().GetGlobalSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
 		screen = b.dashboard(DashboardData{
 			Summary:            summary,
 			RecentChats:        recent,
 			Uptime:             c.manager.Now().Sub(c.started),
 			Stickers:           c.opts.Stickers != nil,
 			PrivacyModeBlocked: c.opts.PrivacyModeBlocks != nil && c.opts.PrivacyModeBlocks(ctx),
+			DebugLogging:       global.RuntimeOrDefault().LogLevel == adminconfig.LogLevelDebug,
 		})
 
 	case ScreenCatalog:

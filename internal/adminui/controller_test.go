@@ -2043,6 +2043,25 @@ func TestStringInputPromptBoundsCurrentValue(t *testing.T) {
 	}
 }
 
+// Debug logs carry more detail than normal levels: the dashboard reminds the
+// admins while the stored level is debug.
+func TestDashboardWarnsWhileDebugLogging(t *testing.T) {
+	for level, want := range map[string]bool{adminconfig.LogLevelDebug: true, adminconfig.LogLevelInfo: false} {
+		c, store := newTestController(t)
+		runtime := adminconfig.DefaultRuntimeSettings()
+		runtime.LogLevel = level
+		store.global.Runtime = &runtime
+
+		outcome, err := c.OpenDashboard(context.Background(), testAdminID)
+		if err != nil {
+			t.Fatalf("open dashboard: %v", err)
+		}
+		if got := strings.Contains(outcome.Render.Built.Text, "⚠️ Debug logging is on"); got != want {
+			t.Fatalf("level %s: dashboard = %q", level, outcome.Render.Built.Text)
+		}
+	}
+}
+
 func TestDashboardWarnsAboutPrivacyMode(t *testing.T) {
 	for _, blocked := range []bool{true, false} {
 		c, _ := newTestController(t, WithPrivacyModeCheck(func(context.Context) bool { return blocked }))

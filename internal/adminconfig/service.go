@@ -24,6 +24,8 @@ type Service struct {
 	// recognizerAvailable reports whether an image recognizer can serve
 	// requests in this deployment; nil treats every recognizer as available.
 	recognizerAvailable func(name string) bool
+	// globalChanged is notified after a global setting is stored.
+	globalChanged func(ctx context.Context, field, value string, actorID int64)
 }
 
 func NewService(store Store, builtins BuiltinTemplates, promptValidator PromptValidator) *Service {
@@ -35,6 +37,21 @@ func NewService(store Store, builtins BuiltinTemplates, promptValidator PromptVa
 // service resolves any chat.
 func (s *Service) SetRecognizerAvailability(available func(name string) bool) {
 	s.recognizerAvailable = available
+}
+
+// OnGlobalSettingChanged installs the hook notified after each stored global
+// setting change, with the stored value and the admin who made it: settings
+// that take effect process-wide (the log level) apply from there. It is set
+// once at wiring time, before any admin can change a setting.
+func (s *Service) OnGlobalSettingChanged(hook func(ctx context.Context, field, value string, actorID int64)) {
+	s.globalChanged = hook
+}
+
+// notifyGlobalChanged calls the change hook, when one is installed.
+func (s *Service) notifyGlobalChanged(ctx context.Context, field, value string, actorID int64) {
+	if s.globalChanged != nil {
+		s.globalChanged(ctx, field, value, actorID)
+	}
 }
 
 func (s *Service) Store() Store {

@@ -279,8 +279,11 @@ func Run(ctx context.Context) (runErr error) {
 		runErr = scrubFatalError(scrubber, runErr)
 	}()
 
+	// The log level is a runtime setting: the process starts at info and
+	// switches to the stored level as soon as the store is open, before the
+	// Telegram identity check.
 	logManager, err := logging.NewManager(logging.Options{
-		Level:      cfg.Logging.Level,
+		Level:      adminconfig.LogLevelInfo,
 		SetDefault: true,
 		Scrubber:   scrubber,
 	})
@@ -337,16 +340,9 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	botUser, err := verifyTelegramIdentity(ctx, telegramAPI, logger, startupIdentityPolicy(telegramHTTP.CloseIdleConnections))
-	if err != nil {
-		// A shutdown signal during the check is not a failure to report.
-		if !errors.Is(err, context.Canceled) {
-			sentry.CaptureException(err)
-		}
-
-		return err
-	}
-
+	// The store opens before the Telegram identity check so the stored log
+	// level applies to it: a bot that cannot reach Telegram can still be
+	// investigated at debug.
 	persistentStore, err := psqlite.Open(ctx, cfg.Persistence.StorePath, logManager.Logger("persistence/sqlite"),
 		psqlite.WithMigrationEnviron(os.Environ()))
 	if err != nil {
@@ -356,6 +352,23 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 	defer func() { _ = persistentStore.Close() }()
+
+	adminService := adminconfig.NewService(persistentStore, adminconfig.BuiltinTemplates{
+		adminconfig.PromptFeatureChat:             llm.DefaultChatPromptTemplate,
+		adminconfig.PromptFeatureSummarize:        llm.DefaultSummarizePromptTemplate,
+		adminconfig.PromptFeatureImageRecognition: llm.DefaultImageRecognitionPromptTemplate,
+	}, llm.ValidatePromptTemplate)
+	adminService.OnGlobalSettingChanged(followLogLevel(ctx, adminService, logManager, logger))
+
+	botUser, err := verifyTelegramIdentity(ctx, telegramAPI, logger, startupIdentityPolicy(telegramHTTP.CloseIdleConnections))
+	if err != nil {
+		// A shutdown signal during the check is not a failure to report.
+		if !errors.Is(err, context.Canceled) {
+			sentry.CaptureException(err)
+		}
+
+		return err
+	}
 
 	// The operator-curated sticker catalog is restored all-or-nothing before
 	// any consumer (admin UI, model tools) exists: a corrupt persisted row
@@ -372,12 +385,6 @@ func Run(ctx context.Context) (runErr error) {
 
 		return err
 	}
-
-	adminService := adminconfig.NewService(persistentStore, adminconfig.BuiltinTemplates{
-		adminconfig.PromptFeatureChat:             llm.DefaultChatPromptTemplate,
-		adminconfig.PromptFeatureSummarize:        llm.DefaultSummarizePromptTemplate,
-		adminconfig.PromptFeatureImageRecognition: llm.DefaultImageRecognitionPromptTemplate,
-	}, llm.ValidatePromptTemplate)
 
 	prompts := llm.NewAdminPromptRenderer(adminService, botUser.Username)
 
