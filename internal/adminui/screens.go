@@ -91,6 +91,11 @@ type DashboardData struct {
 	PrivacyModeBlocked bool
 	// DebugLogging warns that the stored log level is debug.
 	DebugLogging bool
+	// NoChatModel warns that no global chat model is selected: chats
+	// without their own override get no replies.
+	// REBASE(#231): raise a models.unavailable adminalert incident (#230)
+	// for this state too; the dashboard line stays.
+	NoChatModel bool
 }
 
 func (b screenBuilder) dashboard(data DashboardData) *Screen {
@@ -98,6 +103,10 @@ func (b screenBuilder) dashboard(data DashboardData) *Screen {
 	text.WriteString("🛠 Admin\n\n")
 	fmt.Fprintf(&text, "Access policy: %s — %d allowlisted chat(s)\n", data.Summary.Policy, data.Summary.AllowlistCount)
 	fmt.Fprintf(&text, "Uptime: %s\n", formatDuration(data.Uptime))
+	if data.NoChatModel {
+		text.WriteString("\n⚠️ No chat model is selected: the bot cannot reply. " +
+			"Pick one in 🌍 Global settings ▸ 🤖 Models.\n")
+	}
 	if data.PrivacyModeBlocked {
 		text.WriteString("\n⚠️ Privacy mode is on: proactive participation sees all messages only in groups " +
 			"where the bot is an admin. Disable it in @BotFather or set BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES=true.\n")

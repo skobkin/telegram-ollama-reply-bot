@@ -240,15 +240,15 @@ type GlobalSettings struct {
 	// configured in the environment (IMAGE_GENERATION__BACKEND); it can never
 	// create a generation capability.
 	ImageGenerationEnabled bool
-	// ChatModel is the global default generation model override. "" means
-	// unset: the model routes configured in the environment stay in effect.
+	// ChatModel is the global default generation model. "" means none is
+	// selected: the bot cannot reply until an admin picks one.
 	ChatModel string
-	// SummarizeModel is the global default summarize model override. ""
-	// means unset (environment route).
+	// SummarizeModel is the global summarize model. "" means unset: the
+	// global chat model summarizes.
 	SummarizeModel string
-	// ImageRecognitionModel is the global default image-recognition model
-	// override. "" means unset (environment route). It has no effect while
-	// the active recognizer is MiniMax, which takes no model selection.
+	// ImageRecognitionModel is the global image-recognition model. "" means
+	// unset: the global chat model recognizes images. It has no effect while
+	// the selected recognizer is MiniMax, which takes no model selection.
 	ImageRecognitionModel string
 	// ImageGenerationModel is the global image-generation model name passed to
 	// the generation backend. There is no environment fallback (#139): ""
@@ -318,7 +318,7 @@ type ChatSettings struct {
 	// nil means inherit the global default.
 	ImageRecognitionEnabled *bool
 	// ChatModel overrides the generation model. "" means inherit the global
-	// default (which may itself be unset — the environment route applies).
+	// default (which may itself be unset: then the chat gets no replies).
 	ChatModel string
 	// SystemOneModel overrides the decision model. "" means inherit the
 	// global default.
@@ -376,17 +376,19 @@ type ResolvedChatConfig struct {
 	// ImageGenerationEnabled is the effective image generation permission:
 	// the chat override, else the global default.
 	ImageGenerationEnabled bool
-	// ChatModel is the effective generation model override chain result:
-	// the chat override, else the global default. "" means the environment
-	// model routes stay in effect.
+	// ChatModel is the effective generation model: the chat override, else
+	// the global default. "" means none is selected and the chat gets no
+	// generated replies.
 	ChatModel string
 	// SummarizeModel is the effective summarize model. Summarize is a
-	// global-only feature (no per-chat override exists), so this is the
-	// global default for every chat. "" means the environment route applies.
+	// global-only feature (no per-chat override exists): the global
+	// summarize model, else the global chat model. "" means neither is
+	// selected.
 	SummarizeModel string
 	// ImageRecognitionModel is the effective image-recognition model, a
-	// global-only setting like SummarizeModel. It has no effect while the
-	// active recognizer is MiniMax, which takes no model selection.
+	// global-only setting like SummarizeModel with the same fallback to the
+	// global chat model. It has no effect while the selected recognizer is
+	// MiniMax, which takes no model selection.
 	ImageRecognitionModel string
 	// ImageGenerationModel is the effective image-generation model, a
 	// global-only setting. "" means none is selected.

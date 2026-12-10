@@ -9,10 +9,10 @@ import (
 // unsetValue renders a setting with no value.
 const unsetValue = "—"
 
-// formatValue renders a stored settings value for the admin: every screen
-// shows values through it, so raw storage values never appear. envDefaults
-// maps a model field to the model its environment route resolves to.
-func formatValue(spec adminconfig.FieldSpec, raw string, envDefaults map[string]string) string {
+// formatValue renders one value for display: enum labels, formatted
+// numbers, and what an unset value means. Every screen shows values through
+// it, so raw storage values never appear.
+func formatValue(spec adminconfig.FieldSpec, raw string) string {
 	switch spec.Kind {
 	case adminconfig.KindBool, adminconfig.KindBoolTriState:
 		if raw == "true" {
@@ -39,12 +39,10 @@ func formatValue(spec adminconfig.FieldSpec, raw string, envDefaults map[string]
 		return raw
 	}
 	switch spec.Name {
-	case "chat_model", "summarize_model", "image_recognition_model":
-		if model := envDefaults[spec.Name]; model != "" {
-			return "ENV default: " + model
-		}
-
-		return "ENV default"
+	case "chat_model":
+		return "⚠️ none selected"
+	case "summarize_model", "image_recognition_model":
+		return "the chat model"
 	case "image_generation_model":
 		return "none"
 	case "systemone_model":
@@ -54,19 +52,18 @@ func formatValue(spec adminconfig.FieldSpec, raw string, envDefaults map[string]
 	}
 }
 
-// defaultName names what a clearable global model falls back to.
-func defaultName(field string, envDefaults map[string]string) string {
+// clearLabel is the button that clears a selected global model: models
+// with a named fallback state say what they reset to, the others just
+// clear.
+func clearLabel(field string) string {
 	switch field {
 	case "image_generation_model":
-		return "none"
+		return "↺ Reset to default (none)"
 	case "systemone_model":
-		return "unconfigured"
+		return "↺ Reset to default (unconfigured)"
+	default:
+		return "✕ Clear"
 	}
-	if model := envDefaults[field]; model != "" {
-		return model
-	}
-
-	return "ENV route"
 }
 
 func isProfileField(name string) bool {

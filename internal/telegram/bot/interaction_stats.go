@@ -29,18 +29,6 @@ func interactionKeysOf(chatID int64, resolved adminconfig.ResolvedChatConfig) st
 	}
 }
 
-// effectiveGenerationModel is the model identifier the turn's generation
-// will actually use: the chat override when set, otherwise the environment
-// route model the generation service falls back to when the turn model is
-// empty. Never an empty override string.
-func (b *Bot) effectiveGenerationModel(resolved adminconfig.ResolvedChatConfig) string {
-	if resolved.ChatModel != "" {
-		return resolved.ChatModel
-	}
-
-	return b.chatRouteModel
-}
-
 // instrumentedDecisionClient wraps the shared System One client for one
 // proactive operation: every Client.Evaluate invocation is recorded as an
 // inference attempt (the `evaluated` denominator) with its latency and a

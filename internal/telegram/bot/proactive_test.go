@@ -300,6 +300,7 @@ func newProactiveTestBot(t *testing.T, configure func(*adminStoreStub)) *proacti
 	}
 
 	store := &countingSettingsStore{}
+	store.ChatModel = "chat-model"
 	if configure != nil {
 		configure(&store.adminStoreStub)
 	}
@@ -509,7 +510,7 @@ func TestShouldEvaluateParticipationGate(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resolved := adminconfig.ResolvedChatConfig{InteractivityMode: tc.mode}
+			resolved := adminconfig.ResolvedChatConfig{InteractivityMode: tc.mode, ChatModel: "chat-model"}
 			if got := tc.bot.shouldEvaluateParticipation(resolved, tc.message); got != tc.eligible {
 				t.Fatalf("eligibility = %v, want %v", got, tc.eligible)
 			}
@@ -700,7 +701,7 @@ func TestProactiveNoOpIsFree(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	// Wrap the engine the wiring builds, so the test can prove the engine
@@ -756,10 +757,12 @@ func TestProactiveNoOpIsFree(t *testing.T) {
 func TestProactiveRequiredDecisionModel(t *testing.T) {
 	for name, tc := range map[string]struct {
 		model string
+		chat  string
 		want  bool
 	}{
-		"no model": {model: "", want: false},
-		"model":    {model: "decision-model", want: true},
+		"no model":      {model: "", want: false},
+		"model":         {model: "decision-model", want: true},
+		"no chat model": {model: "decision-model", chat: "-", want: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProactiveTestBot(t, nil)
@@ -769,6 +772,10 @@ func TestProactiveRequiredDecisionModel(t *testing.T) {
 			resolved := adminconfig.ResolvedChatConfig{
 				InteractivityMode: adminconfig.InteractivityMentionsReplies,
 				SystemOneModel:    tc.model,
+				ChatModel:         "chat-model",
+			}
+			if tc.chat == "-" {
+				resolved.ChatModel = ""
 			}
 			message := *proactiveGroupUpdate("idle chatter").Message
 
@@ -793,7 +800,7 @@ func TestProactiveNoOpSkipsImageHydration(t *testing.T) {
 	// the file from the Bot API.
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	p.deliver(t, tg.Update{UpdateID: 45, Message: &tg.Message{
@@ -836,7 +843,7 @@ func TestProactiveUnconfiguredModelSkipsImageHydration(t *testing.T) {
 	// Recognition is enabled, so wrongly-ordered preparation would fetch the
 	// file from the Bot API and run vision inference.
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
 	p.deliver(t, tg.Update{UpdateID: 46, Message: &tg.Message{
@@ -878,7 +885,7 @@ func TestProactiveQueuedTaskHonorsModeChange(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	// The flip: by the time the task acquires the slot, the chat is disabled.
@@ -916,7 +923,7 @@ func TestProactiveReactTurnIsReactionOnly(t *testing.T) {
 		// threshold; react suitable 1.0 >= .60. Reply is disallowed by flags.
 		answers: decisionAnswers(0.1, 1.0, 0.0),
 	}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 	p.llm.mu.Lock()
 	p.llm.responses = []llm.Response{
@@ -971,7 +978,7 @@ func TestProactiveReplyRunsOrdinaryPath(t *testing.T) {
 		// threshold; reply suitable 1.0 >= .70.
 		answers: decisionAnswers(0.05, 0.0, 1.0),
 	}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("does anyone know a good pho place"))
@@ -1031,7 +1038,7 @@ func TestProactiveDecisionContextCarriesReactions(t *testing.T) {
 	}
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("fresh chatter for evaluation"))
@@ -1086,7 +1093,7 @@ func TestProactiveReplyFailureIsSilent(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 	p.llm.mu.Lock()
 	p.llm.err = llm.ErrLlmBackendRequestFailed
@@ -1118,7 +1125,7 @@ func TestProactiveDecisionFailureIsSilent(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{err: systemone.ErrMalformed}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("hello from the outage"))
@@ -1370,17 +1377,12 @@ func (r *recordingLLMBackend) recorded() []string {
 // internal/app over the real admin prompt renderer: the decision persona
 // flows through the actual prompt-rendering path, not a stub.
 type realPersonaSource struct {
-	prompts           *llm.AdminPromptRenderer
-	fallbackChatModel string
+	prompts *llm.AdminPromptRenderer
 }
 
 const testDecisionPersonaToolPolicy = "No tools are available in this context."
 
 func (s realPersonaSource) DecisionPersona(ctx context.Context, chatID int64, generationModel string, settings interactivity.PersonaSettings) (string, error) {
-	if generationModel == "" {
-		generationModel = s.fallbackChatModel
-	}
-
 	return s.prompts.RenderCapturedChatSystemPrompt(ctx, llm.CapturedPersona{
 		TemplateBody:            settings.TemplateBody,
 		Language:                settings.Language,
@@ -1431,10 +1433,6 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 	prompts := llm.NewAdminPromptRenderer(p.bot.admin, testBotID.Username)
 	service, err := llm.NewService(config.LLMConfig{
 		Backends: config.BackendConfig{OpenAICompat: config.OpenAICompatBackendConfig{BaseURL: backend.URL}},
-		Features: config.FeatureConfig{
-			Chat:      config.FeatureRouteConfig{Model: "env-chat-model"},
-			Summarize: config.FeatureRouteConfig{Model: "env-summarize-model"},
-		},
 	}, prompts, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("llm service: %v", err)
@@ -1455,7 +1453,7 @@ func TestProactivePersonaSnapshotSurvivesMidDecisionChanges(t *testing.T) {
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
 	gate := make(chan struct{})
 	client.gate = gate
-	stop := p.bot.SetProactiveDecisions(client, realPersonaSource{prompts: prompts, fallbackChatModel: "env-chat-model"}, "env-chat-model")
+	stop := p.bot.SetProactiveDecisions(client, realPersonaSource{prompts: prompts})
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("anyone up for pho later?"))
@@ -1573,7 +1571,7 @@ func TestProactiveLogsStayIdentifierFree(t *testing.T) {
 	// Scenario 1: the decision itself fails (backend anomaly class).
 	client := &fakeDecisionClient{err: systemone.ErrMalformed}
 	persona := &fakePersonaSource{}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("first probe message"))
@@ -1626,7 +1624,7 @@ func TestProactiveQueuedTaskHonorsAccessRevocation(t *testing.T) {
 	})
 	persona := &fakePersonaSource{}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, persona, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, persona)
 	t.Cleanup(stop)
 
 	// The flip: eligibility at Submit time (mentions_or_replies, talk-low,

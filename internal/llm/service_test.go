@@ -46,7 +46,8 @@ func (b *stubBackend) ListModels(context.Context) ([]modelcaps.Model, error) {
 	return models, nil
 }
 
-func TestServiceAppliesConfiguredFeatureModels(t *testing.T) {
+// The request's model goes to the backend unchanged.
+func TestServicePassesTheRequestModel(t *testing.T) {
 	t.Parallel()
 
 	backendStub := &stubBackend{
@@ -60,19 +61,13 @@ func TestServiceAppliesConfiguredFeatureModels(t *testing.T) {
 	}
 
 	service := &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat:             config.FeatureRouteConfig{Model: "chat-model"},
-				Summarize:        config.FeatureRouteConfig{Model: "summary-model"},
-				ImageRecognition: config.FeatureRouteConfig{Model: "vision-model"},
-			},
-		},
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		backend: backendStub,
 	}
 
 	resp, err := service.Generate(context.Background(), Request{
 		Feature:  FeatureSummarize,
+		Model:    "summary-model",
 		Messages: []Message{TextMessage(RoleUser, "summarize this")},
 	})
 	if err != nil {
@@ -89,6 +84,7 @@ func TestServiceAppliesConfiguredFeatureModels(t *testing.T) {
 
 	_, err = service.Generate(context.Background(), Request{
 		Feature: FeatureChat,
+		Model:   "chat-model",
 		Messages: []Message{
 			TextMessage(RoleUser, "hello"),
 		},
@@ -106,13 +102,6 @@ func TestServiceRejectsUnsupportedCapability(t *testing.T) {
 	t.Parallel()
 
 	service := &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat:             config.FeatureRouteConfig{Model: "gpt"},
-				Summarize:        config.FeatureRouteConfig{Model: "gpt"},
-				ImageRecognition: config.FeatureRouteConfig{Model: "gpt"},
-			},
-		},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		backend: &stubBackend{
 			name: config.LLMBackendOpenAICompat,
@@ -122,6 +111,7 @@ func TestServiceRejectsUnsupportedCapability(t *testing.T) {
 
 	_, err := service.Generate(context.Background(), Request{
 		Feature: FeatureChat,
+		Model:   "m",
 		Messages: []Message{
 			TextMessage(RoleUser, "hi"),
 		},
@@ -141,11 +131,6 @@ func TestServiceBuildChatToolRequestBuildsFeatureChatFromCompactContext(t *testi
 	}
 
 	service := &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat: config.FeatureRouteConfig{Model: "gpt"},
-			},
-		},
 		prompts: templateProcessor,
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -158,7 +143,7 @@ func TestServiceBuildChatToolRequestBuildsFeatureChatFromCompactContext(t *testi
 			TextMessage(RoleAssistant, "history 2"),
 		},
 		UserMessage: TextMessage(RoleUser, "current"),
-	}, "", []ToolDefinition{{Name: "search_history"}}, "tool policy", []Message{TextMessage(RoleTool, "tool result")}, false)
+	}, "gpt", []ToolDefinition{{Name: "search_history"}}, "tool policy", []Message{TextMessage(RoleTool, "tool result")}, false)
 	if err != nil {
 		t.Fatalf("BuildChatToolRequest: %v", err)
 	}
@@ -217,11 +202,6 @@ func TestServiceBuildChatToolRequestUsesChatScopedPromptAndResolvedPersona(t *te
 	}
 
 	service := &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat: config.FeatureRouteConfig{Model: "gpt"},
-			},
-		},
 		prompts: NewAdminPromptRenderer(adminconfig.NewService(store, nil, nil), "kitsune_bot"),
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -229,7 +209,7 @@ func TestServiceBuildChatToolRequestUsesChatScopedPromptAndResolvedPersona(t *te
 	request, err := service.BuildChatToolRequest(context.Background(), PromptScope{ChatID: 5}, ChatReplyContext{
 		SystemHint:  "compact context",
 		UserMessage: TextMessage(RoleUser, "current"),
-	}, "", nil, "tool policy", nil, false)
+	}, "gpt", nil, "tool policy", nil, false)
 	if err != nil {
 		t.Fatalf("BuildChatToolRequest: %v", err)
 	}
@@ -273,13 +253,6 @@ func TestServiceGenerateSanitizesImageFeatureErrors(t *testing.T) {
 
 	newService := func(generateErr error, logger *slog.Logger) *Service {
 		return &Service{
-			cfg: config.LLMConfig{
-				Features: config.FeatureConfig{
-					Chat:             config.FeatureRouteConfig{Model: "m"},
-					Summarize:        config.FeatureRouteConfig{Model: "m"},
-					ImageRecognition: config.FeatureRouteConfig{Model: "m"},
-				},
-			},
 			logger: logger,
 			backend: &stubBackend{
 				name:        config.LLMBackendOpenAICompat,
@@ -291,6 +264,7 @@ func TestServiceGenerateSanitizesImageFeatureErrors(t *testing.T) {
 
 	imageRequest := Request{
 		Feature:  FeatureImageRecognition,
+		Model:    "m",
 		Messages: []Message{TextMessage(RoleUser, "describe")},
 	}
 
@@ -340,13 +314,6 @@ func TestServiceGenerateSanitizesSilentErrors(t *testing.T) {
 
 	newService := func(generateErr error, logger *slog.Logger) *Service {
 		return &Service{
-			cfg: config.LLMConfig{
-				Features: config.FeatureConfig{
-					Chat:             config.FeatureRouteConfig{Model: "m"},
-					Summarize:        config.FeatureRouteConfig{Model: "m"},
-					ImageRecognition: config.FeatureRouteConfig{Model: "m"},
-				},
-			},
 			logger: logger,
 			backend: &stubBackend{
 				name:        config.LLMBackendOpenAICompat,
@@ -364,6 +331,7 @@ func TestServiceGenerateSanitizesSilentErrors(t *testing.T) {
 		logger, logBuf := captureLogger()
 		_, err := newService(rawErr, logger).Generate(context.Background(), Request{
 			Feature:      FeatureChat,
+			Model:        "m",
 			Messages:     []Message{TextMessage(RoleUser, "hi")},
 			SilentErrors: true,
 		})
@@ -383,6 +351,7 @@ func TestServiceGenerateSanitizesSilentErrors(t *testing.T) {
 		logger, _ := captureLogger()
 		_, err := newService(fmt.Errorf("post failed: %w", context.DeadlineExceeded), logger).Generate(context.Background(), Request{
 			Feature:      FeatureChat,
+			Model:        "m",
 			Messages:     []Message{TextMessage(RoleUser, "hi")},
 			SilentErrors: true,
 		})
@@ -393,20 +362,16 @@ func TestServiceGenerateSanitizesSilentErrors(t *testing.T) {
 	})
 }
 
-// TestServiceHasModelsForFeatureSubset checks the variadic gate: an image
-// model missing from the backend only fails the boot when image_recognition
-// is actually requested.
+// TestServiceHasModelsForFeatureSubset checks the variadic check: an image
+// model missing from the backend is only reported when image_recognition is
+// actually requested.
 func TestServiceHasModelsForFeatureSubset(t *testing.T) {
 	t.Parallel()
 
 	service := &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat:             config.FeatureRouteConfig{Model: "chat-model"},
-				Summarize:        config.FeatureRouteConfig{Model: "summary-model"},
-				ImageRecognition: config.FeatureRouteConfig{Model: "image-model"},
-			},
-		},
+		resolver: &stubResolver{models: map[Feature]string{
+			FeatureChat: "chat-model", FeatureSummarize: "summary-model", FeatureImageRecognition: "image-model",
+		}},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		backend: &stubBackend{
 			name:   config.LLMBackendOpenAICompat,
@@ -414,17 +379,14 @@ func TestServiceHasModelsForFeatureSubset(t *testing.T) {
 		},
 	}
 
-	hasAll, result := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
-	if !hasAll {
-		t.Fatalf("expected subset check to pass without the image model, got %v", result)
+	result, err := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
+	if err != nil || len(result) != 2 || !result["chat"] || !result["summarize"] {
+		t.Fatalf("expected the subset to pass without the image model, got %v, %v", result, err)
 	}
 
-	hasAll, result = service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize, FeatureImageRecognition)
-	if hasAll {
-		t.Fatalf("expected failure when the image model is requested but missing")
-	}
-	if result[string(FeatureImageRecognition)] {
-		t.Fatalf("expected image_recognition marked unavailable, got %v", result)
+	result, err = service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize, FeatureImageRecognition)
+	if err != nil || result[string(FeatureImageRecognition)] || !result["chat"] {
+		t.Fatalf("expected image_recognition marked unavailable, got %v, %v", result, err)
 	}
 }
 
@@ -437,14 +399,8 @@ func TestServiceHasModelsForSanitizesImageListErrors(t *testing.T) {
 
 	newService := func(logger *slog.Logger) *Service {
 		return &Service{
-			cfg: config.LLMConfig{
-				Features: config.FeatureConfig{
-					Chat:             config.FeatureRouteConfig{Model: "m"},
-					Summarize:        config.FeatureRouteConfig{Model: "m"},
-					ImageRecognition: config.FeatureRouteConfig{Model: "m"},
-				},
-			},
-			logger: logger,
+			resolver: &stubResolver{models: map[Feature]string{FeatureChat: "m", FeatureImageRecognition: "m"}},
+			logger:   logger,
 			backend: &stubBackend{
 				name:          config.LLMBackendOpenAICompat,
 				listModelsErr: &url.Error{Op: "Get", URL: "http://image.internal/v1?token=sk-TESTSECRET", Err: errors.New("boom")},
@@ -456,13 +412,13 @@ func TestServiceHasModelsForSanitizesImageListErrors(t *testing.T) {
 		t.Parallel()
 
 		logger, logBuf := captureLogger()
-		hasAll, _ := newService(logger).HasModelsFor(context.Background(), FeatureImageRecognition)
+		_, err := newService(logger).HasModelsFor(context.Background(), FeatureImageRecognition)
 
-		if hasAll {
+		if err == nil {
 			t.Fatalf("expected check to fail on list error")
 		}
-		if strings.Contains(logBuf.String(), "TESTSECRET") {
-			t.Fatalf("logged model-check error leaks endpoint: %q", logBuf.String())
+		if strings.Contains(logBuf.String(), "TESTSECRET") || strings.Contains(err.Error(), "TESTSECRET") {
+			t.Fatalf("model-check error leaks endpoint: %q / %v", logBuf.String(), err)
 		}
 	})
 
@@ -523,15 +479,9 @@ func TestServiceSummarizeSilentSanitizesErrors(t *testing.T) {
 
 	newService := func(logger *slog.Logger) *Service {
 		return &Service{
-			cfg: config.LLMConfig{
-				Features: config.FeatureConfig{
-					Chat:             config.FeatureRouteConfig{Model: "m"},
-					Summarize:        config.FeatureRouteConfig{Model: "m"},
-					ImageRecognition: config.FeatureRouteConfig{Model: "m"},
-				},
-			},
-			logger:  logger,
-			prompts: newTestPromptRenderer(t),
+			logger:   logger,
+			resolver: &stubResolver{models: map[Feature]string{FeatureSummarize: "m"}},
+			prompts:  newTestPromptRenderer(t),
 			backend: &stubBackend{
 				name:        config.LLMBackendOpenAICompat,
 				caps:        Capabilities{ToolCalls: true, ImageInput: true, ModelListing: true},
@@ -618,9 +568,6 @@ func TestBuildChatToolRequestSilentSanitizesConstructionDiagnostics(t *testing.T
 
 	newService := func(logger *slog.Logger) *Service {
 		return &Service{
-			cfg: config.LLMConfig{
-				Features: config.FeatureConfig{Chat: config.FeatureRouteConfig{Model: "gpt"}},
-			},
 			prompts: &failingRendererStub{err: rawErr},
 			logger:  logger,
 		}
@@ -630,7 +577,7 @@ func TestBuildChatToolRequestSilentSanitizesConstructionDiagnostics(t *testing.T
 	silent := newService(slog.New(slog.NewTextHandler(&logs, nil)))
 	_, err := silent.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
 		UserMessage: TextMessage(RoleUser, "hello"),
-	}, "", nil, "policy", nil, true)
+	}, "gpt", nil, "policy", nil, true)
 	if !errors.Is(err, ErrTemplateProcessing) {
 		t.Fatalf("expected ErrTemplateProcessing, got %v", err)
 	}
@@ -644,7 +591,7 @@ func TestBuildChatToolRequestSilentSanitizesConstructionDiagnostics(t *testing.T
 	explicit := newService(slog.New(slog.NewTextHandler(&logs, nil)))
 	_, err = explicit.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
 		UserMessage: TextMessage(RoleUser, "hello"),
-	}, "", nil, "policy", nil, false)
+	}, "gpt", nil, "policy", nil, false)
 	if !errors.Is(err, ErrTemplateProcessing) {
 		t.Fatalf("expected ErrTemplateProcessing, got %v", err)
 	}
@@ -670,13 +617,12 @@ func TestBuildChatToolRequestSilentSanitizesConstructionDiagnostics(t *testing.T
 		t.Fatalf("NewStaticPromptRenderer: %v", err)
 	}
 	quiet := &Service{
-		cfg:     config.LLMConfig{Features: config.FeatureConfig{Chat: config.FeatureRouteConfig{Model: "gpt"}}},
 		prompts: processor,
 		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	request, err := quiet.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
 		UserMessage: TextMessage(RoleUser, "hello"),
-	}, "", nil, "policy", nil, true)
+	}, "gpt", nil, "policy", nil, true)
 	if err != nil {
 		t.Fatalf("silent build: %v", err)
 	}

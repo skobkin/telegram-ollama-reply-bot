@@ -117,11 +117,6 @@ type Bot struct {
 	// participationNeedsModel keeps messages of a scope without a decision
 	// model out of the proactive pipeline altogether.
 	participationNeedsModel bool
-	// chatRouteModel is the environment chat route model: the effective
-	// generation model statistics record when a chat's model override is
-	// empty. It is wired unconditionally (SetChatRouteModel) so explicit
-	// turns attribute correctly even when proactive participation is off.
-	chatRouteModel string
 	// meMu guards me for the history recorders (reminder delivery), which run
 	// on their own goroutines and may read it while Run's privacy mode check
 	// updates it. App wiring sets the identity before Run, so Run and the

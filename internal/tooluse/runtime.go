@@ -98,7 +98,8 @@ type ChatRequest struct {
 	// TurnConfig carries the model selection resolved once from one settings
 	// snapshot when the enclosing operation started; it stays fixed for the
 	// whole run, so settings changes mid-run affect only later operations.
-	// An empty GenerationModel falls back to the environment route.
+	// An empty GenerationModel means no chat model is selected: the
+	// generation request fails with llm.ErrModelNotConfigured.
 	TurnConfig llm.TurnConfig
 	// AllowedTools restricts this run to the named tools: they are the only
 	// ones advertised, listed in the tool-policy text, and executable —

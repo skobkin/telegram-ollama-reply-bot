@@ -190,8 +190,8 @@ type PersonaSource interface {
 
 // ModelResolver resolves the effective models of one operation. Production
 // implementations memoize into the operation snapshot so the decision and
-// its resulting action share one resolution. Empty strings are unset (an
-// environment route or an unconfigured feature); errors are resolution
+// its resulting action share one resolution. Empty strings are unset (no
+// model selected); errors are resolution
 // failures — the two are distinct and never substituted for each other.
 type ModelResolver interface {
 	// GenerationModel resolves the chat generation model of the scope.

@@ -208,7 +208,7 @@ func TestInteractionDecisionOutcomeClassification(t *testing.T) {
 			})
 
 			client := &fakeDecisionClient{answers: tc.answers, err: tc.err}
-			stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+			stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 			t.Cleanup(stop)
 
 			p.deliver(t, proactiveGroupUpdate("routine chatter"))
@@ -490,7 +490,7 @@ func TestInteractionExecutionEffectClasses(t *testing.T) {
 
 		// Every case decides Reply.
 		client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 		t.Cleanup(stop)
 
 		return p
@@ -546,7 +546,7 @@ func TestInteractionExecutionEffectClasses(t *testing.T) {
 		})
 
 		client := &fakeDecisionClient{answers: decisionAnswers(0.1, 1.0, 0.0)}
-		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 		t.Cleanup(stop)
 		p.llm.mu.Lock()
 		p.llm.responses = []llm.Response{
@@ -667,7 +667,7 @@ func TestInteractionExecutionEffectClasses(t *testing.T) {
 		})
 
 		client := &fakeDecisionClient{answers: decisionAnswers(0.1, 1.0, 0.0)}
-		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+		stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 		t.Cleanup(stop)
 		p.llm.mu.Lock()
 		p.llm.responses = []llm.Response{
@@ -811,7 +811,7 @@ func TestInteractionDispatchPrecedesCompletion(t *testing.T) {
 	})
 
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
 	// Hold the generation mid-turn so dispatch and completion separate.
@@ -872,36 +872,27 @@ func TestInteractionExplicitTurnsLeaveInteractionUntouched(t *testing.T) {
 	}
 }
 
-// TestInteractionEffectiveGenerationModelFallback pins that an empty chat
-// model override records the environment route model as the effective
-// generation model, never an empty identifier.
-func TestInteractionEffectiveGenerationModelFallback(t *testing.T) {
+// TestProactiveWithoutAChatModelStaysQuiet: with no chat model selected the
+// bot cannot reply, so no proactive operation starts — no decision call, no
+// submission, nothing delivered.
+func TestProactiveWithoutAChatModelStaysQuiet(t *testing.T) {
 	p := newProactiveTestBot(t, func(s *adminStoreStub) {
 		s.DefaultInteractivityMode = adminconfig.InteractivityMentionsReplies
 		s.DefaultInteractionProfile = adminconfig.ProfileTalkLow
 		s.SystemOneModel = "decision-model"
-		// ChatModel unset: the generation falls back to the ENV route.
+		s.ChatModel = ""
 	})
 
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("who made you"))
-	waitFor(t, func() bool { return p.deliveredCount() >= 1 })
 
-	snap := waitForInteraction(t, p.bot.stats, func(s statistics.InteractionSnapshot) bool {
-		return s.Execution.Totals.TextsConfirmed == 1
-	})
-	if len(snap.Execution.Buckets) != 1 {
-		t.Fatalf("one execution bucket expected, got %d", len(snap.Execution.Buckets))
-	}
-	b := snap.Execution.Buckets[0]
-	if b.GenerationModel == nil || *b.GenerationModel != "route-model" {
-		t.Fatalf("generation model must be the ENV route model, got %v", b.GenerationModel)
-	}
-	if b.DecisionModel == nil || *b.DecisionModel != "decision-model" {
-		t.Fatalf("decision model must be retained in the execution bucket")
+	snap := p.bot.stats.InteractionSnapshot(statistics.GlobalScope(), statistics.InteractionFilters{})
+	if snap.Submission.Submitted != 0 || client.calls() != 0 || p.deliveredCount() != 0 {
+		t.Fatalf("no operation may start without a chat model: submitted=%d calls=%d delivered=%d",
+			snap.Submission.Submitted, client.calls(), p.deliveredCount())
 	}
 }
 
@@ -919,7 +910,7 @@ func TestInteractionResetDuringActiveInference(t *testing.T) {
 	// Gate the client mid-Evaluate: the operation is in active inference.
 	gate := make(chan struct{})
 	client := &fakeDecisionClient{answers: decisionAnswers(0.05, 0.0, 1.0), gate: gate}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("inferring"))

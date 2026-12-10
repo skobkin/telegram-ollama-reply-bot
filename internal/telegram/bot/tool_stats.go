@@ -6,13 +6,6 @@ import (
 	"telegram-ollama-reply-bot/internal/tooluse"
 )
 
-// SetChatRouteModel wires the environment chat route model: the effective
-// generation model recorded in statistics when a chat's model override is
-// empty. It is independent of proactive participation.
-func (b *Bot) SetChatRouteModel(model string) {
-	b.chatRouteModel = model
-}
-
 // toolRunFailureOf maps the pipeline's turn failure to the tool statistics
 // run-failure class. It covers generation/runtime outcomes only: the
 // observation point precedes final Telegram text delivery, so a delivery

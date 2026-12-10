@@ -23,8 +23,9 @@ type Generator interface {
 // image/jpeg.
 type OpenAIRecognizer struct {
 	generator Generator
-	// resolver resolves the runtime image-recognition model override. Nil
-	// keeps the environment route; an override of "" degrades the same way.
+	// resolver resolves the image-recognition model from the settings. Nil,
+	// or an unset model, leaves the request without a model: Generate then
+	// fails with llm.ErrModelNotConfigured.
 	resolver llm.ModelResolver
 }
 

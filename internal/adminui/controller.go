@@ -245,9 +245,6 @@ type ControllerOptions struct {
 	// ImageGenerationModels serves the image generation model picker. Nil
 	// means no generation backend is configured.
 	ImageGenerationModels ModelDiscovery
-	// EnvModelDefaults maps a model field to the model its environment route
-	// resolves to, so screens can name what an unset value means.
-	EnvModelDefaults map[string]string
 	// ImageRecognitionEndpoint names where the OpenAI-compatible recognizer
 	// connects, for the Images status line ("dedicated endpoint"). Empty
 	// means the main connector.
@@ -317,14 +314,6 @@ func WithModelDiscovery(chat, image, systemOne ModelDiscovery) ControllerOption 
 func WithImageGenerationDiscovery(discovery ModelDiscovery) ControllerOption {
 	return func(o *ControllerOptions) {
 		o.ImageGenerationModels = discovery
-	}
-}
-
-// WithEnvModelDefaults names the environment route models of the model
-// fields (display only).
-func WithEnvModelDefaults(defaults map[string]string) ControllerOption {
-	return func(o *ControllerOptions) {
-		o.EnvModelDefaults = defaults
 	}
 }
 
@@ -1343,8 +1332,10 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 			s.setNotice(NoticeSuccess, "Global default model cleared — chats with explicit overrides keep theirs.")
 		case "image_generation_model":
 			s.setNotice(NoticeSuccess, "Image generation model cleared.")
+		case "chat_model":
+			s.setNotice(NoticeSuccess, "Cleared. The bot cannot reply until a chat model is selected.")
 		default:
-			s.setNotice(NoticeSuccess, "Reset to the environment route default.")
+			s.setNotice(NoticeSuccess, "Cleared. The chat model is used instead.")
 		}
 		s.MarkRerender()
 
@@ -2072,6 +2063,7 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 			Stickers:           c.opts.Stickers != nil,
 			PrivacyModeBlocked: c.opts.PrivacyModeBlocks != nil && c.opts.PrivacyModeBlocks(ctx),
 			DebugLogging:       global.RuntimeOrDefault().LogLevel == adminconfig.LogLevelDebug,
+			NoChatModel:        global.ChatModel == "",
 		})
 
 	case ScreenCatalog:

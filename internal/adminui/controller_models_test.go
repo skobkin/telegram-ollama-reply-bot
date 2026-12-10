@@ -276,8 +276,9 @@ func TestChatScopeModelPicker(t *testing.T) {
 }
 
 // TestClearGlobalModelSemantics pins the two clear verb labels and effects:
-// generation models reset to the environment route, the System One model
-// clears the global default with per-chat overrides surviving.
+// the chat model clears to unset (no replies until one is selected), the
+// System One model clears the global default with per-chat overrides
+// surviving.
 func TestClearGlobalModelSemantics(t *testing.T) {
 	discovery := &stubDiscovery{models: []string{"gemma4"}}
 	c, store := newDiscoveringController(t, discovery, discovery, discovery)
@@ -286,12 +287,12 @@ func TestClearGlobalModelSemantics(t *testing.T) {
 	session := mustOpen(t, c)
 
 	outcome := toFieldEditor(t, c, session, "cm")
-	if !strings.Contains(screenButtons(outcome.Render.Built), "↺ Reset to default (ENV route)") {
-		t.Fatalf("generation model editor must offer the ENV reset: %q", screenButtons(outcome.Render.Built))
+	if !strings.Contains(screenButtons(outcome.Render.Built), "✕ Clear") {
+		t.Fatalf("generation model editor must offer the clear: %q", screenButtons(outcome.Render.Built))
 	}
 
 	outcome = tap(t, c, session, VerbClearGlobal, "cm")
-	if !strings.Contains(outcome.Render.Built.Text, "environment route") {
+	if !strings.Contains(outcome.Render.Built.Text, "Cleared. The bot cannot reply until a chat model is selected.") {
 		t.Fatalf("reset notice unexpected: %q", outcome.Render.Built.Text)
 	}
 	if store.global.ChatModel != "" {
@@ -314,7 +315,7 @@ func TestClearGlobalModelSemantics(t *testing.T) {
 
 	// An unset model offers no clear button.
 	builtCM := toFieldEditor(t, c, session, "cm").Render.Built
-	if strings.Contains(screenButtons(builtCM), "↺ Reset to default (ENV route)") {
+	if strings.Contains(screenButtons(builtCM), "✕ Clear") {
 		t.Fatalf("unset model must not offer a clear, got %q", screenButtons(builtCM))
 	}
 	builtSO := tap(t, c, session, VerbField, "so").Render.Built

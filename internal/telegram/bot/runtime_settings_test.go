@@ -46,7 +46,7 @@ func TestDecisionHistoryFollowsTheSettingsSnapshot(t *testing.T) {
 		})
 	}
 	client := &fakeDecisionClient{answers: decisionAnswers(0.9, 0.0, 0.0)}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("fresh chatter for evaluation"))
@@ -115,7 +115,7 @@ func TestDecisionRequestFollowsTheSnapshotLimits(t *testing.T) {
 		})
 	}
 	client := &limitsDecisionClient{fakeDecisionClient: fakeDecisionClient{answers: decisionAnswers(0.9, 0.0, 0.0)}}
-	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{}, "route-model")
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
 	p.deliver(t, proactiveGroupUpdate("fresh chatter for evaluation"))

@@ -22,11 +22,6 @@ const echoedPrompt = "SECRET-CHAT-TEXT"
 
 func failingService(generateErr error, logger *slog.Logger) *Service {
 	return &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat: config.FeatureRouteConfig{Model: "m"},
-			},
-		},
 		logger: logger,
 		backend: &stubBackend{
 			name:        config.LLMBackendOpenAICompat,
@@ -36,7 +31,7 @@ func failingService(generateErr error, logger *slog.Logger) *Service {
 	}
 }
 
-var chatRequest = Request{Feature: FeatureChat, Messages: []Message{TextMessage(RoleUser, "hi")}}
+var chatRequest = Request{Feature: FeatureChat, Model: "m", Messages: []Message{TextMessage(RoleUser, "hi")}}
 
 // Providers quote request content in error bodies, so only the status and the
 // machine-readable identifiers survive classification.

@@ -349,11 +349,10 @@ type SectionField struct {
 
 // SectionData feeds one section screen.
 type SectionData struct {
-	Title       string
-	Global      bool
-	ChatName    string
-	Fields      []SectionField
-	EnvDefaults map[string]string
+	Title    string
+	Global   bool
+	ChatName string
+	Fields   []SectionField
 	// Children are the sub-sections of a sub-hub, in order; a sub-hub has
 	// no fields of its own.
 	Children []settingsSection
@@ -386,7 +385,7 @@ func (b screenBuilder) section(data SectionData) *Screen {
 	}
 	for _, field := range data.Fields {
 		code, _ := FieldCode(field.Spec.Name)
-		label := field.Spec.Label + ": " + truncateRunes(formatValue(field.Spec, field.Value, data.EnvDefaults), sectionValueRunes)
+		label := field.Spec.Label + ": " + truncateRunes(formatValue(field.Spec, field.Value), sectionValueRunes)
 		if !data.Global {
 			if field.Overridden {
 				label += " · override"
@@ -440,7 +439,7 @@ func (c *Controller) sectionData(ctx context.Context, state ScreenState) (Sectio
 		return SectionData{}, err
 	}
 
-	data := SectionData{Title: section.title, Global: state.ChatID == 0, EnvDefaults: c.opts.EnvModelDefaults}
+	data := SectionData{Title: section.title, Global: state.ChatID == 0}
 	names := section.global
 	if !data.Global {
 		names = section.chat
@@ -500,13 +499,12 @@ func (c *Controller) recognizerStatus(global adminconfig.GlobalSettings) string 
 	if endpoint == "" {
 		endpoint = "main connector"
 	}
-	model := global.ImageRecognitionModel
-	if model == "" {
-		model = c.opts.EnvModelDefaults["image_recognition_model"]
-	}
 	modelPart := "⚠️ no model selected"
-	if model != "" {
-		modelPart = "model " + model
+	switch {
+	case global.ImageRecognitionModel != "":
+		modelPart = "model " + global.ImageRecognitionModel
+	case global.ChatModel != "":
+		modelPart = "model " + global.ChatModel + " (the chat model)"
 	}
 
 	return fmt.Sprintf("🔎 Image recognition: %s · %s · %s", label, endpoint, modelPart)

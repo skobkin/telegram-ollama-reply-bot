@@ -42,21 +42,17 @@ type proactiveDecisions struct {
 // non-explicit group messages are evaluated by the interaction decision
 // engine, and a positive decision runs the proactive reaction or reply turn.
 // The bot contributes the history source from its own reply-context builder;
-// the caller contributes the shared System One client, the persona renderer,
-// and the environment chat route model the
-// generation falls back to when a chat override is empty (recorded as the
-// effective generation model in statistics). It returns the participation
+// the caller contributes the shared System One client and the persona
+// renderer. It returns the participation
 // runner's stop function: call it at shutdown before previews, the
 // dispatcher, and the tool runtime go away, so in-flight proactive turns
 // drain while every dependency they use is still alive. A nil client or
 // persona keeps the feature entirely off. The request size and timeout of
 // each decision come from the operation's settings snapshot.
-func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona interactivity.PersonaSource, chatRouteModel string) func() {
+func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona interactivity.PersonaSource) func() {
 	if client == nil || persona == nil {
 		return nil
 	}
-
-	b.chatRouteModel = chatRouteModel
 
 	runner := newParticipationRunner(b.ctx, b.logger)
 	decisions := &proactiveDecisions{persona: persona}
@@ -133,6 +129,11 @@ func (b *Bot) participationEnabled(resolved adminconfig.ResolvedChatConfig) bool
 		return false
 	}
 	if b.participationNeedsModel && resolved.SystemOneModel == "" {
+		return false
+	}
+	// Without a chat model no reply can be generated: deciding to speak
+	// would only spend a decision call.
+	if resolved.ChatModel == "" {
 		return false
 	}
 	// Only the interactive modes enable proactive participation. This
@@ -364,7 +365,7 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// engine consumed. Dispatch is recorded BEFORE the turn starts and the
 	// completion observation AFTER it returns — the two ledger entries bound
 	// every in-flight execution, and the duration spans exactly that range.
-	generationModel := b.effectiveGenerationModel(resolved)
+	generationModel := resolved.ChatModel
 	switch decision.Action {
 	case interactivity.ActionReact:
 		b.stats.RecordExecutionDispatch(statistics.ExecutionDispatch{
@@ -452,8 +453,7 @@ func (b *Bot) runProactiveReply(ctx context.Context, message t.Message, userMess
 // snapshotModels adapts the operation-level settings snapshot to the
 // engine's model resolver. Unset (empty) and failed are distinct by
 // construction: the snapshot was taken once, and an empty field means the
-// unset override chain (environment route or unconfigured feature), never
-// a resolution error.
+// unset setting (no model selected), never a resolution error.
 type snapshotModels struct {
 	resolved adminconfig.ResolvedChatConfig
 }

@@ -84,11 +84,11 @@ func TestReplyWithToolsThreadsTurnModelAcrossIterations(t *testing.T) {
 	}
 }
 
-// TestReplyWithToolsUnsetTurnConfigKeepsEnvironmentFallback pins the unset
-// semantics for callers that do not resolve runtime settings: an empty
-// TurnConfig threads an empty model, which leaves the wire model to the
-// environment route exactly as before runtime overrides existed.
-func TestReplyWithToolsUnsetTurnConfigKeepsEnvironmentFallback(t *testing.T) {
+// TestReplyWithToolsUnsetTurnConfigThreadsNoModel pins the unset semantics
+// for callers that do not resolve runtime settings: an empty TurnConfig
+// threads an empty model, never a substitute; the llm service then refuses
+// the request with llm.ErrModelNotConfigured.
+func TestReplyWithToolsUnsetTurnConfigThreadsNoModel(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 
 	stub := &stubLLM{

@@ -9,13 +9,12 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	"telegram-ollama-reply-bot/internal/config"
 )
 
 func TestMetadataAppendedWithCustomAndCapturedPersonas(t *testing.T) {
 	store := &promptStoreStub{prompts: map[string]string{"chat:0": "CUSTOM PERSONA without context placeholders"}}
 	renderer := NewAdminPromptRenderer(adminconfig.NewService(store, nil, nil), "")
-	service := &Service{cfg: config.LLMConfig{Features: config.FeatureConfig{Chat: config.FeatureRouteConfig{Model: "model"}}}, prompts: renderer, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	service := &Service{prompts: renderer, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, captured := range []*CapturedPersona{nil, {TemplateBody: "CAPTURED PERSONA without context placeholders"}} {
 		reply := ChatReplyContext{Persona: captured, EarlierSummary: "SUMMARY", History: []Message{TextMessage(RoleUser, "history")}, UserMessage: TextMessage(RoleUser, "trigger"), RetainedHistory: &ConversationMetadata{RetainedMessages: 8}}
 		for i := 0; i < 2; i++ {

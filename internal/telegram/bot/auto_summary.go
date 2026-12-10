@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -173,6 +174,11 @@ func autoSummaryTargetURLs(message t.Message, enabled, conversationalTrigger boo
 // handler, so the job derives its contexts from the bot root instead.
 func (b *Bot) maybeAutoSummarize(handlerCtx *th.Context, message t.Message, resolved adminconfig.ResolvedChatConfig) {
 	runtime := resolved.Runtime
+	// Without a summarize model (or the chat model it falls back to) there
+	// is nothing to summarize with: skip before fetching anything.
+	if resolved.SummarizeModel == "" {
+		return
+	}
 	urls := autoSummaryTargetURLs(message, resolved.AutoSummaryEnabled, false, runtime.AutoSummaryMaxLinks)
 	if len(urls) == 0 {
 		return
@@ -270,6 +276,12 @@ func (b *Bot) autoSummarizeLink(baseCtx context.Context, logger *slog.Logger, me
 		}
 
 		summary, _, err := b.llm.Summarize(ctx, llm.PromptScope{ChatID: chatID}, content, "")
+		if errors.Is(err, llm.ErrModelNotConfigured) {
+			// The model was cleared after this message was resolved.
+			logger.Debug("auto-summary skipped: no model is selected", "chat_id", chatID)
+
+			return nil
+		}
 		if err != nil {
 			logger.Warn("auto-summary llm request failed", "chat_id", chatID, "error", err, "url_host", autoSummaryURLHost(url))
 			errreport.Capture(err)

@@ -2062,6 +2062,22 @@ func TestDashboardWarnsWhileDebugLogging(t *testing.T) {
 	}
 }
 
+// Without a chat model the bot cannot reply: the dashboard says so first.
+func TestDashboardWarnsWithoutAChatModel(t *testing.T) {
+	for model, want := range map[string]bool{"": true, "chat-model": false} {
+		c, store := newTestController(t)
+		store.global.ChatModel = model
+
+		outcome, err := c.OpenDashboard(context.Background(), testAdminID)
+		if err != nil {
+			t.Fatalf("open dashboard: %v", err)
+		}
+		if got := strings.Contains(outcome.Render.Built.Text, "⚠️ No chat model is selected"); got != want {
+			t.Fatalf("model %q: dashboard = %q", model, outcome.Render.Built.Text)
+		}
+	}
+}
+
 func TestDashboardWarnsAboutPrivacyMode(t *testing.T) {
 	for _, blocked := range []bool{true, false} {
 		c, _ := newTestController(t, WithPrivacyModeCheck(func(context.Context) bool { return blocked }))

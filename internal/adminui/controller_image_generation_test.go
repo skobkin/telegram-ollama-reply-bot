@@ -99,7 +99,7 @@ func TestImagesSectionWarnsAboutAShortProcessingTimeout(t *testing.T) {
 }
 
 // The generation model is a global, manually entered string with no
-// environment route: an unset value reads "none", the editor never offers a
+// fallback: an unset value reads "none", the editor never offers a
 // backend model picker, and a stored value can be cleared.
 func TestImageGenerationModelEditor(t *testing.T) {
 	c, store := newTestController(t)

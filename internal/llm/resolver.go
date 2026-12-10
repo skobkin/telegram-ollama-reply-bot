@@ -6,11 +6,10 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 )
 
-// ModelResolver resolves the effective model for a feature from runtime
-// settings (database overrides taking precedence over environment routes).
-// Implementations return "" for unset — the caller then falls back to its
-// configured environment route — and must propagate resolution failures
-// instead of silently falling back: unset and failed are different states.
+// ModelResolver resolves the selected model for a feature from the runtime
+// settings. Implementations return "" for unset — the feature then has no
+// model and fails with ErrModelNotConfigured — and must propagate
+// resolution failures: unset and failed are different states.
 // chatID scopes per-chat overrides; global-only features (summarize,
 // image recognition) ignore it, and callers pass 0 for them.
 type ModelResolver interface {
@@ -23,8 +22,8 @@ type ModelResolver interface {
 // that start later.
 type TurnConfig struct {
 	// GenerationModel routes the chat wire requests and the {{.Model}}
-	// prompt placeholder across every tool-loop iteration. Empty means
-	// unset: the environment route stays in effect.
+	// prompt placeholder across every tool-loop iteration. Empty means no
+	// chat model is selected: the turn fails with ErrModelNotConfigured.
 	GenerationModel string
 	// SystemOneModel names the decision backend model used by the
 	// interaction engine and the decision tools. Empty means unset: the

@@ -58,7 +58,7 @@ type FieldSpec struct {
 	// MaxLen is the byte limit for KindString input (0 means unlimited).
 	MaxLen int
 	// Clearable marks global string fields where an explicit empty value is
-	// meaningful (model overrides returning to their environment route,
+	// meaningful (model selections cleared back to unset,
 	// decision instructions cleared). Clearable fields are emptied through
 	// Service.ClearGlobalSetting instead of a normal set; non-clearable
 	// fields have no global unset.

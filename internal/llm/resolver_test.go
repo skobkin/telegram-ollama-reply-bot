@@ -42,12 +42,6 @@ func newResolverTestService(t *testing.T, backend *stubBackend, resolver ModelRe
 	}
 
 	return &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{
-				Chat:      config.FeatureRouteConfig{Model: "route-chat"},
-				Summarize: config.FeatureRouteConfig{Model: "route-summary"},
-			},
-		},
 		prompts:  renderer,
 		resolver: resolver,
 		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -91,28 +85,37 @@ func TestBuildChatToolRequestUsesTurnModelForWireAndPrompt(t *testing.T) {
 	}
 }
 
-// TestBuildChatToolRequestEmptyModelKeepsRoutePromptAndUnsetWire is the
-// unset-override path: the wire model stays empty (Generate fills the
-// environment route) while the prompt renders that route model, exactly as
-// before runtime overrides existed.
-func TestBuildChatToolRequestEmptyModelKeepsRoutePromptAndUnsetWire(t *testing.T) {
+// A turn without a model fails before any request is built: there is no
+// environment route to fall back to.
+func TestBuildChatToolRequestWithoutAModelFails(t *testing.T) {
 	t.Parallel()
 
 	backend := &stubBackend{name: config.LLMBackendOpenAICompat, response: chatServiceResponse("ok")}
 	service := newResolverTestService(t, backend, &stubResolver{})
 
-	request, err := service.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
+	_, err := service.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
 		UserMessage: TextMessage(RoleUser, "hello"),
 	}, "", nil, "policy", nil, false)
-	if err != nil {
-		t.Fatalf("BuildChatToolRequest: %v", err)
+	if !errors.Is(err, ErrModelNotConfigured) {
+		t.Fatalf("expected ErrModelNotConfigured, got %v", err)
 	}
+}
 
-	if request.Model != "" {
-		t.Fatalf("expected unset wire model, got %q", request.Model)
+// A request without a model fails without reaching the backend.
+func TestGenerateWithoutAModelFails(t *testing.T) {
+	t.Parallel()
+
+	backend := &stubBackend{name: config.LLMBackendOpenAICompat, response: chatServiceResponse("ok")}
+	service := newResolverTestService(t, backend, nil)
+
+	for _, feature := range []Feature{FeatureChat, FeatureSummarize, FeatureImageRecognition} {
+		_, err := service.Generate(context.Background(), Request{Feature: feature, Messages: []Message{TextMessage(RoleUser, "hi")}})
+		if !errors.Is(err, ErrModelNotConfigured) {
+			t.Fatalf("%s: expected ErrModelNotConfigured, got %v", feature, err)
+		}
 	}
-	if system := request.Messages[0].Text(); !strings.Contains(system, "route-chat") {
-		t.Fatalf("expected prompt to render the route model, got %q", system)
+	if backend.lastRequest.Feature != "" {
+		t.Fatalf("no request may reach the backend, got %+v", backend.lastRequest)
 	}
 }
 
@@ -135,9 +138,8 @@ func TestTurnKeepsModelAcrossIterationsAndSettingChanges(t *testing.T) {
 		t.Fatalf("first iteration: %v", err)
 	}
 
-	// A settings change lands between iterations: the environment route
-	// moves and the resolver would now return a different model.
-	service.cfg.Features.Chat.Model = "route-chat-new"
+	// A settings change lands between iterations: the resolver would now
+	// return a different model.
 	resolver.models[FeatureChat] = "new-resolver-model"
 
 	second, err := service.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
@@ -157,10 +159,9 @@ func TestTurnKeepsModelAcrossIterationsAndSettingChanges(t *testing.T) {
 	}
 }
 
-// TestSummarizeUsesRuntimeOverride covers the global summarize model: an
-// override is stamped on the wire request, unset degrades to the environment
-// route via Generate, and a resolution failure fails the call instead of
-// silently falling back.
+// TestSummarizeUsesRuntimeOverride covers the summarize model: the resolved
+// model is stamped on the wire request, unset fails without a request, and
+// a resolution failure fails the call.
 func TestSummarizeUsesRuntimeOverride(t *testing.T) {
 	t.Parallel()
 
@@ -183,20 +184,17 @@ func TestSummarizeUsesRuntimeOverride(t *testing.T) {
 		}
 	})
 
-	t.Run("unset falls back to route", func(t *testing.T) {
+	t.Run("unset fails without a request", func(t *testing.T) {
 		t.Parallel()
 
 		backend := &stubBackend{name: config.LLMBackendOpenAICompat, response: chatServiceResponse("summary")}
 		service := newResolverTestService(t, backend, &stubResolver{})
 
-		if _, _, err := service.Summarize(context.Background(), PromptScope{}, "text", ""); err != nil {
-			t.Fatalf("summarize: %v", err)
+		if _, _, err := service.Summarize(context.Background(), PromptScope{}, "text", ""); !errors.Is(err, ErrModelNotConfigured) {
+			t.Fatalf("expected ErrModelNotConfigured, got %v", err)
 		}
-
-		// Generate fills the environment route for an unset model — the
-		// exact pre-override behavior.
-		if backend.lastRequest.Model != "route-summary" {
-			t.Fatalf("expected the environment route on the wire, got %q", backend.lastRequest.Model)
+		if backend.lastRequest.Feature != "" {
+			t.Fatalf("no request may reach the backend, got %+v", backend.lastRequest)
 		}
 	})
 
@@ -217,94 +215,72 @@ func TestSummarizeUsesRuntimeOverride(t *testing.T) {
 	})
 }
 
-// TestHasModelsForChecksRuntimeOverrides extends the startup gate: when a
-// resolver is configured, a set global override must also be served by the
-// same backend, and a resolution failure fails the check.
-func TestHasModelsForChecksRuntimeOverrides(t *testing.T) {
+// TestHasModelsForReportsTheSelectedModels is the startup check: each
+// feature's selected model is looked up in the backend list. An unset or
+// unserved model is reported per feature; only a failed list or a failed
+// settings read is an error.
+func TestHasModelsForReportsTheSelectedModels(t *testing.T) {
 	t.Parallel()
 
-	t.Run("served override passes", func(t *testing.T) {
-		t.Parallel()
+	for name, tc := range map[string]struct {
+		models   []string
+		resolver ModelResolver
+		listErr  error
+		want     map[string]bool
+		wantErr  bool
+	}{
+		"served models": {
+			models:   []string{"chat-model", "summary-model"},
+			resolver: &stubResolver{models: map[Feature]string{FeatureChat: "chat-model", FeatureSummarize: "summary-model"}},
+			want:     map[string]bool{"chat": true, "summarize": true},
+		},
+		"unset model": {
+			models:   []string{"chat-model"},
+			resolver: &stubResolver{models: map[Feature]string{FeatureChat: "chat-model"}},
+			want:     map[string]bool{"chat": true, "summarize": false},
+		},
+		"unserved model": {
+			models:   []string{"summary-model"},
+			resolver: &stubResolver{models: map[Feature]string{FeatureChat: "missing", FeatureSummarize: "summary-model"}},
+			want:     map[string]bool{"chat": false, "summarize": true},
+		},
+		"no resolver": {
+			models: []string{"chat-model"},
+			want:   map[string]bool{"chat": false, "summarize": false},
+		},
+		"settings read fails": {
+			models:   []string{"chat-model"},
+			resolver: &stubResolver{err: errors.New("settings store unavailable")},
+			wantErr:  true,
+		},
+		"model list fails": {
+			listErr:  errors.New("connection refused"),
+			resolver: &stubResolver{models: map[Feature]string{FeatureChat: "chat-model"}},
+			wantErr:  true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-		backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: []string{"route-chat", "route-summary", "chat-override"}}
-		service := newResolverTestService(t, backend, &stubResolver{models: map[Feature]string{FeatureChat: "chat-override"}})
+			backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: tc.models, listModelsErr: tc.listErr}
+			service := newResolverTestService(t, backend, tc.resolver)
 
-		hasAll, result := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
-		if !hasAll {
-			t.Fatalf("expected check to pass, got %v", result)
-		}
-	})
+			got, err := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %v", got)
+				}
 
-	t.Run("served override passes while the obsolete environment route is absent", func(t *testing.T) {
-		t.Parallel()
-
-		// The persisted runtime selection replaced the ENV model: the unused
-		// fallback's absence must not block startup.
-		backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: []string{"route-summary", "chat-override"}}
-		service := newResolverTestService(t, backend, &stubResolver{models: map[Feature]string{FeatureChat: "chat-override"}})
-
-		hasAll, result := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
-		if !hasAll || !result[string(FeatureChat)] {
-			t.Fatalf("a used override must validate alone, got %v", result)
-		}
-	})
-
-	t.Run("unset override fails on an absent route without picking another model", func(t *testing.T) {
-		t.Parallel()
-
-		// Resetting to an unavailable fallback stays loud: the route is the
-		// only model the feature would request, and nothing may silently
-		// substitute another one.
-		backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: []string{"route-summary", "chat-override"}}
-		service := newResolverTestService(t, backend, &stubResolver{})
-
-		hasAll, result := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
-		if hasAll || result[string(FeatureChat)] {
-			t.Fatalf("an absent route with no override must fail the check, got %v", result)
-		}
-	})
-
-	t.Run("unserved override fails", func(t *testing.T) {
-		t.Parallel()
-
-		backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: []string{"route-chat", "route-summary"}}
-		service := newResolverTestService(t, backend, &stubResolver{models: map[Feature]string{FeatureChat: "missing-override"}})
-
-		hasAll, result := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
-		if hasAll {
-			t.Fatalf("expected an unserved override to fail the check")
-		}
-		if result[string(FeatureChat)] {
-			t.Fatalf("expected chat to be marked unavailable, got %v", result)
-		}
-		if !result[string(FeatureSummarize)] {
-			t.Fatalf("unset summarize override must not affect its feature, got %v", result)
-		}
-	})
-
-	t.Run("resolution failure fails the check", func(t *testing.T) {
-		t.Parallel()
-
-		backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: []string{"route-chat", "route-summary"}}
-		service := newResolverTestService(t, backend, &stubResolver{err: errors.New("settings store unavailable")})
-
-		hasAll, _ := service.HasModelsFor(context.Background(), FeatureChat)
-		if hasAll {
-			t.Fatalf("expected a resolution failure to fail the check")
-		}
-	})
-
-	t.Run("no resolver keeps route-only behavior", func(t *testing.T) {
-		t.Parallel()
-
-		backend := &stubBackend{name: config.LLMBackendOpenAICompat, models: []string{"route-chat", "route-summary"}}
-		service := newResolverTestService(t, backend, nil)
-
-		hasAll, _ := service.HasModelsFor(context.Background(), FeatureChat, FeatureSummarize)
-		if !hasAll {
-			t.Fatalf("expected route-only check to pass")
-		}
-	})
+				return
+			}
+			if err != nil {
+				t.Fatalf("HasModelsFor: %v", err)
+			}
+			if len(got) != len(tc.want) || got["chat"] != tc.want["chat"] || got["summarize"] != tc.want["summarize"] {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // TestListModelsSanitizesTransportErrors pins the privacy rule for the admin

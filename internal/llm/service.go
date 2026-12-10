@@ -18,11 +18,10 @@ import (
 )
 
 type Service struct {
-	cfg     config.LLMConfig
 	prompts PromptRenderer
-	// resolver resolves runtime model overrides. Nil keeps the pure
-	// environment-route behavior; a resolver may still return "" (unset),
-	// which degrades to the same route fallback.
+	// resolver resolves the selected models from the runtime settings. Nil,
+	// or a resolver returning "" (unset), leaves a feature without a model:
+	// its requests fail with ErrModelNotConfigured.
 	resolver ModelResolver
 	logger   *slog.Logger
 	backend  backend
@@ -39,7 +38,6 @@ func NewService(cfg config.LLMConfig, prompts PromptRenderer, resolver ModelReso
 	}
 
 	return &Service{
-		cfg:      cfg,
 		prompts:  prompts,
 		resolver: resolver,
 		logger:   logger,
@@ -50,15 +48,10 @@ func NewService(cfg config.LLMConfig, prompts PromptRenderer, resolver ModelReso
 func (s *Service) Generate(ctx context.Context, req Request) (Response, error) {
 	logger := logging.FromContext(ctx, s.logger)
 
-	route, err := s.cfg.RouteForFeature(string(req.Feature))
-	if err != nil {
-		logger.Error("feature route lookup failed", "feature", req.Feature, "error", err)
-
-		return Response{}, errors.Join(ErrFeatureRouteInvalid, err)
-	}
-
+	// Every request names its model: there is no environment route to fall
+	// back to.
 	if req.Model == "" {
-		req.Model = route.Model
+		return Response{}, ErrModelNotConfigured
 	}
 
 	caps := s.backend.Capabilities()
@@ -114,11 +107,10 @@ func (s *Service) Generate(ctx context.Context, req Request) (Response, error) {
 }
 
 // BuildChatToolRequest assembles one generation request for the chat tool
-// loop. generationModel is the turn's resolved model: when set it drives
-// both the wire request and the {{.Model}} prompt placeholder, keeping them
-// consistent across every iteration of the turn; when empty the environment
-// route model renders in the prompt and the wire model stays unset for
-// Generate to fill from the route. silent marks unsolicited proactive
+// loop. generationModel is the turn's resolved model: it drives both the
+// wire request and the {{.Model}} prompt placeholder, keeping them
+// consistent across every iteration of the turn; empty fails with
+// ErrModelNotConfigured. silent marks unsolicited proactive
 // turns: construction failures — template errors can quote operator
 // template text — are sanitized before the log and Sentry, matching the
 // SilentErrors treatment Generate applies to backend failures.
@@ -149,8 +141,8 @@ func (s *Service) BuildChatToolRequest(
 }
 
 // Summarize renders the summarize prompt and generates one summary. The
-// runtime model override (global summarize model setting) resolves once per
-// call; a resolution failure is an error, never a silent route fallback.
+// summarize model resolves once per call; an unset model fails with
+// ErrModelNotConfigured and a resolution failure is an error.
 func (s *Service) Summarize(ctx context.Context, scope PromptScope, text string, instructions string) (string, *TokenUsage, error) {
 	return s.summarize(ctx, scope, text, instructions, false)
 }
@@ -237,104 +229,70 @@ func (s *Service) summarize(ctx context.Context, scope PromptScope, text string,
 	return resp.Message.Text(), &usage, nil
 }
 
-// HasModelsFor reports whether every given feature's effective model is
-// offered by the backend, along with a per-feature result map. The effective
-// model is what the feature would actually request: the global runtime
-// override when one is set, otherwise the environment route. A used
-// override replaces the route as the validated model — an obsolete route
-// model the backend no longer serves must not block startup while the
-// persisted selection works, so its absence is reported as a warning. An
-// unset override validates the route: resetting to an unavailable fallback
-// fails the check loudly, and nothing silently selects another model.
-// Unset and resolution failure stay distinct — an unverifiable feature
-// fails the check. Callers decide which features to gate on: the startup
-// check passes chat and summarize always, and image_recognition only for a
-// model-routed recognizer on its actual connection.
-func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (bool, map[string]bool) {
+// HasModelsFor reports, per feature, whether the feature's selected model
+// is offered by the backend. An unset or unserved model is reported as
+// false: the startup check warns about it, and the feature fails with
+// ErrModelNotConfigured or a backend error when used. A failed model list or
+// a failed settings read is an error, since nothing can be verified.
+// Callers decide which features to check: the startup check passes chat and
+// summarize always, and image_recognition only for a model-routed
+// recognizer on its actual connection. The models are global defaults
+// (chat 0); per-chat overrides are verified when used.
+func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (map[string]bool, error) {
 	logger := logging.FromContext(ctx, s.logger)
-	result := make(map[string]bool)
 
+	selected := make(map[Feature]string, len(features))
 	for _, feature := range features {
-		route, err := s.cfg.RouteForFeature(string(feature))
+		if s.resolver == nil {
+			selected[feature] = ""
+
+			continue
+		}
+		model, err := s.resolver.ResolveModel(ctx, feature, 0)
 		if err != nil {
-			result[string(feature)] = false
+			logger.Error("runtime model resolution failed", "feature", feature, "error", err)
+			sentry.CaptureException(err)
 
-			continue
+			return nil, fmt.Errorf("resolve the %s model: %w", feature, err)
 		}
-
-		if route.Model == "" {
-			result[string(feature)] = false
-
-			continue
-		}
-
-		listed, err := s.backend.ListModels(ctx)
-		if err != nil {
-			// Image-feature model-check failures are sanitized before the log
-			// and Sentry: raw transport errors carry the endpoint URL, which
-			// can hold credentials on the image-only connection. The cause is
-			// discarded; other features keep their existing diagnostics.
-			logErr := err
-			if feature == FeatureImageRecognition {
-				logErr = safeerr.WrapTransport(ErrLlmBackendRequestFailed, err)
-			}
-
-			logger.Error("model list request failed", "backend", s.backend.Name(), "feature", feature, "error", logErr)
-			// Startup only, outside any request: a transport timeout here
-			// (the backend does not answer) is a real problem even though
-			// net timeouts match context.DeadlineExceeded, so it bypasses
-			// errreport's request-deadline filter.
-			sentry.CaptureException(logErr)
-			result[string(feature)] = false
-
-			continue
-		}
-
-		// Availability only: capability metadata filters the pickers and
-		// never fails the startup check.
-		models := make([]string, 0, len(listed))
-		for _, model := range listed {
-			models = append(models, model.ID)
-		}
-
-		// The chatID is 0 because the startup check covers global defaults
-		// only; per-chat overrides are runtime concerns verified when used.
-		override := ""
-		if s.resolver != nil {
-			override, err = s.resolver.ResolveModel(ctx, feature, 0)
-			if err != nil {
-				logger.Error("runtime model resolution failed", "feature", feature, "error", err)
-				sentry.CaptureException(err)
-				result[string(feature)] = false
-
-				continue
-			}
-		}
-
-		if override == "" {
-			// The route is the model the feature would request: validate it.
-			result[string(feature)] = slices.Contains(models, route.Model)
-
-			continue
-		}
-
-		// A set override is the model the feature requests. The route stays
-		// only as the documented fallback: unused, its absence may not block
-		// startup, but it is worth a warning.
-		result[string(feature)] = slices.Contains(models, override)
-		if !slices.Contains(models, route.Model) {
-			logger.Warn("environment fallback model is not offered by the backend; the runtime override is unaffected",
-				"feature", feature, "model", route.Model)
-		}
+		selected[feature] = model
 	}
 
-	for _, available := range result {
-		if !available {
-			return false, result
+	listed, err := s.backend.ListModels(ctx)
+	if err != nil {
+		// Model-check failures of an image connection are sanitized before
+		// the log and Sentry: raw transport errors carry the endpoint URL,
+		// which can hold credentials on the image-only connection. The
+		// cause is discarded; other features keep their diagnostics.
+		logErr := err
+		if slices.Contains(features, FeatureImageRecognition) {
+			logErr = safeerr.WrapTransport(ErrLlmBackendRequestFailed, err)
 		}
+
+		logger.Error("model list request failed", "backend", s.backend.Name(), "features", features, "error", logErr)
+		// Startup only, outside any request: a transport timeout here
+		// (the backend does not answer) is a real problem even though net
+		// timeouts match context.DeadlineExceeded, so it bypasses
+		// errreport's request-deadline filter.
+		sentry.CaptureException(logErr)
+
+		return nil, logErr
 	}
 
-	return true, result
+	// Availability only: capability metadata filters the pickers and never
+	// fails the startup check.
+	served := make(map[string]bool, len(listed))
+	for _, model := range listed {
+		served[model.ID] = true
+	}
+
+	result := make(map[string]bool, len(features))
+	for _, feature := range features {
+		model := selected[feature]
+		result[string(feature)] = model != "" && served[model]
+	}
+
+	return result, nil
 }
 
 // ListModels returns the backend's served model list with its capability
@@ -352,19 +310,17 @@ func (s *Service) ListModels(ctx context.Context) ([]modelcaps.Model, error) {
 
 func (s *Service) buildConversationMessages(ctx context.Context, scope PromptScope, requestContext ChatReplyContext, generationModel string, toolPolicy string, silent bool) ([]Message, error) {
 	logger := logging.FromContext(ctx, s.logger)
-	route, err := s.cfg.RouteForFeature(string(FeatureChat))
-	if err != nil {
-		return nil, errors.Join(ErrFeatureRouteInvalid, err)
-	}
-
 	model := generationModel
 	if model == "" {
-		model = route.Model
+		return nil, ErrModelNotConfigured
 	}
 
 	// A captured persona freezes the character for the whole turn; without
 	// one the ordinary live rendering applies (explicit turns).
-	var systemPrompt string
+	var (
+		systemPrompt string
+		err          error
+	)
 	if requestContext.Persona != nil {
 		systemPrompt, err = s.prompts.RenderCapturedChatSystemPrompt(ctx, *requestContext.Persona, scope.ChatID, model, requestContext.SystemHint, toolPolicy)
 	} else {

@@ -8,70 +8,6 @@ import (
 	"time"
 )
 
-func TestLoadUsesFeatureDefaults(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-
-	if cfg.LLM.Features.Chat.Model != "gemma4:e4b" {
-		t.Fatalf("unexpected chat model: %q", cfg.LLM.Features.Chat.Model)
-	}
-	if cfg.LLM.Features.Summarize.Model != "gemma4:e4b" {
-		t.Fatalf("expected summarize model to inherit chat model, got %q", cfg.LLM.Features.Summarize.Model)
-	}
-	if cfg.LLM.Features.ImageRecognition.Model != "gemma4:e4b" {
-		t.Fatalf("expected image recognition model to inherit chat model, got %q", cfg.LLM.Features.ImageRecognition.Model)
-	}
-}
-
-func TestLoadUsesFeatureDefaultsForEmptyOptionalModels(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
-	t.Setenv("LLM__FEATURES__SUMMARIZE__MODEL", "")
-	t.Setenv("LLM__FEATURES__IMAGE_RECOGNITION__MODEL", "")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-
-	if cfg.LLM.Features.Summarize.Model != "gemma4:e4b" {
-		t.Fatalf("expected empty summarize model to inherit chat model, got %q", cfg.LLM.Features.Summarize.Model)
-	}
-	if cfg.LLM.Features.ImageRecognition.Model != "gemma4:e4b" {
-		t.Fatalf("expected empty image recognition model to inherit chat model, got %q", cfg.LLM.Features.ImageRecognition.Model)
-	}
-}
-
-func TestLoadUsesExplicitFeatureModels(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
-	t.Setenv("LLM__FEATURES__SUMMARIZE__MODEL", "summary-model")
-	t.Setenv("LLM__FEATURES__IMAGE_RECOGNITION__MODEL", "vision-model")
-	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
-	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", "secret")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-
-	if cfg.LLM.Backends.OpenAICompat.BaseURL != "http://openai-compat.internal/v1" {
-		t.Fatalf("unexpected openai-compatible base url: %q", cfg.LLM.Backends.OpenAICompat.BaseURL)
-	}
-
-	if cfg.LLM.Features.Chat.Model != "chat-model" {
-		t.Fatalf("unexpected chat model: %q", cfg.LLM.Features.Chat.Model)
-	}
-	if cfg.LLM.Features.Summarize.Model != "summary-model" {
-		t.Fatalf("unexpected summarize model: %q", cfg.LLM.Features.Summarize.Model)
-	}
-	if cfg.LLM.Features.ImageRecognition.Model != "vision-model" {
-		t.Fatalf("unexpected image recognition model: %q", cfg.LLM.Features.ImageRecognition.Model)
-	}
-}
-
 func TestDockerfileDoesNotBakeFeatureModelDefaults(t *testing.T) {
 	data, err := os.ReadFile("../../Dockerfile")
 	if err != nil {
@@ -90,7 +26,6 @@ func TestDockerfileDoesNotBakeFeatureModelDefaults(t *testing.T) {
 }
 
 func TestLoadUsesStateDefaults(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	cfg, err := Load()
 	if err != nil {
@@ -106,7 +41,6 @@ func TestLoadUsesStateDefaults(t *testing.T) {
 }
 
 func TestLoadUsesExplicitStateConfig(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("STATE__MAX_BYTES", "123456")
 	t.Setenv("STATE__HISTORY_MAX_BYTES", "45678")
 	t.Setenv("STATE__HISTORY_STREAMS_MAX", "32")
@@ -136,7 +70,6 @@ func TestLoadUsesExplicitStateConfig(t *testing.T) {
 }
 
 func TestLoadUsesPersistentStorePath(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("PERSISTENT__STORE_PATH", "/data/db.sqlite")
 
 	cfg, err := Load()
@@ -150,7 +83,6 @@ func TestLoadUsesPersistentStorePath(t *testing.T) {
 }
 
 func TestLoadUsesDefaultPersistentStorePath(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	cfg, err := Load()
 	if err != nil {
@@ -163,7 +95,6 @@ func TestLoadUsesDefaultPersistentStorePath(t *testing.T) {
 }
 
 func TestLoadReadsSearchProviderKeys(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("PROVIDERS__TAVILY__API_KEY", "tavily-secret")
 	t.Setenv("PROVIDERS__KAGI__API_KEY", "kagi-secret")
 
@@ -181,7 +112,6 @@ func TestLoadReadsSearchProviderKeys(t *testing.T) {
 }
 
 func TestLoadDMAdminsOnlyDefaultsToFalse(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	cfg, err := Load()
 	if err != nil {
@@ -194,7 +124,6 @@ func TestLoadDMAdminsOnlyDefaultsToFalse(t *testing.T) {
 }
 
 func TestLoadDMAdminsOnlyCanBeEnabled(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("BOT__DM_ADMINS_ONLY", "true")
 
 	cfg, err := Load()
@@ -208,7 +137,6 @@ func TestLoadDMAdminsOnlyCanBeEnabled(t *testing.T) {
 }
 
 func TestLoadDMAdminsOnlyExplicitFalse(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("BOT__DM_ADMINS_ONLY", "false")
 
 	cfg, err := Load()
@@ -222,7 +150,6 @@ func TestLoadDMAdminsOnlyExplicitFalse(t *testing.T) {
 }
 
 func TestLoadDMAdminsOnlyRejectsInvalidValue(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("BOT__DM_ADMINS_ONLY", "banana")
 
 	if _, err := Load(); err == nil {
@@ -231,7 +158,6 @@ func TestLoadDMAdminsOnlyRejectsInvalidValue(t *testing.T) {
 }
 
 func TestLoadIgnoresPlainEnvVarsWithoutDelimiter(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	// Plain scalar variables whose lowercased names collide with top-level
 	// config keys must not affect the config tree at all: `LOG=debug` used to
 	// replace the whole log.* subtree and abort the boot with an unmarshal
@@ -249,8 +175,8 @@ func TestLoadIgnoresPlainEnvVarsWithoutDelimiter(t *testing.T) {
 	if cfg.State.HistoryStreamsMax == 0 {
 		t.Fatal("expected the state defaults to survive plain env vars")
 	}
-	if cfg.LLM.Features.Chat.Model != "gemma4:e4b" {
-		t.Fatalf("unexpected chat model: %q", cfg.LLM.Features.Chat.Model)
+	if cfg.LLM.ImageRecognition.MaxImageBytes == 0 {
+		t.Fatal("expected the llm defaults to survive plain env vars")
 	}
 }
 
@@ -272,7 +198,6 @@ func TestMCPConfigValidateRejectsNegativeResultCharBudget(t *testing.T) {
 }
 
 func TestLoadRejectsNegativeMCPResultCharBudget(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "https://mcp.example.com")
 	t.Setenv("MCP__SERVERS__BROWSER__RESULT_CHAR_BUDGET", "-5")
@@ -287,7 +212,6 @@ func TestLoadRejectsNegativeMCPResultCharBudget(t *testing.T) {
 }
 
 func TestLoadJoinsMCPHeaderSegmentsWithHyphens(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "https://mcp.example.com")
 	t.Setenv("MCP__SERVERS__BROWSER__HEADERS__X__API__KEY", "api-key-value")
@@ -322,7 +246,6 @@ func TestLoadJoinsMCPHeaderSegmentsWithHyphens(t *testing.T) {
 }
 
 func TestLoadKeepsPathPrefixRelatedMCPHeaders(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "https://mcp.example.com")
 	t.Setenv("MCP__SERVERS__BROWSER__HEADERS__X__API", "v1")
@@ -354,7 +277,6 @@ func TestLoadKeepsPathPrefixRelatedMCPHeaders(t *testing.T) {
 }
 
 func TestLoadTrimsMCPServerURL(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "  https://mcp.example.com  ")
 
@@ -647,7 +569,6 @@ func TestMCPConfigValidateAcceptsAnyPositiveTimeout(t *testing.T) {
 }
 
 func TestLoadAcceptsLongMCPTimeout(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "https://mcp.example.com")
 	t.Setenv("MCP__SERVERS__BROWSER__TIMEOUT", "150s")
@@ -706,7 +627,6 @@ func TestMCPConfigValidateAcceptsKnownInvocationPolicies(t *testing.T) {
 }
 
 func TestLoadDecodesIntegerEnvVarsInBase10(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	// Leading zeros must not flip into octal parsing.
 	t.Setenv("STATE__HISTORY_STREAMS_MAX", "010")
@@ -856,7 +776,6 @@ func TestInvocationPolicyFor(t *testing.T) {
 }
 
 func TestLoadUsesMCPConfigFromEnv(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "https://mcp.example.com")
 	t.Setenv("MCP__SERVERS__BROWSER__TIMEOUT", "20s")
@@ -906,7 +825,6 @@ func TestLoadUsesMCPConfigFromEnv(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidMCPFromEnv(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__ENABLED", "true")
 	t.Setenv("MCP__SERVERS__BROWSER__URL", "ftp://mcp.example.com")
 
@@ -923,7 +841,6 @@ func TestLoadSucceedsWithInvalidMCPServersWhenDisabled(t *testing.T) {
 	// An operator who set MCP variables but forgot MCP__ENABLED=true gets a
 	// booting bot: the manager short-circuits on Enabled, so the invalid
 	// per-server values are never used.
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("MCP__SERVERS__BROKEN__URL", "ftp://mcp.example.com")
 	t.Setenv("MCP__SERVERS__BROKEN__RESULT_CHAR_BUDGET", "-5")
 	t.Setenv("MCP__SERVERS__BROKEN__TIMEOUT", "-1s")
@@ -938,7 +855,6 @@ func TestLoadSucceedsWithInvalidMCPServersWhenDisabled(t *testing.T) {
 }
 
 func TestLoadImageRecognitionDefaults(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 
 	cfg, err := Load()
@@ -962,7 +878,6 @@ func TestLoadImageRecognitionDefaults(t *testing.T) {
 }
 
 func TestLoadImageRecognitionExplicitConfig(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 	t.Setenv("LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY", "mm-key")
 	t.Setenv("LLM__IMAGE_RECOGNITION__MINIMAX_VLM__BASE_URL", "https://api.minimaxi.com")
@@ -997,7 +912,6 @@ func TestLoadImageRecognitionExplicitConfig(t *testing.T) {
 // Without a MiniMax key the boot goes on: MiniMax is then unavailable in the
 // admin menu, and a stored MiniMax selection turns recognition off.
 func TestLoadAcceptsNoMiniMaxKey(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", "conversational-token")
 
@@ -1011,7 +925,6 @@ func TestLoadAcceptsNoMiniMaxKey(t *testing.T) {
 }
 
 func TestLoadRejectsImageTokenWithoutBaseURL(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 	t.Setenv("LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__API_TOKEN", "orphan-token")
 
@@ -1053,7 +966,6 @@ func TestLoadRejectsBadImageRecognitionValues(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LLM__FEATURES__CHAT__MODEL", "chat-model")
 			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
@@ -1068,7 +980,6 @@ func TestLoadRejectsBadImageRecognitionValues(t *testing.T) {
 }
 
 func TestLoadUsesExplicitContentConfig(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("CONTENT__FETCH__DENY_DOMAINS", "example.org, internal.example.com")
 	t.Setenv("CONTENT__FETCH__DENY_CIDRS", "203.0.113.0/24,2001:db8::/32")
 
@@ -1100,7 +1011,6 @@ func TestLoadRejectsInvalidContentConfig(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
@@ -1127,7 +1037,6 @@ func TestContentConfigValidateAcceptsValidValues(t *testing.T) {
 }
 
 func TestLoadSystemOneDefaults(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	cfg, err := Load()
 	if err != nil {
@@ -1143,7 +1052,6 @@ func TestLoadSystemOneDefaults(t *testing.T) {
 }
 
 func TestLoadUsesExplicitSystemOneConfig(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("SYSTEMONE__BASE_URL", "http://llama-swap.internal:8080")
 	t.Setenv("SYSTEMONE__API_KEY", "decision-token")
 	t.Setenv("SYSTEMONE__MAX_RESPONSE_BYTES", "1048576")
@@ -1165,7 +1073,6 @@ func TestLoadUsesExplicitSystemOneConfig(t *testing.T) {
 }
 
 func TestLoadTrimsSystemOneBaseURL(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("SYSTEMONE__BASE_URL", "  http://llama-swap.internal:8080  ")
 
 	cfg, err := Load()
@@ -1203,7 +1110,6 @@ func TestLoadRejectsInvalidSystemOneConfig(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
@@ -1221,7 +1127,6 @@ func TestLoadRejectsInvalidSystemOneConfig(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidSystemOneBaseURLScheme(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("SYSTEMONE__BASE_URL", "http://ok.example")
 
 	// Sanity: the plain http endpoint is accepted (llama.cpp deployments are
@@ -1260,7 +1165,6 @@ func TestMCPResultBudgetMinimum(t *testing.T) {
 }
 
 func TestLoadImageGenerationDefaults(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	cfg, err := Load()
 	if err != nil {
@@ -1277,7 +1181,6 @@ func TestLoadImageGenerationDefaults(t *testing.T) {
 }
 
 func TestLoadUsesExplicitImageGenerationConfig(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("IMAGE_GENERATION__BACKEND", "openai_compat")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL", "https://api.minimax.io/v1")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN", "image-token")
@@ -1301,7 +1204,6 @@ func TestLoadUsesExplicitImageGenerationConfig(t *testing.T) {
 }
 
 func TestLoadNormalizesImageGenerationBackendAndURL(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("IMAGE_GENERATION__BACKEND", "  OpenAI_Compat ")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL", "  https://images.example/v1  ")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN", "image-token")
@@ -1350,7 +1252,6 @@ func TestLoadRejectsInvalidImageGenerationConfig(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
@@ -1372,7 +1273,6 @@ func TestLoadRejectsInvalidImageGenerationConfig(t *testing.T) {
 func TestLoadImageGenerationInheritsMainConnector(t *testing.T) {
 	for name, token := range map[string]string{"with token": "main-token", "without token": ""} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://llama-swap.internal:8080/v1")
 			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN", token)
 			t.Setenv("IMAGE_GENERATION__BACKEND", "openai_compat")
@@ -1393,7 +1293,6 @@ func TestLoadImageGenerationInheritsMainConnector(t *testing.T) {
 func TestLoadRejectsImageGenerationWithoutAnyConnector(t *testing.T) {
 	for name, mainURL := range map[string]string{"no main url": "", "unusable main url": "ftp://llm.internal"} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 			t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", mainURL)
 			t.Setenv("IMAGE_GENERATION__BACKEND", "openai_compat")
 
@@ -1408,7 +1307,6 @@ func TestLoadRejectsImageGenerationWithoutAnyConnector(t *testing.T) {
 func TestImageGenerationDisabledIgnoresUnusedEndpointSettings(t *testing.T) {
 	// A disabled feature demands nothing: leftover endpoint values without a
 	// selected backend must not refuse the boot.
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 	t.Setenv("IMAGE_GENERATION__OPENAI_COMPAT__API_TOKEN", "orphan-token")
 
 	cfg, err := Load()
@@ -1421,7 +1319,6 @@ func TestImageGenerationDisabledIgnoresUnusedEndpointSettings(t *testing.T) {
 }
 
 func TestLoadTelegramReadAllGroupMessages(t *testing.T) {
-	t.Setenv("LLM__FEATURES__CHAT__MODEL", "gemma4:e4b")
 
 	cfg, err := Load()
 	if err != nil {

@@ -290,8 +290,8 @@ type ExecutionTotals struct {
 // ExecutionBucket is one (chat, profile, decision-model, generation-model)
 // slice. BOTH effective model identifiers are retained so execution
 // outcomes stay filterable by decision model; the generation model records
-// the EFFECTIVE identifier (the ENV route model when the chat override is
-// empty), never an empty override string.
+// the EFFECTIVE identifier (the chat override, else the global chat
+// model).
 type ExecutionBucket struct {
 	ChatID                  *int64            `json:"chat_id"`
 	ChatOverflow            bool              `json:"chat_overflow"`

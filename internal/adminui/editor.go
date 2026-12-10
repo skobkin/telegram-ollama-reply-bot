@@ -21,7 +21,6 @@ type FieldEditorData struct {
 	Value       string
 	GlobalValue string
 	Overridden  bool
-	EnvDefaults map[string]string
 	// HasDiscovery reports that the backend serving this field's feature can
 	// list its models, enabling the picker. Filtering by advertised
 	// capabilities is best-effort: a listed model is not guaranteed to serve
@@ -45,7 +44,7 @@ const (
 )
 
 func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
-	format := func(raw string) string { return formatValue(data.Spec, raw, data.EnvDefaults) }
+	format := func(raw string) string { return formatValue(data.Spec, raw) }
 
 	var text strings.Builder
 	scope := "🌍 Global"
@@ -145,8 +144,7 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 		}
 		rows = append(rows, ButtonRow{b.btn(input, VerbString, code)})
 		if data.Global && data.Spec.Clearable && isClearableModelField(data.Spec.Name) && data.Value != "" {
-			label := "↺ Reset to default (" + truncateRunes(defaultName(data.Spec.Name, data.EnvDefaults), editorButtonRunes) + ")"
-			rows = append(rows, ButtonRow{b.danger(label, VerbClearGlobal, code)})
+			rows = append(rows, ButtonRow{b.danger(clearLabel(data.Spec.Name), VerbClearGlobal, code)})
 		}
 	}
 	if data.Global && canResetToDefault(data.Spec) && data.Value != data.Spec.Default {
@@ -262,7 +260,6 @@ func (c *Controller) fieldEditorData(ctx context.Context, state ScreenState) (Fi
 		Models:       state.Models,
 		ModelPage:    state.Page,
 		HasDiscovery: c.discoveryFor(state.Field) != nil,
-		EnvDefaults:  c.opts.EnvModelDefaults,
 		Unavailable:  c.opts.Unavailable[state.Field],
 	}
 	if data.Global {

@@ -106,13 +106,13 @@ func (f *fakeAPIServer) callCount(method string) int {
 	return count
 }
 
-// lastBodyText extracts the "text" field of the last captured sendMessage.
-func (f *fakeAPIServer) lastText(method string) string {
+// lastSentText extracts the "text" field of the last captured sendMessage.
+func (f *fakeAPIServer) lastSentText() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	for i := len(f.requests) - 1; i >= 0; i-- {
-		if f.requests[i].Method != method {
+		if f.requests[i].Method != "sendMessage" {
 			continue
 		}
 
@@ -264,7 +264,7 @@ func TestStatsAndResetIsolatedFromHistoryAndRequestStats(t *testing.T) {
 	if got := p.stats.GeneralSnapshot().ChatHistoryResets; got != 1 {
 		t.Fatalf("/reset must keep its own reset metric, got %d", got)
 	}
-	if got := p.api.lastText("sendMessage"); got != "Okay, let's start fresh." {
+	if got := p.api.lastSentText(); got != "Okay, let's start fresh." {
 		t.Fatalf("/reset must still answer over the API, got %q", got)
 	}
 	if got := p.api.callCount("sendChatAction"); got == 0 {

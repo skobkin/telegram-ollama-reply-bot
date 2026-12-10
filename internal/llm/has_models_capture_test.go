@@ -33,14 +33,12 @@ func TestHasModelsForReportsTransportTimeoutsToSentry(t *testing.T) {
 	counter := bindSentryEventCounter(t)
 
 	service := &Service{
-		cfg: config.LLMConfig{
-			Features: config.FeatureConfig{Chat: config.FeatureRouteConfig{Model: "gpt"}},
-		},
-		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		backend: &stubBackend{name: config.LLMBackendOpenAICompat, listModelsErr: dialTimeoutError(t)},
+		resolver: &stubResolver{models: map[Feature]string{FeatureChat: "gpt"}},
+		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		backend:  &stubBackend{name: config.LLMBackendOpenAICompat, listModelsErr: dialTimeoutError(t)},
 	}
 
-	if hasAll, _ := service.HasModelsFor(context.Background(), FeatureChat); hasAll {
+	if _, err := service.HasModelsFor(context.Background(), FeatureChat); err == nil {
 		t.Fatal("a failing model list must fail the startup check")
 	}
 	if got := counter.events.Load(); got != 1 {

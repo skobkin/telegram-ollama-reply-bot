@@ -15,7 +15,10 @@ var (
 	ErrUnknownBackend          = errors.New("unknown llm backend")
 	ErrUnsupportedCapability   = errors.New("llm backend does not support requested capability")
 	ErrBackendNotConfigured    = errors.New("llm backend is not configured")
-	ErrFeatureRouteInvalid     = errors.New("llm feature route is invalid")
+	// ErrModelNotConfigured reports a request for a feature with no model
+	// selected in the settings. It is an expected state of a fresh
+	// deployment, not a defect: callers reply or skip without reporting it.
+	ErrModelNotConfigured = errors.New("no model is selected for this feature")
 )
 
 type Feature string

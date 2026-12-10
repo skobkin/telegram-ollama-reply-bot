@@ -52,13 +52,11 @@ func TestConversationTurnRecordsOneToolObservationWithEffectiveModelAndMode(t *t
 		wantMode string
 		wantName string
 	}{
-		{"explicit with override", llmcontext.TriggerMention, "chat-override", "explicit", "chat-override"},
-		{"explicit falls back to the route model", llmcontext.TriggerMention, "", "explicit", "route-model"},
-		{"proactive", llmcontext.TriggerProactive, "", "proactive", "route-model"},
+		{"explicit", llmcontext.TriggerMention, "chat-override", "explicit", "chat-override"},
+		{"proactive", llmcontext.TriggerProactive, "chat-model", "proactive", "chat-model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newProactiveTestBot(t, nil)
-			p.bot.SetChatRouteModel("route-model") // wired even without proactive participation
 			p.llm.responses = []llm.Response{
 				toolCallResponse(llm.ToolCall{ID: "1", Name: "get_current_time", Arguments: []byte(`{}`)}),
 				{Message: llm.TextMessage(llm.RoleAssistant, "done")},

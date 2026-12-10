@@ -355,6 +355,7 @@ func newAutoSummaryAdminStore(enabled bool) *autoSummaryAdminStore {
 	runtime.AutoSummaryURLCooldown = time.Hour
 	runtime.AutoSummaryMaxLinks = 3
 	global := adminconfig.GlobalSettings{
+		ChatModel:                 "chat-model",
 		DefaultInteractivityMode:  adminconfig.InteractivityMentionsOnly,
 		DefaultAutoSummaryEnabled: enabled,
 		Runtime:                   &runtime,

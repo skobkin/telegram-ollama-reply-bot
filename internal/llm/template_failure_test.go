@@ -12,7 +12,6 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
-	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/support/errreport"
 )
 
@@ -58,7 +57,6 @@ func bindSentryEventCounter(t *testing.T) *sentryEventCounter {
 func TestTemplateFailureKeepsContextErrorsRecognisable(t *testing.T) {
 	newService := func(renderErr error) *Service {
 		return &Service{
-			cfg:     config.LLMConfig{Features: config.FeatureConfig{Chat: config.FeatureRouteConfig{Model: "gpt"}}},
 			prompts: &failingRendererStub{err: renderErr},
 			logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		}
@@ -66,7 +64,7 @@ func TestTemplateFailureKeepsContextErrorsRecognisable(t *testing.T) {
 	chat := func(service *Service, silent bool) error {
 		_, err := service.BuildChatToolRequest(context.Background(), PromptScope{}, ChatReplyContext{
 			UserMessage: TextMessage(RoleUser, "hello"),
-		}, "", nil, "policy", nil, silent)
+		}, "gpt", nil, "policy", nil, silent)
 
 		return err
 	}

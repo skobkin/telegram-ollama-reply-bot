@@ -52,7 +52,15 @@ func newModelServer(t *testing.T, models ...string) *modelServer {
 	return fake
 }
 
-// newModelService builds a service that always requests the models
+// selectedModels resolves every feature from a fixed map, standing in for
+// the admin settings.
+type selectedModels map[llm.Feature]string
+
+func (m selectedModels) ResolveModel(_ context.Context, feature llm.Feature, _ int64) (string, error) {
+	return m[feature], nil
+}
+
+// newModelService builds a service whose settings select the models
 // "chat-model", "summary-model", and "image-model"; each test controls which
 // of them the fake server actually serves.
 func newModelService(t *testing.T, server *modelServer) *llm.Service {
@@ -67,12 +75,11 @@ func newModelService(t *testing.T, server *modelServer) *llm.Service {
 		Backends: config.BackendConfig{
 			OpenAICompat: config.OpenAICompatBackendConfig{BaseURL: server.server.URL + "/v1"},
 		},
-		Features: config.FeatureConfig{
-			Chat:             config.FeatureRouteConfig{Model: "chat-model"},
-			Summarize:        config.FeatureRouteConfig{Model: "summary-model"},
-			ImageRecognition: config.FeatureRouteConfig{Model: "image-model"},
-		},
-	}, renderer, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, renderer, selectedModels{
+		llm.FeatureChat:             "chat-model",
+		llm.FeatureSummarize:        "summary-model",
+		llm.FeatureImageRecognition: "image-model",
+	}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
@@ -95,16 +102,16 @@ func TestVerifyStartupModels_ImageCheckedAgainstActualConnection(t *testing.T) {
 	main := newModelService(t, chatServer)
 	image := newModelService(t, imageServer)
 
-	hasAll, result := verifyStartupModels(context.Background(), main, image, true)
-	if !hasAll {
-		t.Fatalf("expected boot to pass: image model lives on the image connection, got %v", result)
+	result, err := verifyStartupModels(context.Background(), main, image, true)
+	if err != nil || !allAvailable(result) {
+		t.Fatalf("expected every model available: image model lives on the image connection, got %v, %v", result, err)
 	}
 	if imageServer.requests.Load() == 0 {
 		t.Fatalf("expected the image model to be checked against the image server")
 	}
 }
 
-func TestVerifyStartupModels_MissingImageModelOnImageServerFails(t *testing.T) {
+func TestVerifyStartupModels_MissingImageModelOnImageServerIsReported(t *testing.T) {
 	t.Parallel()
 
 	chatServer := newModelServer(t, "chat-model", "summary-model")
@@ -113,11 +120,11 @@ func TestVerifyStartupModels_MissingImageModelOnImageServerFails(t *testing.T) {
 	main := newModelService(t, chatServer)
 	image := newModelService(t, imageServer)
 
-	hasAll, result := verifyStartupModels(context.Background(), main, image, true)
-	if hasAll {
-		t.Fatalf("expected boot to fail when the image server lacks the image model")
+	result, err := verifyStartupModels(context.Background(), main, image, true)
+	if err != nil {
+		t.Fatalf("a missing model is not an error: %v", err)
 	}
-	if result[string(llm.FeatureImageRecognition)] {
+	if result[string(llm.FeatureImageRecognition)] || !result[string(llm.FeatureChat)] {
 		t.Fatalf("expected image_recognition marked unavailable, got %v", result)
 	}
 }
@@ -132,9 +139,9 @@ func TestVerifyStartupModels_SharedConnectionChecksAllThree(t *testing.T) {
 
 	main := newModelService(t, chatServer)
 
-	hasAll, result := verifyStartupModels(context.Background(), main, nil, true)
-	if hasAll {
-		t.Fatalf("expected boot to fail when the shared server lacks the image model")
+	result, err := verifyStartupModels(context.Background(), main, nil, true)
+	if err != nil {
+		t.Fatalf("a missing model is not an error: %v", err)
 	}
 	if result[string(llm.FeatureImageRecognition)] {
 		t.Fatalf("expected image_recognition marked unavailable, got %v", result)
@@ -154,12 +161,56 @@ func TestVerifyStartupModels_ModelFreeRouteSkipsImageCheck(t *testing.T) {
 	main := newModelService(t, chatServer)
 	image := newModelService(t, imageServer)
 
-	hasAll, result := verifyStartupModels(context.Background(), main, image, false)
-	if !hasAll {
-		t.Fatalf("model-free route must not require an image model, got %v", result)
+	result, err := verifyStartupModels(context.Background(), main, image, false)
+	if err != nil || !allAvailable(result) || len(result) != 2 {
+		t.Fatalf("model-free route must not require an image model, got %v, %v", result, err)
 	}
 	if imageServer.requests.Load() != 0 {
 		t.Fatalf("image connection must receive zero model checks, got %d", imageServer.requests.Load())
+	}
+}
+
+func allAvailable(result map[string]bool) bool {
+	for _, available := range result {
+		if !available {
+			return false
+		}
+	}
+
+	return true
+}
+
+// An unreachable model list still stops the boot: nothing can be verified.
+func TestVerifyStartupModels_ListFailureIsAnError(t *testing.T) {
+	t.Parallel()
+
+	server := newModelServer(t)
+	server.server.Close()
+
+	if _, err := verifyStartupModels(context.Background(), newModelService(t, server), nil, false); err == nil {
+		t.Fatal("expected an unreachable backend to fail the check")
+	}
+}
+
+// A missing model only warns: the boot goes on, and the admin picks a model
+// in the menu. The warning names the features, never prompts or secrets.
+func TestReportMissingModelsWarnsWithoutStopping(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+
+	if reportMissingModels(map[string]bool{"chat": true, "summarize": true}, logger) {
+		t.Fatal("nothing is missing")
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("no warning expected, got %q", logs.String())
+	}
+
+	if !reportMissingModels(map[string]bool{"chat": false, "summarize": true, "image_recognition": false}, logger) {
+		t.Fatal("chat and image recognition are missing")
+	}
+	line := logs.String()
+	if !strings.Contains(line, "level=WARN") || !strings.Contains(line, "missing=\"[chat image_recognition]\"") {
+		t.Fatalf("warning = %q", line)
 	}
 }
 

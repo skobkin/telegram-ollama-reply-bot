@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -303,6 +304,13 @@ func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.Conversatio
 		summary, usage, err = b.llm.SummarizeSilent(ctx, llm.PromptScope{ChatID: scope.ChatID}, text, "")
 	} else {
 		summary, usage, err = b.llm.Summarize(ctx, llm.PromptScope{ChatID: scope.ChatID}, text, "")
+	}
+	if errors.Is(err, llm.ErrModelNotConfigured) {
+		// No model selected: the history stays unsummarized until an admin
+		// picks one; an operator state, not a defect.
+		b.loggerFromContext(ctx).Debug("history not summarized: no model is selected", "chat_id", scope.ChatID, "topic_id", scope.TopicID)
+
+		return false
 	}
 	if err != nil {
 		b.loggerFromContext(ctx).Error("failed to summarize history", "error", err, "chat_id", scope.ChatID, "topic_id", scope.TopicID)

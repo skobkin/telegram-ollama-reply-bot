@@ -75,31 +75,39 @@ func TestChatEditorUseGlobalClearsEveryFieldKind(t *testing.T) {
 	}
 }
 
+// The model editors say what an unset model means: no chat model stops the
+// replies, while summarize and image recognition use the chat model. A
+// selected model can be cleared.
 func TestGlobalModelEditorNamesItsDefault(t *testing.T) {
-	c, store := newTestController(t, WithEnvModelDefaults(map[string]string{"chat_model": "env-chat"}))
+	c, store := newTestController(t)
 	session := mustOpen(t, c)
 	tap(t, c, session, VerbGlobalSet)
 
 	screen := tap(t, c, session, VerbField, "cm").Render.Built
-	if !strings.Contains(screen.Text, "Effective: ENV default: env-chat") {
+	if !strings.Contains(screen.Text, "Effective: ⚠️ none selected") {
 		t.Fatalf("editor text: %q", screen.Text)
 	}
-	if strings.Contains(screenButtons(screen), "Reset to default") {
-		t.Fatalf("nothing to reset yet:\n%s", screenButtons(screen))
+	if strings.Contains(screenButtons(screen), "✕ Clear") || strings.Contains(screenButtons(screen), "Reset to default") {
+		t.Fatalf("nothing to clear yet:\n%s", screenButtons(screen))
+	}
+	tap(t, c, session, VerbBack)
+	screen = tap(t, c, session, VerbField, "sm").Render.Built
+	if !strings.Contains(screen.Text, "Effective: the chat model") {
+		t.Fatalf("editor text: %q", screen.Text)
 	}
 
 	store.global.ChatModel = "picked"
 	tap(t, c, session, VerbBack)
 	screen = tap(t, c, session, VerbField, "cm").Render.Built
-	if !strings.Contains(screenButtons(screen), "↺ Reset to default (env-chat)") {
+	if !strings.Contains(screenButtons(screen), "✕ Clear") {
 		t.Fatalf("buttons:\n%s", screenButtons(screen))
 	}
 
-	for code, want := range map[string]string{"so": "unconfigured", "gm": "none", "sm": "ENV route"} {
+	for code, want := range map[string]string{"so": "↺ Reset to default (unconfigured)", "gm": "↺ Reset to default (none)", "sm": "✕ Clear"} {
 		store.global.SystemOneModel, store.global.ImageGenerationModel, store.global.SummarizeModel = "a", "b", "c"
 		tap(t, c, session, VerbBack)
 		screen = tap(t, c, session, VerbField, code).Render.Built
-		if !strings.Contains(screenButtons(screen), "↺ Reset to default ("+want+")") {
+		if !strings.Contains(screenButtons(screen), want) {
 			t.Errorf("%s buttons:\n%s", code, screenButtons(screen))
 		}
 	}

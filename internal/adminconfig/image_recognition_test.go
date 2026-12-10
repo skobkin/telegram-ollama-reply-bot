@@ -45,3 +45,36 @@ func TestResolvedImageRecognitionNeedsAnAvailableRecognizer(t *testing.T) {
 		t.Fatal("the chat override still turns recognition off")
 	}
 }
+
+// Summarize and image recognition have no route of their own: unset, they
+// use the global chat model, never a chat's override.
+func TestResolvedFeatureModelsFallBackToTheGlobalChatModel(t *testing.T) {
+	t.Parallel()
+
+	store := &stubStore{
+		global:    GlobalSettings{ChatModel: "global-chat"},
+		chat:      ChatSettings{ChatModel: "chat-override"},
+		chatFound: true,
+	}
+	svc := NewService(store, nil, nil)
+
+	resolved, err := svc.ResolveChatConfig(context.Background(), 42)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if resolved.SummarizeModel != "global-chat" || resolved.ImageRecognitionModel != "global-chat" {
+		t.Fatalf("fallbacks = %q, %q, want the global chat model", resolved.SummarizeModel, resolved.ImageRecognitionModel)
+	}
+
+	store.global.SummarizeModel, store.global.ImageRecognitionModel = "summary", "vision"
+	resolved, err = svc.ResolveChatConfig(context.Background(), 42)
+	if err != nil || resolved.SummarizeModel != "summary" || resolved.ImageRecognitionModel != "vision" {
+		t.Fatalf("selected models must win: %q, %q, %v", resolved.SummarizeModel, resolved.ImageRecognitionModel, err)
+	}
+
+	store.global = GlobalSettings{}
+	resolved, err = svc.ResolveChatConfig(context.Background(), 42)
+	if err != nil || resolved.SummarizeModel != "" || resolved.ImageRecognitionModel != "" {
+		t.Fatalf("no chat model leaves both unset: %q, %q, %v", resolved.SummarizeModel, resolved.ImageRecognitionModel, err)
+	}
+}

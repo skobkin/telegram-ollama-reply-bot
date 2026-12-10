@@ -16,6 +16,7 @@ func TestImagesSectionShowsTheRecognizer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		recognizer string
 		model      string
+		chatModel  string
 		opts       []ControllerOption
 		want       string
 	}{
@@ -31,6 +32,10 @@ func TestImagesSectionShowsTheRecognizer(t *testing.T) {
 		"no model": {
 			recognizer: adminconfig.RecognizerOpenAICompat,
 			want:       "🔎 Image recognition: OpenAI-compatible · main connector · ⚠️ no model selected",
+		},
+		"chat model": {
+			recognizer: adminconfig.RecognizerOpenAICompat, chatModel: "chat-model",
+			want: "🔎 Image recognition: OpenAI-compatible · main connector · model chat-model (the chat model)",
 		},
 		"minimax": {
 			recognizer: adminconfig.RecognizerMiniMaxVLM,
@@ -48,6 +53,7 @@ func TestImagesSectionShowsTheRecognizer(t *testing.T) {
 			runtime.ImageRecognizer = tc.recognizer
 			store.global.Runtime = &runtime
 			store.global.ImageRecognitionModel = tc.model
+			store.global.ChatModel = tc.chatModel
 			session := mustOpen(t, c)
 
 			tap(t, c, session, VerbGlobalSet)

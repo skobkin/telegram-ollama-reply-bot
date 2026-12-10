@@ -80,15 +80,13 @@ func (r modelResolver) ResolveModel(ctx context.Context, feature llm.Feature, ch
 // generation turns use, from the persona the operation captured at start.
 // The generation model passed in comes from the operation snapshot, so any
 // model-identity reference in the persona describes the generation
-// character; an empty snapshot model falls back to the environment chat
-// route — the same fallback ordinary prompt rendering applies — so an unset
-// override chain never renders an empty model identity. The compact context
+// character. Proactive operations without a chat model never start, so the
+// model is always set here. The compact context
 // stays empty — the decision state already carries the conversation as
 // bounded history — and the tool-policy section states that no tools exist
 // in a decision.
 type decisionPersonaSource struct {
-	prompts           *llm.AdminPromptRenderer
-	fallbackChatModel string
+	prompts *llm.AdminPromptRenderer
 }
 
 // decisionPersonaToolPolicy renders the chat template's tool-policy section
@@ -97,10 +95,6 @@ type decisionPersonaSource struct {
 const decisionPersonaToolPolicy = "No tools are available in this context."
 
 func (s decisionPersonaSource) DecisionPersona(ctx context.Context, chatID int64, generationModel string, settings interactivity.PersonaSettings) (string, error) {
-	if generationModel == "" {
-		generationModel = s.fallbackChatModel
-	}
-
 	return s.prompts.RenderCapturedChatSystemPrompt(ctx, llm.CapturedPersona{
 		TemplateBody:            settings.TemplateBody,
 		Language:                settings.Language,
@@ -118,45 +112,16 @@ func (s decisionPersonaSource) CapturePersonaTemplate(ctx context.Context, chatI
 	return s.prompts.ChatPromptBody(ctx, chatID)
 }
 
-// envChatRouteModel resolves the environment chat-route model once at
-// wiring time, mirroring the route fallback the generation path applies
-// when the runtime override chain is unset. A route error yields "" — the
-// boot-time model checks fail loudly on invalid routes, so this only
-// degrades the persona's model identity text.
-func envChatRouteModel(cfg config.LLMConfig) string {
-	route, err := cfg.RouteForFeature("chat")
-	if err != nil {
-		return ""
-	}
-
-	return route.Model
-}
-
-// envModelDefaults maps the model settings fields that fall back to an
-// environment route to that route's model, for display in the admin menu.
-func envModelDefaults(cfg config.LLMConfig) map[string]string {
-	defaults := make(map[string]string, 3)
-	for field, feature := range map[string]string{
-		"chat_model":              "chat",
-		"summarize_model":         "summarize",
-		"image_recognition_model": "image_recognition",
-	} {
-		if route, err := cfg.RouteForFeature(feature); err == nil {
-			defaults[field] = route.Model
-		}
-	}
-
-	return defaults
-}
-
-// verifyStartupModels checks that every required feature model is available
-// on the service that will actually serve it. The main service always covers
-// chat and summarize. The image-recognition model is appended to the main
-// check when recognition shares the conversational connection (image is nil),
-// checked against the separately configured image service when one exists,
-// and not checked at all when imageCheck is false — a disabled feature or a
-// model-free recognizer must not require an unused image LLM model.
-func verifyStartupModels(ctx context.Context, main, image *llm.Service, imageCheck bool) (bool, map[string]bool) {
+// verifyStartupModels checks that every selected feature model is offered
+// by the service that will actually serve it. The main service always
+// covers chat and summarize. The image-recognition model is added to the
+// main check when recognition shares the conversational connection (image
+// is nil), checked against the separately configured image service when
+// one exists, and not checked at all when imageCheck is false — disabled
+// recognition or a model-free recognizer must not require an unused model.
+// An unset or unserved model is reported as false in the result; only a
+// failed model list or settings read is an error.
+func verifyStartupModels(ctx context.Context, main, image *llm.Service, imageCheck bool) (map[string]bool, error) {
 	features := []llm.Feature{llm.FeatureChat, llm.FeatureSummarize}
 
 	if !imageCheck {
@@ -167,14 +132,46 @@ func verifyStartupModels(ctx context.Context, main, image *llm.Service, imageChe
 		return main.HasModelsFor(ctx, append(features, llm.FeatureImageRecognition)...)
 	}
 
-	hasMain, mainResult := main.HasModelsFor(ctx, features...)
-	hasImage, imageResult := image.HasModelsFor(ctx, llm.FeatureImageRecognition)
-
+	result, err := main.HasModelsFor(ctx, features...)
+	if err != nil {
+		return nil, err
+	}
+	imageResult, err := image.HasModelsFor(ctx, llm.FeatureImageRecognition)
+	if err != nil {
+		return nil, err
+	}
 	for feature, available := range imageResult {
-		mainResult[feature] = available
+		result[feature] = available
 	}
 
-	return hasMain && hasImage, mainResult
+	return result, nil
+}
+
+// reportMissingModels warns about every feature whose model is not
+// selected or not served, and reports whether any was. A missing model does
+// not stop the boot: the admin picks one in the menu, and until then the
+// feature replies that no model is selected or stays quiet.
+// REBASE(#231): once historyd lands, raise a models.unavailable adminalert
+// incident here as well (#230).
+func reportMissingModels(result map[string]bool, logger *slog.Logger) bool {
+	missing := make([]string, 0, len(result))
+	for feature, available := range result {
+		if !available {
+			missing = append(missing, feature)
+		}
+	}
+	if len(missing) == 0 {
+		return false
+	}
+	slices.Sort(missing)
+
+	logger.Warn(
+		"models are not selected or not served by the backend: select them in the admin menu (🤖 Models)",
+		"missing", missing,
+	)
+	sentry.CaptureMessage("Not all models are available")
+
+	return true
 }
 
 // authProbeTimeout bounds one startup credential probe. It must stay well
@@ -311,13 +308,6 @@ func Run(ctx context.Context) (runErr error) {
 		logger.Info("sentry disabled")
 	}
 
-	logger.Info(
-		"selected llm models",
-		"backend", config.LLMBackendOpenAICompat,
-		"chat_model", cfg.LLM.Features.Chat.Model,
-		"summarize_model", cfg.LLM.Features.Summarize.Model,
-		"image_model", cfg.LLM.Features.ImageRecognition.Model,
-	)
 	transport.LogNetworkRouting(logger, cfg)
 
 	// Telegram identity is resolved before any wiring that needs it: the bot
@@ -483,6 +473,14 @@ func Run(ctx context.Context) (runErr error) {
 		bootConfig = adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}
 	}
 	recognizers.warnIfUnavailable(bootConfig.Runtime, logger)
+	logger.Info(
+		"selected llm models",
+		"backend", config.LLMBackendOpenAICompat,
+		"chat_model", bootConfig.ChatModel,
+		"summarize_model", bootConfig.SummarizeModel,
+		"image_recognizer", bootConfig.Runtime.ImageRecognizer,
+		"image_model", bootConfig.ImageRecognitionModel,
+	)
 
 	logger.Debug("checking models availability")
 
@@ -492,15 +490,13 @@ func Run(ctx context.Context) (runErr error) {
 	// checked against the connection that will actually serve it.
 	imageModelCheck := bootConfig.ImageRecognitionEnabled && visionService.RequiresModel(bootConfig.Runtime.ImageRecognizer)
 
-	hasAll, searchResult := verifyStartupModels(ctx, llmc, imageLLM, imageModelCheck)
-	if !hasAll {
-		logger.Error("required models are unavailable", "result", searchResult)
-		sentry.CaptureMessage("Not all models are available")
-
-		return fmt.Errorf("missing required models: %v", searchResult)
+	modelResult, err := verifyStartupModels(ctx, llmc, imageLLM, imageModelCheck)
+	if err != nil {
+		return fmt.Errorf("cannot check the models: %w", err)
 	}
-
-	logger.Info("all required models are available")
+	if !reportMissingModels(modelResult, logger) {
+		logger.Info("all selected models are available")
+	}
 
 	// The fetch limits and extractor order are runtime settings applied per
 	// request; only the deny lists are fixed here.
@@ -714,7 +710,6 @@ func Run(ctx context.Context) (runErr error) {
 			purposeDiscovery{lister: imageGenModels, purpose: modelcaps.ImageGeneration},
 		))
 	}
-	controllerOpts = append(controllerOpts, core.WithEnvModelDefaults(envModelDefaults(cfg.LLM)))
 	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
@@ -749,8 +744,7 @@ func Run(ctx context.Context) (runErr error) {
 	if systemOneClient.Configured() {
 		stopParticipation = botService.SetProactiveDecisions(
 			systemOneClient,
-			decisionPersonaSource{prompts: prompts, fallbackChatModel: envChatRouteModel(cfg.LLM)},
-			envChatRouteModel(cfg.LLM),
+			decisionPersonaSource{prompts: prompts},
 		)
 		// The main connector serves decisions by default; until a model is
 		// selected such a deployment must behave as one without them.
@@ -775,7 +769,6 @@ func Run(ctx context.Context) (runErr error) {
 	// statistics report registered tools with zero usage. Runs before the
 	// bot starts handling updates.
 	statsCollector.SetToolCatalog(tools.ToolNames())
-	botService.SetChatRouteModel(envChatRouteModel(cfg.LLM))
 
 	// Live previews subscribe to the execution events. At shutdown the
 	// preview workers must be joined before the dispatcher drains and both

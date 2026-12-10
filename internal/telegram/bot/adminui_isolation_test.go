@@ -343,7 +343,7 @@ func TestBootstrapDiagnosticOnEmptyAdminIDs(t *testing.T) {
 
 	c.deliver(t, fusedPrivate(plainUserID, "/admin"))
 
-	if text := c.api.lastText("sendMessage"); !strings.Contains(text, "Admin controls are disabled") ||
+	if text := c.api.lastSentText(); !strings.Contains(text, "Admin controls are disabled") ||
 		!strings.Contains(text, "42") {
 		t.Fatalf("bootstrap diagnostic expected, got %q", text)
 	}
@@ -378,7 +378,7 @@ func TestNonAdminAdminCommandDeniedUnderAllowAll(t *testing.T) {
 
 	c.deliver(t, fusedPrivate(plainUserID, "/cancel"))
 
-	if text := c.api.lastText("sendMessage"); !strings.Contains(text, "only to administrators") {
+	if text := c.api.lastSentText(); !strings.Contains(text, "only to administrators") {
 		t.Fatalf("non-admin denial expected, got %q", text)
 	}
 	c.assertIsolated(t, "non-admin /cancel")

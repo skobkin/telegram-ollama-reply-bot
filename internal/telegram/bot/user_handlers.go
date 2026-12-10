@@ -99,6 +99,13 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 			return nil
 		}
 
+		if errors.Is(err, llm.ErrModelNotConfigured) {
+			logger.Warn("summarize refused: no model is selected", "chat_id", message.Chat.ID)
+			_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, noChatModelText)))
+
+			return nil
+		}
+
 		logger.Error("cannot get summarize reply from llm connector", "error", err)
 		errreport.Capture(err)
 		_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, "LLM request error. Try again later.")))

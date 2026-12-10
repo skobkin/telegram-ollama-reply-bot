@@ -287,7 +287,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	// One authoritative tool-statistics observation per turn on every exit
 	// path (success, silence, failure, cancellation, timeout), recorded after
 	// the loop and before any final text delivery.
-	b.recordToolTurn(toolEpoch, message.Chat.ID, opts.trigger, b.effectiveGenerationModel(resolved), advertisedTools, toolCalls, err)
+	b.recordToolTurn(toolEpoch, message.Chat.ID, opts.trigger, resolved.ChatModel, advertisedTools, toolCalls, err)
 
 	if err != nil {
 		effects := effectsFromCalls(toolCalls, false)
@@ -301,8 +301,9 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			run.Fail()
 			logger.Error("proactive turn failed", "error", err)
 			// A timeout is already counted in the LLM timeout statistics and
-			// is not reported as a defect, as on the explicit path below.
-			if !errors.Is(err, ErrRequestTimeout) {
+			// is not reported as a defect, as on the explicit path below;
+			// neither is a model cleared after the operation started.
+			if !errors.Is(err, ErrRequestTimeout) && !errors.Is(err, llm.ErrModelNotConfigured) {
 				errreport.Capture(err)
 			}
 
@@ -317,6 +318,15 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 				chatID,
 				fmt.Sprintf("LLM request timed out after %s. Try again later.", adminconfig.FormatDuration(timeout)),
 			)))
+
+			return effects
+		}
+
+		if errors.Is(err, llm.ErrModelNotConfigured) {
+			// REBASE(#231): this is the operator state the models.unavailable
+			// adminalert (#230) should surface; the user only gets the hint.
+			logger.Warn("reply refused: no chat model is selected", "chat_id", message.Chat.ID)
+			_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(chatID, noChatModelText)))
 
 			return effects
 		}

@@ -176,7 +176,8 @@ func TestOpenAIRecognizerStampsRuntimeModel(t *testing.T) {
 }
 
 // TestOpenAIRecognizerUnsetModelOmitsWireModel pins the unset semantics: ""
-// leaves the wire model empty so Generate fills the environment route.
+// leaves the wire model empty, which Generate refuses with
+// llm.ErrModelNotConfigured; the recognizer never substitutes a model.
 func TestOpenAIRecognizerUnsetModelOmitsWireModel(t *testing.T) {
 	t.Parallel()
 
@@ -196,7 +197,7 @@ func TestOpenAIRecognizerUnsetModelOmitsWireModel(t *testing.T) {
 
 // TestOpenAIRecognizerResolutionFailureFailsRecognition is the
 // unset-vs-failure split: a store error aborts the recognition and must not
-// silently degrade to the route model.
+// silently degrade to an unset model.
 func TestOpenAIRecognizerResolutionFailureFailsRecognition(t *testing.T) {
 	t.Parallel()
 

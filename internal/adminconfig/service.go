@@ -1,6 +1,7 @@
 package adminconfig
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sort"
@@ -168,8 +169,8 @@ func (s *Service) resolveChatConfig(ctx context.Context, chatID int64) (Resolved
 		URLFetchPolicy:          fetchPolicy,
 		ImageGenerationEnabled:  global.ImageGenerationEnabled,
 		ChatModel:               global.ChatModel,
-		SummarizeModel:          global.SummarizeModel,
-		ImageRecognitionModel:   global.ImageRecognitionModel,
+		SummarizeModel:          cmp.Or(global.SummarizeModel, global.ChatModel),
+		ImageRecognitionModel:   cmp.Or(global.ImageRecognitionModel, global.ChatModel),
 		ImageGenerationModel:    global.ImageGenerationModel,
 		SystemOneModel:          global.SystemOneModel,
 		InteractionProfile:      profile,

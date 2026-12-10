@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
@@ -211,10 +212,14 @@ func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Mess
 				msg.Image = desc
 			} else {
 				description, err := b.describeImage(ctx, msg.ImageMeta, images.Recognizer)
-				if err != nil {
+				switch {
+				case errors.Is(err, llm.ErrModelNotConfigured):
+					// No model selected: an operator state, not a defect.
+					b.loggerFromContext(ctx).Debug("image not described: no model is selected", "file_id", msg.ImageMeta.FileID)
+				case err != nil:
 					b.loggerFromContext(ctx).Error("failed to describe image", "error", err, "file_id", msg.ImageMeta.FileID)
 					errreport.Capture(err)
-				} else {
+				default:
 					b.imageCache.Set(msg.ImageMeta, description)
 					msg.Image = description
 					b.loggerFromContext(ctx).Debug("image described", "file_id", msg.ImageMeta.FileID, "description_length", len(description))
@@ -229,6 +234,11 @@ func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Mess
 		b.ensureMessageImageDescription(ctx, msg.ReplyTo, images)
 	}
 }
+
+// noChatModelText answers an explicit request while no model is selected:
+// a fresh deployment's expected state until an admin picks one, so it is
+// told to the user instead of reported as an error.
+const noChatModelText = "No chat model is selected yet. An admin can pick one in the admin menu (🤖 Models)."
 
 func (b *Bot) trySendReplyError(ctx context.Context, message t.Message) {
 	if ctx == nil {

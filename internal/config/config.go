@@ -3,8 +3,8 @@
 // Configuration is sourced from environment variables via the Koanf env provider
 // (double-underscore path delimiter, lowercased keys). Sensible defaults for
 // optional fields are baked in so the bot can boot in a development environment
-// without any env wiring. Per-feature model selection allows the summarize and
-// image-recognition routes to fall back to the chat model when not set.
+// without any env wiring. Model selection is a runtime setting stored in the
+// database, not configuration.
 package config
 
 import (
@@ -58,7 +58,6 @@ const (
 // LLMConfig contains configuration for the LLM service.
 type LLMConfig struct {
 	Backends         BackendConfig          `koanf:"backends"`
-	Features         FeatureConfig          `koanf:"features"`
 	ImageRecognition ImageRecognitionConfig `koanf:"image_recognition"`
 }
 
@@ -244,18 +243,6 @@ type BackendConfig struct {
 type OpenAICompatBackendConfig struct {
 	BaseURL  string `koanf:"base_url"`
 	APIToken string `koanf:"api_token"`
-}
-
-// FeatureConfig contains per-feature model selection.
-type FeatureConfig struct {
-	Chat             FeatureRouteConfig `koanf:"chat"`
-	Summarize        FeatureRouteConfig `koanf:"summarize"`
-	ImageRecognition FeatureRouteConfig `koanf:"image_recognition"`
-}
-
-// FeatureRouteConfig contains model selection for one feature.
-type FeatureRouteConfig struct {
-	Model string `koanf:"model"`
 }
 
 // ImageRecognitionConfig configures the image recognizers' connections and
@@ -463,7 +450,7 @@ func (c ImageGenerationConfig) Validate() error {
 //
 // Environment variables use a `__` path delimiter; the first path component
 // is the top-level config field. Within a path component, snake_case is used.
-// Example: `LLM__FEATURES__CHAT__MODEL`, `STATE__IMAGE_CACHE_TTL`,
+// Example: `LLM__BACKENDS__OPENAI_COMPAT__API_TOKEN`, `STATE__IMAGE_CACHE_TTL`,
 // `BOT__ADMIN_IDS`, `LLM__BACKENDS__OPENAI_COMPAT__BASE_URL`.
 //
 // Empty values are treated as "unset": defaults remain in effect. A non-empty
@@ -559,16 +546,6 @@ func Load() (*Config, error) {
 	// case-insensitive enum.
 	cfg.ImageGeneration.OpenAICompat.BaseURL = strings.TrimSpace(cfg.ImageGeneration.OpenAICompat.BaseURL)
 	cfg.ImageGeneration.Backend = strings.ToLower(strings.TrimSpace(cfg.ImageGeneration.Backend))
-
-	// Per-feature model fallback: summarize and image_recognition inherit the
-	// chat model when not explicitly set. This keeps the existing operator
-	// experience of "set CHAT and you're done" while still allowing overrides.
-	if cfg.LLM.Features.Summarize.Model == "" {
-		cfg.LLM.Features.Summarize.Model = cfg.LLM.Features.Chat.Model
-	}
-	if cfg.LLM.Features.ImageRecognition.Model == "" {
-		cfg.LLM.Features.ImageRecognition.Model = cfg.LLM.Features.Chat.Model
-	}
 
 	if err := cfg.MCP.Validate(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -673,22 +650,6 @@ func applyMCPHeaderEnv(cfg *Config) {
 		}
 		serverCfg.Headers[headerName] = value
 		cfg.MCP.Servers[server] = serverCfg
-	}
-}
-
-// RouteForFeature returns the per-feature model route for the given feature name.
-// The feature names match the values used by the LLM service (e.g. "chat",
-// "summarize", "image_recognition").
-func (c LLMConfig) RouteForFeature(feature string) (FeatureRouteConfig, error) {
-	switch feature {
-	case "chat":
-		return c.Features.Chat, nil
-	case "summarize":
-		return c.Features.Summarize, nil
-	case "image_recognition":
-		return c.Features.ImageRecognition, nil
-	default:
-		return FeatureRouteConfig{}, fmt.Errorf("unknown feature %q", feature)
 	}
 }
 
