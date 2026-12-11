@@ -359,7 +359,12 @@ next (except the item links `read_feed` returned), and cannot open links that ha
 remembered search and feed URLs.
 
 Feed content is written by whoever runs the feed, so the item links of a feed count as trusted exactly like search
-results do: the model can open the links `read_feed` showed it, and only those. The two extra addresses `find_feeds`
+results do: the model can open the links `read_feed` showed it, and only those. This trust is transitive, and that is
+a residual risk of `Known links only`: a page a user posted lets `find_feeds` trust the feeds it advertises on any
+host, and `read_feed` then trusts up to 30 links per call chosen by the feed's publisher. Text injected into a feed can
+steer which of those links the model opens, and the publisher can see which one was fetched, so it can read a few bits
+of the model's choices from the requests (bounded by the tool-loop limit); it cannot make the model open a URL the
+feed did not itself provide. Set the policy to `Off` if that is not acceptable; `Any URL` lifts the restriction. The two extra addresses `find_feeds`
 tries when a page advertises no feed (`/feed` and `/rss.xml` on the page's own site) are fixed by the bot, not composed
 by the model; the fetch network checks apply to them as to every request.
 

@@ -24,14 +24,23 @@ compared in one canonical form, which is also what gets requested. A refusal is 
 non-retryable `url_not_permitted` tool error. Do not add a trusted source whose
 text the model, a fetched page or an MCP server can write; the feed tools are the
 one deliberate exception (owner decision, #225): they return the exact URLs a
-feed or page advertised, never anything the model composed.
+feed or page advertised, never anything the model composed. The trust that
+creates is transitive and the owner accepted it: a user-posted page lets
+`find_feeds` trust the feeds it advertises on any host, and `read_feed` trusts up
+to 30 publisher-chosen links per call. Injected text in a feed can therefore steer
+which of those links the model opens, and the publisher can observe which one was
+fetched, a low-bandwidth selection channel bounded by the tool-loop limit. It
+cannot cause a fetch of a URL the feed did not itself supply. Operators who
+cannot accept that use `off` (or accept `unrestricted` knowingly); no further
+option exists.
 
 `read_feed` and `find_feeds` (#225) are registered by `AttachFeedFetcher` and share
 the fetch tool's `Resolve` behavior (hidden under `off`, described under
 `known_only`) and its `permittedFetchURL` check. They use the shared SSRF-hardened
 fetcher with the run's fetch limits; the fetcher takes the accepted content kind
 per call (`Fetch` HTML only, `FetchFeed` feed documents only and returned
-untranscoded, `FetchPageOrFeed` for discovery), so the article path stays
+untranscoded (`internal/content/feed` applies the HTTP charset to a document that
+declares none; a declaration in the document wins), `FetchPageOrFeed` for discovery), so the article path stays
 HTML-only. Parsing is `github.com/mmcdole/gofeed` behind `internal/content/feed`.
 `read_feed` drops whole trailing items to fit its result budget.
 

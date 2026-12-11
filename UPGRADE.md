@@ -119,9 +119,12 @@ The `URL fetching` setting now covers all three tools:
 - `Known links only` (the default): besides links from users' messages and web search results, the feed URLs
   `find_feeds` returns and the item links `read_feed` returns become trusted sources. Only those exact URLs count, as
   with search results; the model still cannot compose its own. The memory of tool-returned URLs per chat and topic grew
-  from 64 to 256 entries to make room for feed item links. Item links come from the feed's publisher, so a feed can
-  put chosen links in front of the model the same way a search result can; if that is not acceptable, set the policy
-  to `Off`.
+  from 64 to 256 entries to make room for feed item links. Residual risk: this trust is transitive. A page a user
+  posted lets `find_feeds` trust the feeds that page advertises, on any host, and `read_feed` then trusts up to 30
+  links per call that the feed's publisher chose. Text injected into a feed can steer which of those links the model
+  opens, and the publisher can observe which link was fetched, so a feed can read a few bits of the model's choices out
+  of the requests (bounded by the tool-loop limit). It cannot make the model open a URL the feed did not itself
+  provide. If that is not acceptable, set the policy to `Off`; `Any URL` removes the restriction altogether.
 - `Any URL`: no restriction beyond the network checks.
 - `Off`: hides `read_feed` and `find_feeds` together with `fetch_url_content`, and calls to them are rejected.
 
