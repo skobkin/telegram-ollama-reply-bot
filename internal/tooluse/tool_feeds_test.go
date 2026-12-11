@@ -459,16 +459,18 @@ func TestFindFeedsReturnsAFeedURLItself(t *testing.T) {
 	requireToolError(t, err, "not_a_page")
 }
 
-// A page without advertised feeds gets exactly two extra requests, on its own
-// origin, and only those that parse as feeds are listed.
-func TestFindFeedsProbesTwoCommonPathsAtMost(t *testing.T) {
+// A page without advertised feeds gets probe requests on its own origin, in
+// order, and the first that parses as a feed ends the search.
+func TestFindFeedsProbesCommonPathsUntilAFeedParses(t *testing.T) {
 	f := newFeedFixture()
 	f.feeds.htmlPage("https://plain.example/blog/post", "<html><head><title>no feeds</title></head></html>")
-	f.feeds.feedPage("https://plain.example/feed", sampleFeed)
+	f.feeds.errs["https://plain.example/feed"] = fetch.ErrBlocked
 	// /rss.xml answers with an HTML page: not a feed.
 	f.feeds.htmlPage("https://plain.example/rss.xml", "<html></html>")
-	// Never to be asked for.
-	f.feeds.feedPage("https://plain.example/atom.xml", sampleFeed)
+	// A feed-typed response that does not parse is no feed either.
+	f.feeds.feedPage("https://plain.example/atom.xml", "not a feed")
+	f.feeds.feedPage("https://plain.example/feed.xml", sampleFeed)
+	// Never to be asked for: the search already ended.
 	f.feeds.feedPage("https://plain.example/index.xml", sampleFeed)
 
 	result, err := f.findFeeds(f.call(adminconfig.URLFetchUnrestricted, state.ConversationScope{}), "https://plain.example/blog/post")
@@ -476,29 +478,34 @@ func TestFindFeedsProbesTwoCommonPathsAtMost(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantCalls := []string{"page https://plain.example/blog/post", "feed https://plain.example/feed", "feed https://plain.example/rss.xml"}
+	wantCalls := []string{
+		"page https://plain.example/blog/post",
+		"feed https://plain.example/feed",
+		"feed https://plain.example/rss.xml",
+		"feed https://plain.example/atom.xml",
+		"feed https://plain.example/feed.xml",
+	}
 	if !slices.Equal(f.feeds.calls, wantCalls) {
 		t.Fatalf("calls = %v, want %v", f.feeds.calls, wantCalls)
 	}
-	requireFeeds(t, result, []map[string]any{{"url": "https://plain.example/feed", "type": "rss", "title": "Blog"}})
+	requireFeeds(t, result, []map[string]any{{"url": "https://plain.example/feed.xml", "type": "rss", "title": "Blog"}})
 	if got := decoded(t, result)["found_by"]; got != "probed" {
 		t.Fatalf("found_by = %v", got)
 	}
 }
 
-func TestFindFeedsProbesDeduplicateRedirectedFeeds(t *testing.T) {
+func TestFindFeedsProbesReportTheRedirectedFeedURL(t *testing.T) {
 	f := newFeedFixture()
 	f.feeds.htmlPage("https://plain.example/", "<html></html>")
-	// Both probes end up on the same feed after redirects.
 	f.feeds.pages["https://plain.example/feed"] = &fetch.Page{URL: "https://plain.example/real.xml", Body: []byte(sampleFeed), IsFeed: true}
-	f.feeds.pages["https://plain.example/rss.xml"] = &fetch.Page{URL: "https://plain.example/real.xml", Body: []byte(sampleFeed), IsFeed: true}
 
 	result, err := f.findFeeds(f.call(adminconfig.URLFetchUnrestricted, state.ConversationScope{}), "https://plain.example/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(decoded(t, result)["feeds"].([]any)); got != 1 {
-		t.Fatalf("feeds = %d, want 1", got)
+	requireFeeds(t, result, []map[string]any{{"url": "https://plain.example/real.xml", "type": "rss", "title": "Blog"}})
+	if len(f.feeds.calls) != 2 {
+		t.Fatalf("calls = %v, want the page and one probe", f.feeds.calls)
 	}
 }
 
@@ -515,8 +522,8 @@ func TestFindFeedsReportsNoFeeds(t *testing.T) {
 	if result.Status != "ok" || data["found_by"] != "none" || data["count"] != float64(0) || !strings.Contains(result.Summary, "No feeds") {
 		t.Fatalf("result = %+v", result)
 	}
-	if len(f.feeds.calls) != 3 {
-		t.Fatalf("calls = %v, want the page and two probes", f.feeds.calls)
+	if want := 1 + len(feedProbePaths); len(f.feeds.calls) != want {
+		t.Fatalf("calls = %v, want the page and %d probes", f.feeds.calls, len(feedProbePaths))
 	}
 }
 

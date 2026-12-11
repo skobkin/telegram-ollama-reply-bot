@@ -111,7 +111,8 @@ upgrade the bot stops at boot with `persistent store is not writable`, naming th
 
 Two new read-only tools. `read_feed` reads an RSS, Atom or JSON feed and returns its items newest first (title, link,
 publication time, a short plain-text summary; optional `since` and `limit`, at most 30 items). `find_feeds` lists the
-feeds a web page advertises and, when it advertises none, tries `/feed` and `/rss.xml` on the same site. Both use the
+feeds a web page advertises and, when it advertises none, tries `/feed`, `/rss.xml`, `/atom.xml`, `/feed.xml` and
+`/index.xml` on the same site, stopping at the first feed. Both use the
 same fetcher, network policy and fetch limits as `fetch_url_content`. No configuration is needed.
 
 The `URL fetching` setting now covers all three tools:

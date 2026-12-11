@@ -11,9 +11,12 @@ import (
 	"telegram-ollama-reply-bot/internal/support/urlredact"
 )
 
-// feedProbePaths are tried on the page's origin when the page advertises no
-// feed: the two most common locations, which also caps the extra requests.
-var feedProbePaths = []string{"/feed", "/rss.xml"}
+// feedProbePaths are tried in this order on the page's origin when the page
+// advertises no feed: the common locations of WordPress (/feed), static site
+// generators (/rss.xml, /atom.xml, /feed.xml) and Hugo (/index.xml). The first
+// one that parses as a feed ends the search, so the list caps the extra
+// requests.
+var feedProbePaths = []string{"/feed", "/rss.xml", "/atom.xml", "/feed.xml", "/index.xml"}
 
 type foundFeed struct {
 	URL   string `json:"url"`
@@ -23,8 +26,8 @@ type foundFeed struct {
 
 // findFeeds lists the feeds a page advertises. A URL that is itself a feed is
 // returned as the only result. A page that advertises none gets at most
-// len(feedProbePaths) probe requests on its origin; probes that parse as
-// feeds count.
+// len(feedProbePaths) probe requests on its origin, and the first probe that
+// parses as a feed is the result.
 func (r *Runtime) findFeeds(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	if err := r.feedToolUnavailable(); err != nil {
 		return toolResult{}, err
@@ -105,18 +108,15 @@ func (r *Runtime) findFeeds(ctx context.Context, callCtx CallContext, args json.
 }
 
 // probeFeeds tries the well-known feed paths on the origin of pageURL, one
-// request each. Only a cancelled or expired context stops the search with an
-// error: every other failure just means there is no feed there.
+// request each, and stops at the first that parses as a feed. Only a
+// cancelled or expired context stops the search with an error: every other
+// failure just means there is no feed there.
 func (r *Runtime) probeFeeds(ctx context.Context, pageURL string, limits fetch.Limits) ([]foundFeed, error) {
 	base, err := url.Parse(pageURL)
 	if err != nil {
 		return nil, nil //nolint:nilerr // an unparseable final URL has no origin to probe
 	}
 
-	var (
-		found []foundFeed
-		seen  = map[string]struct{}{}
-	)
 	for _, path := range feedProbePaths {
 		probe := url.URL{Scheme: base.Scheme, Host: base.Host, Path: path}
 		page, err := r.feeds.FetchFeed(ctx, probe.String(), limits)
@@ -131,12 +131,9 @@ func (r *Runtime) probeFeeds(ctx context.Context, pageURL string, limits fetch.L
 		if err != nil {
 			continue
 		}
-		if _, dup := seen[page.URL]; dup {
-			continue
-		}
-		seen[page.URL] = struct{}{}
-		found = append(found, foundFeed{URL: page.URL, Type: parsed.Format, Title: parsed.Title})
+
+		return []foundFeed{{URL: page.URL, Type: parsed.Format, Title: parsed.Title}}, nil
 	}
 
-	return found, nil
+	return nil, nil
 }

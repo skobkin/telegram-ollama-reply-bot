@@ -202,7 +202,7 @@ Ordinary chat replies always use the tool-capable chat workflow. The generation 
 - `datetime_format` for compact user-facing timestamp formatting
 - `fetch_url_content` for opening links that matter to the conversation and reading search results, within the chat's URL fetch policy (see "URL fetch policy"; returns the article as Markdown when structure is available)
 - `read_feed` for reading an RSS, Atom or JSON feed: items newest first (title, link, publication time, a short plain-text summary), optionally only those after an RFC3339 `since`, up to 30 per call (default 10); within the chat's URL fetch policy
-- `find_feeds` for finding the feeds a web page advertises (`<link rel="alternate">`), or, when it advertises none, on `/feed` and `/rss.xml` of the same site; also within the URL fetch policy
+- `find_feeds` for finding the feeds a web page advertises (`<link rel="alternate">`), or, when it advertises none, the first feed found at `/feed`, `/rss.xml`, `/atom.xml`, `/feed.xml` or `/index.xml` of the same site; also within the URL fetch policy
 - `list_recent_images` for identifying recent image-bearing messages by `message_id` in the current chat/topic (while image recognition is enabled)
 - `analyze_image` for re-analyzing one of those images under the model's own focused prompt (while image recognition is enabled; each call is a paid recognition request)
 - `search_history` for indexed keyword and fuzzy full in-memory history lookup in the current chat/topic
@@ -364,9 +364,9 @@ a residual risk of `Known links only`: a page a user posted lets `find_feeds` tr
 host, and `read_feed` then trusts up to 30 links per call chosen by the feed's publisher. Text injected into a feed can
 steer which of those links the model opens, and the publisher can see which one was fetched, so it can read a few bits
 of the model's choices from the requests (bounded by the tool-loop limit); it cannot make the model open a URL the
-feed did not itself provide. Set the policy to `Off` if that is not acceptable; `Any URL` lifts the restriction. The two extra addresses `find_feeds`
-tries when a page advertises no feed (`/feed` and `/rss.xml` on the page's own site) are fixed by the bot, not composed
-by the model; the fetch network checks apply to them as to every request.
+feed did not itself provide. Set the policy to `Off` if that is not acceptable; `Any URL` lifts the restriction. The extra addresses `find_feeds`
+tries when a page advertises no feed (`/feed`, `/rss.xml`, `/atom.xml`, `/feed.xml` and `/index.xml` on the page's own
+site, in that order, stopping at the first feed) are fixed by the bot, not composed by the model; the fetch network checks apply to them as to every request.
 
 This narrows the leak, it does not close it: someone who can plant several URLs in a trusted source can still learn a
 little from which one gets fetched. Messages of other bots count as chat messages, and so does a bot reply that a
