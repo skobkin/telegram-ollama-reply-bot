@@ -9,7 +9,7 @@ ARG VERSION=dev
 RUN go build -trimpath -ldflags="-s -w -X 'telegram-ollama-reply-bot/internal/buildinfo.Version=${VERSION}'" -o /tmp/app ./cmd/bot
 
 
-FROM alpine:3.23
+FROM alpine:3.25
 
 WORKDIR /app
 

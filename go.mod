@@ -1,6 +1,6 @@
 module telegram-ollama-reply-bot
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
