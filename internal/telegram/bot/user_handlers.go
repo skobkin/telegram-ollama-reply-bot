@@ -125,8 +125,7 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 			return nil
 		}
 
-		logger.Error("cannot get summarize reply from llm connector", "error", err)
-		errreport.Capture(err)
+		b.reportError(logger, "cannot get summarize reply from llm connector", err)
 		_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, "LLM request error. Try again later.")))
 
 		return nil
@@ -146,8 +145,7 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 	// rich or the legacy fallback path cannot drop the source link.
 	sent, err := b.sendRichMarkdownReplyWithSuffix(ctx.Context(), message, summarizeReply, footer)
 	if err != nil {
-		logger.Error("cannot send summarize reply", "error", err, "reply_length", len(replyMarkdown))
-		errreport.Capture(err)
+		b.reportError(logger, "cannot send summarize reply", err, "reply_length", len(replyMarkdown))
 		b.trySendReplyError(ctx.Context(), message)
 	}
 

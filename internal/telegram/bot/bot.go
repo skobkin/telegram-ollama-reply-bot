@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -122,6 +123,15 @@ type Bot struct {
 	// updates it. App wiring sets the identity before Run, so Run and the
 	// handlers read me directly.
 	meMu sync.RWMutex
+	// runningHandlers counts the updates being processed (the first
+	// middleware); shuttingDown is set when the shutdown wait for handlers
+	// gave up, after which handler failures caused by closing resources are
+	// not reported. See shutdown.go.
+	runningHandlers atomic.Int64
+	shuttingDown    atomic.Bool
+	// handlerDrainTimeout overrides the default shutdown wait for handlers;
+	// zero means handlerDrainTimeout. Set by tests.
+	handlerDrainTimeout time.Duration
 }
 
 func NewBot(
@@ -277,7 +287,7 @@ func (b *Bot) Run() error {
 		return ErrUpdatesChannel
 	}
 
-	bh, err := th.NewBotHandler(b.api, updates)
+	bh, err := th.NewBotHandler(b.api, updates, th.WithErrorHandler(b.handleUpdateError))
 	if err != nil {
 		logger.Error("cannot initialize bot handler", "error", err)
 		sentry.CaptureException(err)
@@ -285,14 +295,7 @@ func (b *Bot) Run() error {
 		return ErrHandlerInit
 	}
 
-	defer func() {
-		logger.Info("stopping bot handler")
-		err := bh.Stop()
-		if err != nil {
-			logger.Error("cannot stop bot handler", "error", err)
-			sentry.CaptureException(err)
-		}
-	}()
+	defer b.stopHandlers(logger, bh)
 
 	logger.Debug("registering routes")
 	b.registerRoutes(bh)
@@ -334,6 +337,7 @@ func (b *Bot) registerRoutes(bh *th.BotHandler) {
 
 	// Request and access control. The DM restriction gate runs before the
 	// catalog so denied private messages leave no trace at all.
+	bh.Use(b.countRunningHandlers)
 	bh.Use(b.requestLogger)
 	bh.Use(b.publishIncomingMessage)
 	bh.Use(b.dmAdminsOnlyGate)

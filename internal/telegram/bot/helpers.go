@@ -15,7 +15,6 @@ import (
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
-	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/telegram/transport"
 	"telegram-ollama-reply-bot/internal/vision"
@@ -80,8 +79,7 @@ func (b *Bot) sendTyping(ctx context.Context, chatID t.ChatID) {
 
 	err := b.api.SendChatAction(ctx, tu.ChatAction(chatID, "typing"))
 	if err != nil {
-		logger.Error("cannot set chat action", "error", err, "chat_id", chatID)
-		errreport.Capture(err)
+		b.reportError(logger, "cannot set chat action", err, "chat_id", chatID)
 	}
 }
 
@@ -216,8 +214,7 @@ func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Mess
 					// No model selected: an operator state, not a defect.
 					b.loggerFromContext(ctx).Debug("image not described: no model is selected", "file_id", msg.ImageMeta.FileID)
 				case err != nil:
-					b.loggerFromContext(ctx).Error("failed to describe image", "error", err, "file_id", msg.ImageMeta.FileID)
-					errreport.Capture(err)
+					b.reportError(b.loggerFromContext(ctx), "failed to describe image", err, "file_id", msg.ImageMeta.FileID)
 				default:
 					b.imageCache.Set(msg.ImageMeta, description)
 					msg.Image = description

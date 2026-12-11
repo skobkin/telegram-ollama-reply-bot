@@ -11,7 +11,6 @@ import (
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
-	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/tooluse"
 
 	t "github.com/mymmrac/telego"
@@ -299,12 +298,13 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			// turn's preview message is deleted: an unsolicited working
 			// indicator must not outlive an unsolicited turn.
 			run.Fail()
-			logger.Error("proactive turn failed", "error", err)
 			// A timeout is already counted in the LLM timeout statistics and
 			// is not reported as a defect, as on the explicit path below;
 			// neither is a model cleared after the operation started.
-			if !errors.Is(err, ErrRequestTimeout) && !errors.Is(err, llm.ErrModelNotConfigured) {
-				errreport.Capture(err)
+			if errors.Is(err, ErrRequestTimeout) || errors.Is(err, llm.ErrModelNotConfigured) {
+				logger.Error("proactive turn failed", "error", err)
+			} else {
+				b.reportError(logger, "proactive turn failed", err)
 			}
 
 			return effects
@@ -331,8 +331,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			return effects
 		}
 
-		logger.Error("cannot get reply from llm connector", "error", err)
-		errreport.Capture(err)
+		b.reportError(logger, "cannot get reply from llm connector", err)
 
 		_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(
 			chatID,
@@ -391,8 +390,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			run.Discard()
 		}
 
-		logger.Error("cannot send reply message", "error", err, "reply_length", len(llmReply))
-		errreport.Capture(err)
+		b.reportError(logger, "cannot send reply message", err, "reply_length", len(llmReply))
 
 		if opts.errorPolicy == explicitErrors {
 			b.trySendReplyError(ctx, message)

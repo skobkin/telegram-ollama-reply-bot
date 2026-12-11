@@ -10,7 +10,6 @@ import (
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
-	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/telegram/msgdesc"
 
 	t "github.com/mymmrac/telego"
@@ -313,8 +312,7 @@ func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.Conversatio
 		return false
 	}
 	if err != nil {
-		b.loggerFromContext(ctx).Error("failed to summarize history", "error", err, "chat_id", scope.ChatID, "topic_id", scope.TopicID)
-		errreport.Capture(err)
+		b.reportError(b.loggerFromContext(ctx), "failed to summarize history", err, "chat_id", scope.ChatID, "topic_id", scope.TopicID)
 
 		return false
 	}

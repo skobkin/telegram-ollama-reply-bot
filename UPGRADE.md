@@ -87,6 +87,14 @@ automatically. `docs/specs/interactive_participation.md` lists them.
   Export them, then reset them by hand before a new calibration experiment, so that observations made under different
   parameters are not mixed.
 
+### Bounded wait for update handlers at shutdown (#235)
+
+On shutdown the bot now waits at most 10 s for the update handlers it has cancelled. If some are still running then, it
+logs `update handlers still running after the shutdown deadline` with their count and goes on with the remaining
+steps (statistics flush, store close, Sentry flush) instead of waiting until Docker kills it. No configuration change is
+needed. Docker's default 10 s stop grace period can still cut those later steps short in the worst case; set
+`stop_grace_period: 30s` on the bot service to give them time.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode
