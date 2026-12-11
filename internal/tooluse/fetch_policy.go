@@ -13,8 +13,10 @@ import (
 // This file enforces the URL fetch policy. In known_only the model may open
 // only a URL that already exists in a source it did not write, so injected
 // text cannot make it send data out inside a URL of its own making. Trusted:
-// messages of chat members and web search results. Never read here: the bot's
-// own messages, history summaries, fetched pages and MCP results.
+// messages of chat members, web search results, and the exact URLs the feed
+// tools return (the feeds find_feeds lists and the item links read_feed
+// lists). Never read here: the bot's own messages, history summaries, fetched
+// pages (apart from those tool results) and MCP results.
 
 // effectiveURLFetchPolicy maps an unset or unknown value to the default, which
 // restricts: a value that never reaches a run must not open fetching up.
@@ -71,6 +73,25 @@ func asciiLower(s string) string {
 
 		return r
 	}, s)
+}
+
+// rememberToolURLs records URLs a search or feed tool returned as ones the
+// model may open under known_only, in this run and in later ones of the same
+// chat and topic. They are recorded whatever the current policy, so a later
+// switch to known_only does not lose them. Only the exact URLs are kept, in
+// canonical form: trusting a URL never trusts a prefix or a sibling.
+func (r *Runtime) rememberToolURLs(callCtx CallContext, rawURLs []string) {
+	if r.history == nil {
+		return
+	}
+
+	urls := make([]string, 0, len(rawURLs))
+	for _, raw := range rawURLs {
+		if canonical, ok := canonicalFetchURL(raw); ok {
+			urls = append(urls, canonical)
+		}
+	}
+	r.history.RememberSearchURLs(callCtx.Scope, urls)
 }
 
 // knownURL reports whether a canonical URL appears in a trusted source of the

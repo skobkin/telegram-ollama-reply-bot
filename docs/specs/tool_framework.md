@@ -17,10 +17,23 @@ an unset value means `known_only`. `fetch_url_content`'s `Resolve` hook hides th
 tool under `off` and describes the restriction under `known_only`, and the handler
 enforces it (`internal/tooluse/fetch_policy.go`): a URL must appear in a message not
 written by the bot (history, the triggering message, what either replies to) or
-among the conversation's remembered search result URLs. Both sides are compared in
-one canonical form, which is also what gets requested. A refusal is a
+among the conversation's remembered tool-returned URLs: those of `search_web`, the
+feed URLs `find_feeds` returns and the item links `read_feed` returns (#225; one
+per-conversation set of at most 256 canonical URLs, memory only). Both sides are
+compared in one canonical form, which is also what gets requested. A refusal is a
 non-retryable `url_not_permitted` tool error. Do not add a trusted source whose
-text the model, a fetched page or an MCP server can write.
+text the model, a fetched page or an MCP server can write; the feed tools are the
+one deliberate exception (owner decision, #225): they return the exact URLs a
+feed or page advertised, never anything the model composed.
+
+`read_feed` and `find_feeds` (#225) are registered by `AttachFeedFetcher` and share
+the fetch tool's `Resolve` behavior (hidden under `off`, described under
+`known_only`) and its `permittedFetchURL` check. They use the shared SSRF-hardened
+fetcher with the run's fetch limits; the fetcher takes the accepted content kind
+per call (`Fetch` HTML only, `FetchFeed` feed documents only and returned
+untranscoded, `FetchPageOrFeed` for discovery), so the article path stays
+HTML-only. Parsing is `github.com/mmcdole/gofeed` behind `internal/content/feed`.
+`read_feed` drops whole trailing items to fit its result budget.
 
 Dispatch requires membership in that iteration's advertised set and a fresh local
 availability check. Earlier calls in a sequential batch may make later calls

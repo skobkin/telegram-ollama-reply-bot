@@ -141,7 +141,8 @@ func IsValidGlobalPreviewMode(mode PreviewMode) bool {
 	return false
 }
 
-// URLFetchPolicy limits which URLs the model may open with its fetch tool.
+// URLFetchPolicy limits which URLs the model may open with its fetch tool
+// and its feed tools (read_feed, find_feeds).
 // It does not affect fetches the bot makes itself (/summarize, auto summary).
 type URLFetchPolicy string
 
@@ -149,9 +150,10 @@ const (
 	// URLFetchUnrestricted allows any URL that passes the network checks.
 	URLFetchUnrestricted URLFetchPolicy = "unrestricted"
 	// URLFetchKnownOnly allows only URLs that already appear in a source the
-	// model did not write: chat messages of users and web search results.
+	// model did not write: chat messages of users, web search results and the
+	// URLs the feed tools return.
 	URLFetchKnownOnly URLFetchPolicy = "known_only"
-	// URLFetchOff withholds the fetch tool from the model.
+	// URLFetchOff withholds the fetch and feed tools from the model.
 	URLFetchOff URLFetchPolicy = "off"
 )
 

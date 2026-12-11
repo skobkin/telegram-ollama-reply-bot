@@ -122,13 +122,14 @@ type ConversationStore interface {
 	// reset) or the target is a bot message; a confirmed Telegram send still
 	// counts as a successful tool action in that case.
 	SetBotReaction(scope ConversationScope, messageID int, reaction Reaction) bool
-	// RememberSearchURLs records URLs returned by a web search in this
+	// RememberSearchURLs records URLs returned by a web search or by a feed
+	// tool (feed URLs from find_feeds, item links from read_feed) in this
 	// conversation, so the URL fetch policy can still trust them in a later
 	// run. The set keeps the newest unique entries up to a fixed bound, is
 	// never persisted, and is dropped with the conversation (reset,
 	// eviction). Nothing is stored for a scope without a conversation.
 	RememberSearchURLs(scope ConversationScope, urls []string)
-	// SearchURLs returns the remembered search result URLs, oldest first.
+	// SearchURLs returns the remembered tool-returned URLs, oldest first.
 	SearchURLs(scope ConversationScope) []string
 	Reset(scope ConversationScope)
 	ResetChat(chatID int64)

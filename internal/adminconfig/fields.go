@@ -117,7 +117,7 @@ func GlobalFieldSpecs() []FieldSpec {
 const (
 	keepToolHistoryHelp  = "Appends completed tool calls to replies while live previews are enabled."
 	webSearchHelp        = "External search can consume paid provider resources. It applies only while a search provider is selected and has an API key."
-	urlFetchPolicyHelp   = "Which links the model may open by itself. Known links only means links from users' messages and web search results."
+	urlFetchPolicyHelp   = "Which links the model may open by itself, including feeds. Known links only means links from users' messages, web search results and the feed tools' results."
 	imageGenerationHelp  = "Image generation is billed per image. It applies only while a generation backend and a generation model are configured."
 	imageRecognitionHelp = "Describes images users send, so replies and decisions can take them into account. Off keeps images out of both."
 )

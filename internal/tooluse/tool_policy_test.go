@@ -97,3 +97,30 @@ func TestBuiltinToolsRequiringExplicitRequest(t *testing.T) {
 		t.Fatalf("non-discretionary builtins = %v, want %v", explicit, want)
 	}
 }
+
+// The feed guidance, like the rest, names only tools the model can call.
+func TestPolicyFeedGuidanceNamesOnlyAdvertisedTools(t *testing.T) {
+	for _, tc := range []struct {
+		tools    []string
+		wantRead bool
+		wantFind bool
+	}{
+		{tools: []string{"probe"}},
+		{tools: []string{"read_feed"}, wantRead: true},
+		{tools: []string{"find_feeds"}, wantFind: true},
+		{tools: []string{"read_feed", "find_feeds"}, wantRead: true, wantFind: true},
+	} {
+		policy := policyFor(tc.tools...)
+		if got := strings.Contains(policy, "call read_feed with the feed's own URL"); got != tc.wantRead {
+			t.Errorf("%v: read_feed guidance present = %v:\n%s", tc.tools, got, policy)
+		}
+		if got := strings.Contains(policy, "find_feeds with a page's address"); got != tc.wantFind {
+			t.Errorf("%v: find_feeds guidance present = %v:\n%s", tc.tools, got, policy)
+		}
+		for _, name := range []string{"read_feed", "find_feeds"} {
+			if !slices.Contains(tc.tools, name) && strings.Contains(policy, name) {
+				t.Errorf("%v: guidance names unadvertised %s", tc.tools, name)
+			}
+		}
+	}
+}

@@ -591,6 +591,9 @@ func Run(ctx context.Context) (runErr error) {
 	)
 	tools.AttachReactionAvailability(reactionavailability.New(telegramAPI, logManager.Logger("reactionavailability")))
 	tools.AttachStickerCatalog(stickerService)
+	// The feed tools share the article path's fetcher (same SSRF policy and
+	// runtime fetch limits); the content kind is chosen per call.
+	tools.AttachFeedFetcher(contentFetcher)
 	// Image generation gets its own HTTP client (separate connection pool)
 	// behind the secret-scrubbing transport; a disabled feature yields a nil
 	// service and the tool stays unregistered.

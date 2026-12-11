@@ -107,6 +107,27 @@ upgrade the bot stops at boot with `persistent store is not writable`, naming th
 - keep running as root with `user: "0:0"` in Compose. This works as before, but the bot logs a warning at every start
   recommending the migration above.
 
+### Feed tools: read_feed and find_feeds (#225)
+
+Two new read-only tools. `read_feed` reads an RSS, Atom or JSON feed and returns its items newest first (title, link,
+publication time, a short plain-text summary; optional `since` and `limit`, at most 30 items). `find_feeds` lists the
+feeds a web page advertises and, when it advertises none, tries `/feed` and `/rss.xml` on the same site. Both use the
+same fetcher, network policy and fetch limits as `fetch_url_content`. No configuration is needed.
+
+The `URL fetching` setting now covers all three tools:
+
+- `Known links only` (the default): besides links from users' messages and web search results, the feed URLs
+  `find_feeds` returns and the item links `read_feed` returns become trusted sources. Only those exact URLs count, as
+  with search results; the model still cannot compose its own. The memory of tool-returned URLs per chat and topic grew
+  from 64 to 256 entries to make room for feed item links. Item links come from the feed's publisher, so a feed can
+  put chosen links in front of the model the same way a search result can; if that is not acceptable, set the policy
+  to `Off`.
+- `Any URL`: no restriction beyond the network checks.
+- `Off`: hides `read_feed` and `find_feeds` together with `fetch_url_content`, and calls to them are rejected.
+
+The article path is unchanged and still accepts HTML only. The change adds the Go dependency `github.com/mmcdole/gofeed`
+(with `github.com/mmcdole/goxpp/v2`) and raises `golang.org/x/net` and `golang.org/x/text` to the versions it requires.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

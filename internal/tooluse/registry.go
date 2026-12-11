@@ -45,27 +45,30 @@ const (
 	defaultToolResultCharBudget = 1800
 
 	fetchURLContentResultCharBudget = 3500
-	searchHistoryResultCharBudget   = 6000
-	messageThreadResultCharBudget   = 2600
-	sendPollResultCharBudget        = 1200
-	sendQuizResultCharBudget        = 1200
-	sendDiceResultCharBudget        = 800
-	reminderResultCharBudget        = 1400
-	currentTimeResultCharBudget     = 600
-	recentLinksResultCharBudget     = 1600
-	datetimeMathResultCharBudget    = 1200
-	datetimeFormatResultCharBudget  = 700
-	listImagesResultCharBudget      = 1600
-	analyzeImageResultCharBudget    = 2600
-	setReactionResultCharBudget     = 600
-	calculateResultCharBudget       = 600
-	convertUnitsResultCharBudget    = 700
-	randomChoiceResultCharBudget    = 3000
-	messageContextResultCharBudget  = 5000
-	generateChartResultCharBudget   = 800
-	generateImageResultCharBudget   = 900
-	listStickersResultCharBudget    = 2400
-	sendStickerResultCharBudget     = 600
+	// Ten items at the summary cap (300 runes) take about 5000 characters.
+	readFeedResultCharBudget       = 6000
+	findFeedsResultCharBudget      = 3000
+	searchHistoryResultCharBudget  = 6000
+	messageThreadResultCharBudget  = 2600
+	sendPollResultCharBudget       = 1200
+	sendQuizResultCharBudget       = 1200
+	sendDiceResultCharBudget       = 800
+	reminderResultCharBudget       = 1400
+	currentTimeResultCharBudget    = 600
+	recentLinksResultCharBudget    = 1600
+	datetimeMathResultCharBudget   = 1200
+	datetimeFormatResultCharBudget = 700
+	listImagesResultCharBudget     = 1600
+	analyzeImageResultCharBudget   = 2600
+	setReactionResultCharBudget    = 600
+	calculateResultCharBudget      = 600
+	convertUnitsResultCharBudget   = 700
+	randomChoiceResultCharBudget   = 3000
+	messageContextResultCharBudget = 5000
+	generateChartResultCharBudget  = 800
+	generateImageResultCharBudget  = 900
+	listStickersResultCharBudget   = 2400
+	sendStickerResultCharBudget    = 600
 )
 
 // ToolResult is the value a Handler returns to the runtime. It is exported

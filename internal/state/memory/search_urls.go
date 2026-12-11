@@ -6,12 +6,14 @@ import (
 	"telegram-ollama-reply-bot/internal/state"
 )
 
-// maxSearchURLsPerStream bounds the search result URLs kept per conversation.
-// One search returns a handful, so this covers many recent searches.
-const maxSearchURLsPerStream = 64
+// maxSearchURLsPerStream bounds the tool-returned URLs kept per conversation.
+// One web search returns a handful, but a feed tool call can return up to
+// thirty item links, so the bound covers several of those plus recent
+// searches.
+const maxSearchURLsPerStream = 256
 
-// RememberSearchURLs records web search result URLs next to a conversation.
-// See the ConversationStore interface for the contract.
+// RememberSearchURLs records URLs returned by web search and feed tools next
+// to a conversation. See the ConversationStore interface for the contract.
 func (s *ConversationStore) RememberSearchURLs(scope state.ConversationScope, urls []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -48,7 +50,7 @@ func (s *ConversationStore) RememberSearchURLs(scope state.ConversationScope, ur
 	s.budget.Set("conversation", s.totalBytes)
 }
 
-// SearchURLs returns the remembered search result URLs, oldest first.
+// SearchURLs returns the remembered tool-returned URLs, oldest first.
 func (s *ConversationStore) SearchURLs(scope state.ConversationScope) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

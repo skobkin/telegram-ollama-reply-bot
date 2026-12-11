@@ -251,6 +251,7 @@ type Runtime struct {
 	llm            llmService
 	history        state.ConversationStore
 	extractor      extractor.Extractor
+	feeds          FeedFetcher // nil until AttachFeedFetcher
 	searchSource   search.Source
 	actions        TelegramActionSender
 	imageAnalyzer  ImageAnalyzer
@@ -846,6 +847,14 @@ func buildToolPolicy(definitions []Definition, fetchPolicy adminconfig.URLFetchP
 			guidance += " " + knownOnlyFetchRule
 		}
 		sections = append(sections, guidance)
+	}
+	switch canRead, canFind := advertised(readFeedToolName), advertised(findFeedsToolName); {
+	case canRead && canFind:
+		sections = append(sections, "To follow a blog, news source or release feed, call read_feed with the feed's own URL (newest items first; since limits it to newer ones). Call find_feeds with a page's address to get the feed URL.")
+	case canRead:
+		sections = append(sections, "To follow a blog, news source or release feed, call read_feed with the feed's own URL (newest items first; since limits it to newer ones).")
+	case canFind:
+		sections = append(sections, "To find the feed of a site, call find_feeds with a page's address.")
 	}
 	if advertised(sendStickerToolName) {
 		sections = append(sections, "To send a sticker, call send_sticker. Never write a description or a bracketed placeholder in your text as if it sent a sticker: that sends nothing. You may still describe a sticker when asked to.")

@@ -1,5 +1,5 @@
 // Package fetch provides the shared, SSRF-hardened HTTP fetcher used to
-// download web content for article extraction. It is the single place where
+// download web content for article extraction and the feed tools. It is the single place where
 // user-supplied URLs are turned into fetched pages: URL validation, network
 // policy (deny-by-default IP ranges and operator deny lists), redirect
 // handling, response size limits, and character-set decoding all live here so
@@ -24,6 +24,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,10 @@ var (
 	// ErrRedirectLimit is returned when a fetch exceeds the configured
 	// redirect budget; the fetch fails, the last response is not returned.
 	ErrRedirectLimit = errors.New("too many redirects")
+	// ErrNotFeed is returned by FetchFeed when the response is not a feed
+	// document: an HTML page, another media type, or a plain-text or untyped
+	// body that does not start like XML or JSON.
+	ErrNotFeed = errors.New("response is not a feed")
 )
 
 // Options configures a Fetcher's fixed policy. DenyCIDRs entries must parse
@@ -110,16 +115,22 @@ func limitsFromRequest(req *http.Request) Limits {
 	return Limits{}.withDefaults()
 }
 
-// Page is the result of a successful fetch: the UTF-8 decoded document plus
-// the context needed to interpret it.
+// Page is the result of a successful fetch: the document plus the context
+// needed to interpret it.
 type Page struct {
 	// URL is the final URL after following redirects; relative links and
 	// metadata on the page resolve against it.
 	URL string
 	// ContentType is the raw Content-Type header of the final response.
 	ContentType string
-	// Body is the (size-capped) document, decoded to UTF-8.
+	// Body is the (size-capped) document. An HTML page is decoded to UTF-8;
+	// a feed (IsFeed) is returned as received so the feed parser can honor
+	// the encoding declared in its own prolog.
 	Body []byte
+	// IsFeed reports that Body is a feed document. It is always false for
+	// Fetch, always true for FetchFeed, and tells the two apart for
+	// FetchPageOrFeed.
+	IsFeed bool
 }
 
 // ipResolver is the DNS boundary the fetcher depends on; *net.Resolver
@@ -215,11 +226,56 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 	return f, nil
 }
 
-// Fetch downloads rawURL once within limits and returns the decoded page.
-// Errors are sanitized sentinels (ErrUnsupported, ErrBlocked,
-// ErrBodyTooLarge, ErrRedirectLimit) or context errors; network detail stays
-// in the logs.
+// contentKind is what one fetch accepts as a response. It is a per-call
+// argument, not Fetcher state: one Fetcher serves article extraction and the
+// feed tools at the same time.
+type contentKind int
+
+const (
+	// kindArticle accepts HTML only. It is the extraction path and must stay
+	// that strict.
+	kindArticle contentKind = iota
+	// kindFeed accepts feed documents only.
+	kindFeed
+	// kindPageOrFeed accepts HTML (feed discovery) and feed documents.
+	kindPageOrFeed
+)
+
+const (
+	acceptArticle = "text/html, application/xhtml+xml"
+	acceptFeed    = "application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, text/xml;q=0.9, application/json;q=0.8, */*;q=0.1"
+	// Pages come first: discovery wants the HTML, and a feed is the answer
+	// only when the URL itself is one.
+	acceptPageOrFeed = "text/html, application/xhtml+xml, application/rss+xml;q=0.9, application/atom+xml;q=0.9, application/feed+json;q=0.9, application/xml;q=0.8, text/xml;q=0.8, */*;q=0.1"
+)
+
+// Fetch downloads rawURL once within limits and returns the decoded HTML
+// page. Anything but HTML is rejected with ErrUnsupported. Errors are
+// sanitized sentinels (ErrUnsupported, ErrBlocked, ErrBodyTooLarge,
+// ErrRedirectLimit) or context errors; network detail stays in the logs.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string, limits Limits) (*Page, error) {
+	return f.fetch(ctx, rawURL, limits, kindArticle)
+}
+
+// FetchFeed downloads rawURL once and returns it as a feed document: the
+// capped bytes as received, not transcoded. Feed media types are accepted
+// (RSS, Atom, RDF, JSON Feed, generic XML and JSON). Servers often mislabel
+// feeds as text/plain or application/octet-stream, so those and a missing
+// type are accepted when the body starts like XML or JSON rather than HTML.
+// Any other response, HTML included, fails with ErrNotFeed. The network
+// policy, redirect checks, timeout and body limit are those of Fetch.
+func (f *Fetcher) FetchFeed(ctx context.Context, rawURL string, limits Limits) (*Page, error) {
+	return f.fetch(ctx, rawURL, limits, kindFeed)
+}
+
+// FetchPageOrFeed is FetchFeed's counterpart for feed discovery: an HTML
+// page comes back decoded to UTF-8 (IsFeed false) and a feed document as
+// received (IsFeed true). Other responses fail with ErrUnsupported.
+func (f *Fetcher) FetchPageOrFeed(ctx context.Context, rawURL string, limits Limits) (*Page, error) {
+	return f.fetch(ctx, rawURL, limits, kindPageOrFeed)
+}
+
+func (f *Fetcher) fetch(ctx context.Context, rawURL string, limits Limits, kind contentKind) (*Page, error) {
 	limits = limits.withDefaults()
 
 	parsed, err := validateURLShape(rawURL)
@@ -248,7 +304,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, limits Limits) (*Pag
 		return nil, fmt.Errorf("%w: malformed request url", ErrUnsupported)
 	}
 	req.Header.Set("User-Agent", limits.UserAgent)
-	req.Header.Set("Accept", "text/html, application/xhtml+xml")
+	req.Header.Set("Accept", acceptHeader(kind))
 
 	resp, err := f.client.Do(req)
 	if err != nil {
@@ -272,23 +328,33 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, limits Limits) (*Pag
 	}
 
 	contentType := resp.Header.Get("Content-Type")
-	if !isHTMLContentType(contentType) {
-		f.logger.Debug("unsupported content type", "host", host, "content_type", contentType)
-
-		return nil, fmt.Errorf("%w: response is not an html document", ErrUnsupported)
-	}
-
-	// Decode to UTF-8 first (label from headers or document sniffing), then
-	// cap the decoded size. The +1 probe distinguishes "exactly at the cap"
-	// from "over it".
-	decoded, err := charset.NewReader(resp.Body, contentType)
+	class := classifyContentType(contentType)
+	asFeed, err := f.acceptResponse(kind, class, host, contentType)
 	if err != nil {
-		f.logger.Debug("charset detection failed", "host", host, "error", err)
-
-		return nil, fmt.Errorf("fetch failed: charset decoding error")
+		return nil, err
 	}
 
-	body, err := readLimited(decoded, limits.MaxBodyBytes)
+	var body []byte
+	if asFeed {
+		body, err = readLimited(resp.Body, limits.MaxBodyBytes)
+		if err == nil && class == classAmbiguous && !looksLikeFeed(body) {
+			f.logger.Debug("untyped body is not a feed", "host", host, "content_type", contentType)
+
+			err = rejectResponse(kind)
+		}
+	} else {
+		// Decode to UTF-8 first (label from headers or document sniffing),
+		// then cap the decoded size. The +1 probe distinguishes "exactly at
+		// the cap" from "over it".
+		var decoded io.Reader
+		decoded, err = charset.NewReader(resp.Body, contentType)
+		if err != nil {
+			f.logger.Debug("charset detection failed", "host", host, "error", err)
+
+			return nil, fmt.Errorf("fetch failed: charset decoding error")
+		}
+		body, err = readLimited(decoded, limits.MaxBodyBytes)
+	}
 	if err != nil {
 		f.logger.Debug("body read failed", "host", host, "error", err)
 
@@ -301,7 +367,49 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, limits Limits) (*Pag
 		URL:         finalURL,
 		ContentType: contentType,
 		Body:        body,
+		IsFeed:      asFeed,
 	}, nil
+}
+
+func acceptHeader(kind contentKind) string {
+	switch kind {
+	case kindFeed:
+		return acceptFeed
+	case kindPageOrFeed:
+		return acceptPageOrFeed
+	default:
+		return acceptArticle
+	}
+}
+
+// rejectResponse is the error for a response the kind does not accept.
+func rejectResponse(kind contentKind) error {
+	if kind == kindFeed {
+		return ErrNotFeed
+	}
+
+	if kind == kindPageOrFeed {
+		return fmt.Errorf("%w: response is neither an html document nor a feed", ErrUnsupported)
+	}
+
+	return fmt.Errorf("%w: response is not an html document", ErrUnsupported)
+}
+
+// acceptResponse decides from the Content-Type whether the kind takes the
+// response and whether it is read as a feed (raw) or a page (decoded). An
+// ambiguous type is read as a feed candidate; the body is sniffed after the
+// read.
+func (f *Fetcher) acceptResponse(kind contentKind, class contentClass, host, contentType string) (asFeed bool, err error) {
+	switch {
+	case class == classHTML && kind != kindFeed:
+		return false, nil
+	case (class == classFeed || class == classAmbiguous) && kind != kindArticle:
+		return true, nil
+	}
+
+	f.logger.Debug("unsupported content type", "host", host, "content_type", contentType)
+
+	return false, rejectResponse(kind)
 }
 
 // validateURLShape is the pre-flight parse of the caller-supplied URL:
@@ -478,20 +586,59 @@ func sanitizeTransportError(err error) error {
 	return fmt.Errorf("fetch failed: %w", err)
 }
 
-// isHTMLContentType reports whether a Content-Type header value names an
-// HTML document type. A missing or malformed header is not HTML.
-func isHTMLContentType(contentType string) bool {
-	mediaType, _, err := mime.ParseMediaType(contentType)
+// contentClass sorts a response's media type for the content kinds.
+type contentClass int
+
+const (
+	classOther contentClass = iota
+	classHTML
+	classFeed
+	// classAmbiguous covers the types servers commonly mislabel feeds with
+	// (text/plain, application/octet-stream) and a missing or malformed
+	// header: usable only after the body is sniffed.
+	classAmbiguous
+)
+
+// mediaType returns the lowercased media type of a Content-Type header value,
+// or "" when it is missing or malformed.
+func mediaType(contentType string) string {
+	parsed, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		mediaType = strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+		return strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
 	}
 
-	switch mediaType {
+	return parsed
+}
+
+func classifyContentType(contentType string) contentClass {
+	switch mediaType(contentType) {
 	case "text/html", "application/xhtml+xml":
-		return true
+		return classHTML
+	case "application/rss+xml", "application/atom+xml", "application/rdf+xml",
+		"application/feed+json", "application/json", "application/xml", "text/xml":
+		return classFeed
+	case "text/plain", "application/octet-stream", "binary/octet-stream", "":
+		return classAmbiguous
 	default:
+		return classOther
+	}
+}
+
+// looksLikeFeed reports whether an untyped body starts like an XML or JSON
+// document and not like an HTML page. It gates only the mislabeled-type
+// case; the feed parser makes the real decision.
+func looksLikeFeed(body []byte) bool {
+	head := bytes.TrimLeft(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), " \t\r\n")
+	if len(head) == 0 || (head[0] != '<' && head[0] != '{') {
 		return false
 	}
+
+	if len(head) > 15 {
+		head = head[:15]
+	}
+	lower := bytes.ToLower(head)
+
+	return !bytes.HasPrefix(lower, []byte("<!doctype html")) && !bytes.HasPrefix(lower, []byte("<html"))
 }
 
 // normalizeHostPort renders a proxy URL as the host:port the transport will

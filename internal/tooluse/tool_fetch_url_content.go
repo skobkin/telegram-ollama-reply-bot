@@ -15,7 +15,7 @@ import (
 
 // knownOnlyFetchRule is the one wording of the known_only restriction, shared
 // by the tool description and the tool policy.
-const knownOnlyFetchRule = "Only links that users posted in this chat and URLs returned by a web search can be opened: pass the URL exactly as it appears there, and never compose, guess or edit one."
+const knownOnlyFetchRule = "Only links that users posted in this chat and URLs returned by a web search or a feed tool (find_feeds, read_feed) can be opened: pass the URL exactly as it appears there, and never compose, guess or edit one."
 
 const knownOnlyFetchDescription = "Open an HTTP or HTTPS URL and read its title and main text. " + knownOnlyFetchRule +
 	" Use it whenever such a link matters to the conversation or a search excerpt is not enough. Do not guess what a page says from its URL."
@@ -99,13 +99,13 @@ func (r *Runtime) permittedFetchURL(callCtx CallContext, raw string) (string, er
 	}
 
 	return "", NewToolError("url_not_permitted", ErrorPermanent,
-		"This URL may not be opened: it was not posted by a user in this chat and no web search returned it.",
+		"This URL may not be opened: it was not posted by a user in this chat and no web search or feed tool returned it.",
 		false, fetchRefusalHint(callCtx))
 }
 
 // fetchRefusalHint names only tools the model can call in this turn.
 func fetchRefusalHint(callCtx CallContext) string {
-	hint := "Use a URL exactly as a user posted it or as a web search returned it; do not compose or edit URLs."
+	hint := "Use a URL exactly as a user posted it or as a web search or feed tool returned it; do not compose or edit URLs."
 	if callCtx.run == nil {
 		return hint
 	}
