@@ -260,12 +260,14 @@ func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (map[st
 
 	listed, err := s.backend.ListModels(ctx)
 	if err != nil {
-		// Model-check failures of an image connection are sanitized before
-		// the log and Sentry: raw transport errors carry the endpoint URL,
-		// which can hold credentials on the image-only connection. The
-		// cause is discarded; other features keep their diagnostics.
+		// Model-check failures of the image-only connection are sanitized
+		// before the log and Sentry: raw transport errors carry the endpoint
+		// URL, which can hold credentials there. The cause is discarded. A
+		// check that also covers chat or summarize runs on the main
+		// connection and keeps its diagnostics, even when image recognition
+		// shares that connection: without them a failed boot names no cause.
 		logErr := err
-		if slices.Contains(features, FeatureImageRecognition) {
+		if onlyImageRecognition(features) {
 			logErr = safeerr.WrapTransport(ErrLlmBackendRequestFailed, err)
 		}
 
@@ -293,6 +295,14 @@ func (s *Service) HasModelsFor(ctx context.Context, features ...Feature) (map[st
 	}
 
 	return result, nil
+}
+
+// onlyImageRecognition reports whether a model check covers nothing but
+// image recognition: the check of the dedicated image connection.
+func onlyImageRecognition(features []Feature) bool {
+	return len(features) > 0 && !slices.ContainsFunc(features, func(feature Feature) bool {
+		return feature != FeatureImageRecognition
+	})
 }
 
 // ListModels returns the backend's served model list with its capability

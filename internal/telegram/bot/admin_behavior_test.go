@@ -104,6 +104,28 @@ func TestShouldProcessChatMessageDisabledByDefault(t *testing.T) {
 	}
 }
 
+// TestResolveChatConfigWithoutAdminUsesDefaultRuntime pins the limits of a
+// bot wired without an admin service: the same defaults runtimeSettings
+// returns, not zero values (no processing deadline, one tool round).
+func TestResolveChatConfigWithoutAdminUsesDefaultRuntime(t *testing.T) {
+	t.Parallel()
+
+	b := &Bot{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	resolved, ok := b.resolveChatConfig(context.Background(), tg.Message{Chat: tg.Chat{ID: 100}})
+	if !ok {
+		t.Fatalf("expected chat config to resolve without an admin service")
+	}
+
+	want := b.runtimeSettings(context.Background())
+	if resolved.Runtime.ProcessingTimeout != want.ProcessingTimeout || resolved.Runtime.ProcessingTimeout <= 0 {
+		t.Fatalf("processing timeout: want the default %v, got %v", want.ProcessingTimeout, resolved.Runtime.ProcessingTimeout)
+	}
+	if resolved.Runtime.ToolLoopMaxIterations != want.ToolLoopMaxIterations {
+		t.Fatalf("tool rounds: want the default %d, got %d", want.ToolLoopMaxIterations, resolved.Runtime.ToolLoopMaxIterations)
+	}
+}
+
 func TestAdminControlsDisabledTextIncludesUserID(t *testing.T) {
 	t.Parallel()
 

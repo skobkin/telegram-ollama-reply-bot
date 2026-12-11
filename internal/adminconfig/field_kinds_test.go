@@ -71,7 +71,12 @@ func TestParseAndValidateByteSize(t *testing.T) {
 			t.Fatalf("raw %q: want %q, got %q err %v", raw, want, got, err)
 		}
 	}
-	for _, raw := range []string{"", "big", "1.5MiB", "63KiB", "33MiB", "-1", "2 MB"} {
+	// The last two overflow int64 once multiplied and would wrap around to
+	// 2 MiB and 2 KiB: the first of them is inside the range.
+	for _, raw := range []string{
+		"", "big", "1.5MiB", "63KiB", "33MiB", "-1", "2 MB",
+		"17592186044418 MiB", "18014398509481986KiB",
+	} {
 		if _, err := spec.ParseAndValidate(raw); err == nil {
 			t.Fatalf("raw %q: expected rejection", raw)
 		}

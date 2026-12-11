@@ -451,13 +451,15 @@ func (b *Bot) runtimeSettings(ctx context.Context) adminconfig.RuntimeSettings {
 }
 
 // resolveChatConfig resolves the per-chat configuration for a message.
-// Without an admin service the zero configuration is returned with ok=true:
-// callers treat the message as processable, matching deployments that run
-// without operator-managed settings. Resolution failures skip the message
-// (ok=false) — the same fail-closed semantics as before the split.
+// Without an admin service an unconfigured chat with the default runtime
+// settings is returned with ok=true: callers treat the message as
+// processable, matching deployments that run without operator-managed
+// settings, and the limits match runtimeSettings instead of being zero (no
+// processing deadline, a single tool round). Resolution failures skip the
+// message (ok=false) — the same fail-closed semantics as before the split.
 func (b *Bot) resolveChatConfig(ctx context.Context, message t.Message) (adminconfig.ResolvedChatConfig, bool) {
 	if b.admin == nil {
-		return adminconfig.ResolvedChatConfig{}, true
+		return adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}, true
 	}
 
 	resolved, err := b.admin.ResolveChatConfig(ctx, message.Chat.ID)

@@ -2,6 +2,7 @@ package adminconfig
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +54,9 @@ func (spec FieldSpec) parseByteSize(raw string) (string, error) {
 		}
 	}
 	number, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || number < 0 {
+	// A count that overflows once multiplied would wrap around to a small
+	// number and could pass the range check as a value nobody typed.
+	if err != nil || number < 0 || number > math.MaxInt64/multiplier {
 		return "", fmt.Errorf("field %s: %q is not a size such as 65536, 96 KiB or 2 MiB", spec.Name, raw)
 	}
 	value := number * multiplier

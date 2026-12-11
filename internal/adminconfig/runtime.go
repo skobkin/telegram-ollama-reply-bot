@@ -388,7 +388,7 @@ var runtimeFields = []runtimeField{
 	}, func(s *RuntimeSettings) *time.Duration { return &s.FetchTimeout }),
 	byteSizeField(FieldSpec{
 		Name: "fetch_max_body_bytes", Label: "Fetch size limit",
-		Help: "Downloaded pages larger than this are cut off.",
+		Help: "Pages larger than this are rejected: the fetch fails instead of returning a part of the page.",
 		Min:  64 * kib, Max: 32 * mib, Default: "2097152", Presets: []string{"1048576", "2097152", "8388608"},
 	}, func(s *RuntimeSettings) *int64 { return &s.FetchMaxBodyBytes }),
 	intField(FieldSpec{

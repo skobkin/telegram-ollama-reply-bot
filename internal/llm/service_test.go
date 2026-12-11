@@ -432,6 +432,23 @@ func TestServiceHasModelsForSanitizesImageListErrors(t *testing.T) {
 			t.Fatalf("chat model-check logging must stay unchanged, got %q", logBuf.String())
 		}
 	})
+
+	// The default deployment: image recognition shares the main connection,
+	// so one check covers all three features. A failed list must still name
+	// its cause, or a boot that stops here cannot be diagnosed.
+	t.Run("shared connection keeps raw diagnostics", func(t *testing.T) {
+		t.Parallel()
+
+		logger, logBuf := captureLogger()
+		_, err := newService(logger).HasModelsFor(context.Background(), FeatureChat, FeatureSummarize, FeatureImageRecognition)
+
+		if err == nil {
+			t.Fatalf("expected check to fail on list error")
+		}
+		if !strings.Contains(logBuf.String(), "boom") || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("shared-connection model check must keep its cause, got %q / %v", logBuf.String(), err)
+		}
+	})
 }
 
 // assertLLMErrorChainClean recursively walks the error chain (single and
