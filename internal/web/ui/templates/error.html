@@ -1,0 +1,8 @@
+{{define "title"}}{{.Data.Heading}}{{end}}
+{{define "content"}}
+<section class="card narrow">
+  <h1>{{.Data.Heading}}</h1>
+  <p>{{.Data.Message}}</p>
+  <p><a href="{{if .Admin}}/status{{else}}/auth/login{{end}}">{{if .Admin}}Back to Status{{else}}Back to sign in{{end}}</a></p>
+</section>
+{{end}}

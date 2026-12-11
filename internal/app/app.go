@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"slices"
 
@@ -39,6 +40,7 @@ import (
 	"telegram-ollama-reply-bot/internal/telegram/transport"
 	"telegram-ollama-reply-bot/internal/tooluse"
 	"telegram-ollama-reply-bot/internal/vision"
+	"telegram-ollama-reply-bot/internal/web"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -319,6 +321,8 @@ func Run(ctx context.Context) (runErr error) {
 	//
 	// REBASE(#231): the history daemon's `paused` state is reported through
 	// httpHealth once #231 lands.
+	startedAt := time.Now()
+
 	var (
 		httpServer *httpserver.Server
 		httpHealth *httpserver.Health
@@ -755,6 +759,30 @@ func Run(ctx context.Context) (runErr error) {
 	// model only narrow a configured backend.
 	adminDeployment.HideImageGeneration = imageGenerator == nil
 	controllerOpts = append(controllerOpts, core.WithDeployment(adminDeployment))
+	// The web admin UI shares the settings catalogue and the deployment with
+	// the Telegram menu. It is built here, where an early return is still
+	// clean (no worker has started), and mounted just before the bot runs.
+	// Config validation guarantees the listener exists when it is enabled.
+	var webHandler http.Handler
+	if cfg.Web.Enabled && httpServer != nil {
+		webHandler, err = newWebHandler(cfg.Web, botUser.ID, web.Deps{
+			Admin:      adminService,
+			AdminIDs:   cfg.Bot.AdminIDs,
+			Deployment: adminDeployment,
+			Stats:      statsCollector,
+			BuildInfo:  web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
+			StartedAt:  startedAt,
+			UnreadEnv:  config.UnreadEnvVars(os.Environ()),
+			Logger:     logManager.Logger("web"),
+		})
+		if err != nil {
+			logger.Error("failed to initialize web admin UI", "error", err)
+			sentry.CaptureException(err)
+
+			return err
+		}
+	}
+
 	adminUIManager := core.NewManager(nil)
 	adminUIController := core.NewController(adminUIManager, adminService, cfg.Bot.AdminIDs, statsCollector, controllerOpts...)
 	adminAdapter := adminui.NewAdapter(
@@ -814,6 +842,15 @@ func Run(ctx context.Context) (runErr error) {
 	stopMenuRecreate := adminAdapter.StartWatching(ctx, dispatcher)
 
 	go pollingHealth.Monitor(ctx, pollingMonitorInterval)
+
+	// Only mounting is left for here: the handler was built (the fallible
+	// part) before any worker started, and the UI is reachable only from
+	// this point, after the final early return. The listener stops after the
+	// stores close, so nothing it serves may exist earlier.
+	if webHandler != nil {
+		httpServer.Mount(webHandler)
+		logger.Info("web admin UI enabled", "public_url", cfg.Web.PublicURL)
+	}
 
 	if httpHealth != nil {
 		httpHealth.SetReady()

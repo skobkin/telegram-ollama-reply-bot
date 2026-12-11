@@ -1,0 +1,10 @@
+{{define "title"}}Sign in{{end}}
+{{define "content"}}
+<section class="card narrow">
+  <h1>Sign in</h1>
+  <p>Only the bot's administrators can sign in. You will confirm your Telegram account on Telegram's own page.</p>
+  <form method="post" action="/auth/login">
+    <button type="submit" class="button-primary">Sign in with Telegram</button>
+  </form>
+</section>
+{{end}}
