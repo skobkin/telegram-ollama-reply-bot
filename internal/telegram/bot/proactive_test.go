@@ -172,11 +172,14 @@ type fakeDecisionClient struct {
 	answers  map[string]systemone.Answer
 	err      error
 	gate     <-chan struct{}
+	// ctxErrs records each request context's error at call time.
+	ctxErrs []error
 }
 
 func (f *fakeDecisionClient) Evaluate(ctx context.Context, req systemone.Request) (map[string]systemone.Answer, error) {
 	f.mu.Lock()
 	f.requests = append(f.requests, req)
+	f.ctxErrs = append(f.ctxErrs, ctx.Err())
 	answer, err, gate := f.answers, f.err, f.gate
 	f.mu.Unlock()
 
@@ -207,12 +210,17 @@ type countingSettingsStore struct {
 	globalReads atomic.Int32
 	chatReads   atomic.Int32
 	policy      adminconfig.AccessPolicy
+	// onRead, when set, sees the context of each access and settings read.
+	onRead func(ctx context.Context)
 }
 
 // GetAccessPolicy isolates the proactive tests from the access layer by
 // default: the gate must pass every chat so the eligibility matrix is what
 // is observed.
-func (s *countingSettingsStore) GetAccessPolicy(context.Context) (adminconfig.AccessPolicy, error) {
+func (s *countingSettingsStore) GetAccessPolicy(ctx context.Context) (adminconfig.AccessPolicy, error) {
+	if s.onRead != nil {
+		s.onRead(ctx)
+	}
 	if s.policy == "" {
 		return adminconfig.AccessPolicyAllowAll, nil
 	}
@@ -222,6 +230,9 @@ func (s *countingSettingsStore) GetAccessPolicy(context.Context) (adminconfig.Ac
 
 func (s *countingSettingsStore) GetGlobalSettings(ctx context.Context) (adminconfig.GlobalSettings, error) {
 	s.globalReads.Add(1)
+	if s.onRead != nil {
+		s.onRead(ctx)
+	}
 
 	return s.adminStoreStub.GetGlobalSettings(ctx)
 }
@@ -1643,6 +1654,57 @@ func TestProactiveQueuedTaskHonorsAccessRevocation(t *testing.T) {
 	}
 	if requests := p.apiRequests(); len(requests) != 0 {
 		t.Fatalf("revoked chat must make no Telegram calls, got %v", requests)
+	}
+}
+
+// TestProactivePreflightReadsHaveADeadline pins the preflight bound: the
+// access check and the settings read run before the processing deadline
+// exists (its length comes from those settings), so they get a fixed short
+// deadline of their own. A stalled read must not hold the chat's proactive
+// slot forever. The processing deadline that follows does not inherit it.
+func TestProactivePreflightReadsHaveADeadline(t *testing.T) {
+	p := newProactiveTestBot(t, func(s *adminStoreStub) {
+		s.DefaultInteractivityMode = adminconfig.InteractivityMentionsReplies
+		s.DefaultInteractionProfile = adminconfig.ProfileTalkLow
+		s.SystemOneModel = "decision-model"
+	})
+	var (
+		mu       sync.Mutex
+		reads    int
+		unbound  int
+		tooLong  int
+		deadline = time.Now().Add(participationPreflightTimeout)
+	)
+	p.store.onRead = func(ctx context.Context) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		got, ok := ctx.Deadline()
+		switch {
+		case !ok:
+			unbound++
+		case got.After(deadline.Add(time.Second)):
+			tooLong++
+		}
+	}
+	client := &fakeDecisionClient{answers: decisionAnswers(0.0, 1.0, 1.0)}
+	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
+	t.Cleanup(stop)
+
+	p.bot.evaluateParticipation(context.Background(), *proactiveGroupUpdate("chatter").Message, 0)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if reads == 0 {
+		t.Fatal("the preflight must read the access policy and settings")
+	}
+	if unbound != 0 || tooLong != 0 {
+		t.Fatalf("%d of %d preflight reads had no deadline, %d one longer than the preflight bound", unbound, reads, tooLong)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.ctxErrs) != 1 || client.ctxErrs[0] != nil {
+		t.Fatalf("the decision must run on a live context after the preflight, got %v", client.ctxErrs)
 	}
 }
 

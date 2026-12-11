@@ -173,6 +173,13 @@ func (b *Bot) evaluateProactiveParticipation(_ context.Context, message t.Messag
 	}
 }
 
+// participationPreflightTimeout bounds the reads before a proactive
+// operation's processing deadline exists: the access check and the settings
+// snapshot that gives that deadline its length. They are local store reads,
+// so the bound only matters when the store stalls; it then releases the
+// chat's proactive slot instead of holding it.
+const participationPreflightTimeout = 10 * time.Second
+
 // evaluateParticipation decides whether and how the bot participates
 // proactively in response to one non-explicit message, then runs the
 // matching proactive turn. All failures are silent by design: a failed
@@ -188,8 +195,11 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// queued behind the chat slot while the operator removes the chat from
 	// the allowed set, and hard access restrictions stay effective at
 	// execution time. Same decision point, same arguments as the middleware
-	// gate.
-	allowed, err := b.admin.ShouldAllowChat(ctx, message.Chat.ID, b.isAdminDM(&message))
+	// gate. The preflight reads get their own short deadline: the processing
+	// deadline comes from the snapshot they read.
+	preflightCtx, cancelPreflight := context.WithTimeout(ctx, participationPreflightTimeout)
+	defer cancelPreflight()
+	allowed, err := b.admin.ShouldAllowChat(preflightCtx, message.Chat.ID, b.isAdminDM(&message))
 	if err != nil {
 		logger.Warn("proactive participation skipped", "reason", "chat access check failed")
 		b.stats.RecordPreflight(statistics.PreflightObservation{Epoch: epoch, ChatID: message.Chat.ID, Kind: statistics.PreflightAccessDenied})
@@ -207,7 +217,8 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// acquisition. The decision and its resulting action share it — the
 	// engine cannot evaluate one model pair while the action executes with
 	// another.
-	resolved, ok := b.resolveChatConfig(ctx, message)
+	resolved, ok := b.resolveChatConfig(preflightCtx, message)
+	cancelPreflight()
 	if !ok {
 		// Content-free class only: no chat identifier — proactive failure
 		// diagnostics must not link decisions to conversations.
