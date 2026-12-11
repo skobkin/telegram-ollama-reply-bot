@@ -16,6 +16,8 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/state"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // stubFeedFetcher serves canned responses by URL and records every request,
@@ -185,6 +187,26 @@ func TestReadFeedListsItemsNewestFirst(t *testing.T) {
 	}
 	if !slices.Equal(f.feeds.calls, []string{"feed " + feedURL}) {
 		t.Fatalf("fetch calls = %v", f.feeds.calls)
+	}
+}
+
+// The HTTP charset is the only hint for a feed whose document declares none.
+func TestReadFeedDecodesTheHeaderCharset(t *testing.T) {
+	f := newFeedFixture()
+	body, err := charmap.Windows1251.NewEncoder().String(`<rss version="2.0"><channel><title>Новости</title>` +
+		`<item><title>Привет</title><link>https://blog.example/1</link></item></channel></rss>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.feeds.pages[feedURL] = &fetch.Page{URL: feedURL, ContentType: "application/rss+xml; charset=windows-1251", Body: []byte(body), IsFeed: true}
+
+	result, err := f.readFeed(f.call(adminconfig.URLFetchUnrestricted, state.ConversationScope{}), map[string]any{"url": feedURL})
+	if err != nil {
+		t.Fatalf("readFeed: %v", err)
+	}
+	data := decoded(t, result)
+	if data["feed_title"] != "Новости" || !slices.Equal(itemField(t, data, "title"), []string{"Привет"}) {
+		t.Fatalf("data = %v", data)
 	}
 }
 

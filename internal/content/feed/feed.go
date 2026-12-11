@@ -54,11 +54,17 @@ type Options struct {
 	MaxTitleRunes int
 	// MaxSummaryRunes caps entry summaries. Zero means no cap.
 	MaxSummaryRunes int
+	// ContentType is the HTTP Content-Type of the document, if known. A charset
+	// it names is applied to documents that do not declare one themselves
+	// (JSON, or XML without an encoding in its declaration); a declaration in
+	// the document wins.
+	ContentType string
 }
 
-// Parse reads a feed document (any encoding the document declares) and
-// returns its entries newest first.
+// Parse reads a feed document (any encoding the document declares, else the
+// charset of opts.ContentType) and returns its entries newest first.
 func Parse(body []byte, opts Options) (*Feed, error) {
+	body = decodeDeclaredCharset(body, opts.ContentType)
 	parsed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
 	if err != nil || parsed == nil {
 		return nil, ErrNotAFeed

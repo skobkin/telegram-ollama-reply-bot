@@ -197,5 +197,6 @@ func feedOptions(page *fetch.Page) feed.Options {
 		BaseURL:         page.URL,
 		MaxTitleRunes:   feedTitleRuneLimit,
 		MaxSummaryRunes: feedSummaryRuneLimit,
+		ContentType:     page.ContentType,
 	}
 }
