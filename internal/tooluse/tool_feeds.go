@@ -6,7 +6,6 @@ import (
 	"errors"
 	"regexp"
 	"time"
-	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/extractor"
@@ -163,20 +162,26 @@ func (r *Runtime) feedToolUnavailable() error {
 	return nil
 }
 
-// fitToBudget renders the result with as many leading items as fit the
-// budget (counted like the serializer does: runes of the encoded result),
-// dropping whole trailing items instead of cutting text. It returns the
-// rendered result and how many items it kept.
-func fitToBudget(total, budget int, render func(keep int) toolResult) (toolResult, int) {
+// fitToBudget renders the result with as many leading entries of
+// data.<listKey> as fit the budget, dropping whole trailing entries instead of
+// cutting text. Each candidate is measured as the generic serializer will see
+// it, Truncated and Reductions included, and is accepted only when the
+// serializer would deliver it unchanged: the caller remembers the URLs of the
+// entries kept, so none of them may be removed after this. It returns the
+// rendered result and how many entries it kept. Only when not even zero
+// entries fit does the serializer reduce the result further, and then no
+// entry URL is left to remember.
+func fitToBudget(total, budget int, listKey string, render func(keep int) toolResult) (toolResult, int) {
 	for keep := total; ; keep-- {
 		result := render(keep)
-		encoded, err := json.Marshal(result)
-		if err != nil || utf8.RuneCount(encoded) <= budget || keep == 0 {
-			result.Truncated = keep < total
-			if keep < total {
-				result.Reductions = map[string]int{"data.items": total - keep}
-			}
-
+		if keep < total {
+			result.Truncated = true
+			result.Reductions = map[string]int{"data." + listKey: total - keep}
+		}
+		if keep == 0 {
+			return result, keep
+		}
+		if _, preparation := prepareResult(result, budget); preparation == ResultPreparationComplete {
 			return result, keep
 		}
 	}

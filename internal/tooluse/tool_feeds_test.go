@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/support/toolbudget"
 
 	"golang.org/x/text/encoding/charmap"
 )
@@ -669,5 +671,170 @@ func TestFeedToolsLogOnlyTheHostAtInfo(t *testing.T) {
 		if strings.Contains(logs, leaked) {
 			t.Fatalf("log leaks %q:\n%s", leaked, logs)
 		}
+	}
+}
+
+// shownURLs decodes the text the model receives for a feed tool result and
+// returns the URL field of every entry in data.<listKey>.
+func shownURLs(t *testing.T, prepared, listKey, urlField string) []string {
+	t.Helper()
+
+	var wire struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(prepared), &wire); err != nil {
+		t.Fatalf("decode %s: %v", prepared, err)
+	}
+	var entries []map[string]any
+	if raw := wire.Data[listKey]; raw != nil {
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	urls := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if u, _ := entry[urlField].(string); u != "" {
+			urls = append(urls, u)
+		}
+	}
+
+	return urls
+}
+
+// Every budget from "nothing fits" to "everything fits" is tried, so the
+// boundaries where the entries alone fit but the truncation metadata pushes
+// the result over are covered. The fitted result must reach the model
+// unchanged, keep as many entries as fit with their metadata, and name the
+// list it shortened.
+func TestFitToBudgetCountsTheTruncationMetadata(t *testing.T) {
+	type entry struct {
+		URL   string `json:"url"`
+		Title string `json:"title"`
+	}
+	entries := make([]entry, 12)
+	for i := range entries {
+		entries[i] = entry{URL: fmt.Sprintf("https://site.example/%d/%s", i, strings.Repeat("p", 20+i*7)), Title: strings.Repeat("т", 30+i)}
+	}
+
+	for _, listKey := range []string{"items", "feeds"} {
+		render := func(keep int) toolResult {
+			return toolResult{Status: "ok", Summary: "Feed entries", Data: map[string]any{"count": keep, listKey: entries[:keep]}}
+		}
+		withMetadata := func(keep int) int {
+			result := render(keep)
+			if keep < len(entries) {
+				result.Truncated = true
+				result.Reductions = map[string]int{"data." + listKey: len(entries) - keep}
+			}
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			return utf8.RuneCount(encoded)
+		}
+
+		boundaryHit := false
+		for budget := max(withMetadata(0), toolbudget.MinChars); budget <= withMetadata(len(entries)); budget++ {
+			result, kept := fitToBudget(len(entries), budget, listKey, render)
+
+			encoded, _ := json.Marshal(result)
+			prepared, preparation := prepareResult(result, budget)
+			if preparation != ResultPreparationComplete || prepared != string(encoded) {
+				t.Fatalf("%s budget %d: kept %d, the serializer changed the result (%v, %d chars)", listKey, budget, kept, preparation, utf8.RuneCount(encoded))
+			}
+			if kept < len(entries) && withMetadata(kept+1) <= budget {
+				t.Fatalf("%s budget %d: kept %d, but %d would fit", listKey, budget, kept, kept+1)
+			}
+			if kept < len(entries) {
+				if want := map[string]int{"data." + listKey: len(entries) - kept}; !result.Truncated || !maps.Equal(result.Reductions, want) {
+					t.Fatalf("%s budget %d: truncated %v reductions %v, want %v", listKey, budget, result.Truncated, result.Reductions, want)
+				}
+			} else if result.Truncated || result.Reductions != nil {
+				t.Fatalf("%s budget %d: a complete result is marked truncated", listKey, budget)
+			}
+			want := make([]string, kept)
+			for i := range kept {
+				want[i] = entries[i].URL
+			}
+			if got := shownURLs(t, prepared, listKey, "url"); !slices.Equal(got, want) {
+				t.Fatalf("%s budget %d: shown %v, want %v", listKey, budget, got, want)
+			}
+
+			// The case the old fitting got wrong: the entries alone fit, the
+			// metadata does not.
+			if kept+1 <= len(entries) {
+				bare, _ := json.Marshal(render(kept + 1))
+				if utf8.RuneCount(bare) <= budget {
+					boundaryHit = true
+				}
+			}
+		}
+		if !boundaryHit {
+			t.Fatalf("%s: the sweep never reached a budget where only the metadata overflows", listKey)
+		}
+	}
+}
+
+// find_feeds with more advertised feeds than fit: the URLs remembered for
+// known_only are exactly the ones in the text the model receives.
+func TestFindFeedsRemembersExactlyTheFeedsItShows(t *testing.T) {
+	f := newFeedFixture()
+	var page strings.Builder
+	for i := range maxFeedsFound {
+		fmt.Fprintf(&page, `<link rel="alternate" type="application/rss+xml" title="%s" href="/%d/%s.xml">`,
+			strings.Repeat("Заголовок ", 10), i, strings.Repeat("segment", 40))
+	}
+	f.feeds.htmlPage("https://long.example/", page.String())
+	scope := state.ConversationScope{ChatID: 11}
+	f.history.AppendMessage(scope, state.Message{Text: "hi"})
+
+	result, err := f.findFeeds(f.call(adminconfig.URLFetchUnrestricted, scope), "https://long.example/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, preparation := prepareResult(result, findFeedsResultCharBudget)
+	if preparation != ResultPreparationComplete || utf8.RuneCountInString(prepared) > findFeedsResultCharBudget {
+		t.Fatalf("preparation = %v, %d chars", preparation, utf8.RuneCountInString(prepared))
+	}
+
+	shown := shownURLs(t, prepared, "feeds", "url")
+	if len(shown) == 0 || len(shown) >= maxFeedsFound {
+		t.Fatalf("shown %d feeds, want some but not all %d", len(shown), maxFeedsFound)
+	}
+	if want := map[string]int{"data.feeds": maxFeedsFound - len(shown)}; !result.Truncated || !maps.Equal(result.Reductions, want) {
+		t.Fatalf("truncated %v reductions %v, want %v", result.Truncated, result.Reductions, want)
+	}
+	if got := f.history.SearchURLs(scope); !slices.Equal(got, shown) {
+		t.Fatalf("remembered %v\nshown      %v", got, shown)
+	}
+}
+
+// read_feed over its budget: the item links remembered are exactly the ones in
+// the text the model receives.
+func TestReadFeedRemembersExactlyTheLinksItShows(t *testing.T) {
+	f := newFeedFixture()
+	f.feeds.feedPage("https://big.example/feed", numberedFeed(40, 900))
+	scope := state.ConversationScope{ChatID: 12}
+	f.history.AppendMessage(scope, state.Message{Text: "hi"})
+
+	result, err := f.readFeed(f.call(adminconfig.URLFetchUnrestricted, scope), map[string]any{"url": "https://big.example/feed", "limit": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, preparation := prepareResult(result, readFeedResultCharBudget)
+	if preparation != ResultPreparationComplete {
+		t.Fatalf("preparation = %v", preparation)
+	}
+
+	shown := shownURLs(t, prepared, "items", "link")
+	if len(shown) == 0 || len(shown) >= 30 {
+		t.Fatalf("shown %d items, want some but not all 30", len(shown))
+	}
+	if want := map[string]int{"data.items": 30 - len(shown)}; !maps.Equal(result.Reductions, want) {
+		t.Fatalf("reductions %v, want %v", result.Reductions, want)
+	}
+	if got := f.history.SearchURLs(scope); !slices.Equal(got, shown) {
+		t.Fatalf("remembered %v\nshown      %v", got, shown)
 	}
 }

@@ -94,7 +94,7 @@ func (r *Runtime) readFeed(ctx context.Context, callCtx CallContext, args json.R
 	if total == 0 {
 		summary = "No matching items in the feed"
 	}
-	result, kept := fitToBudget(len(matched), readFeedResultCharBudget, func(keep int) toolResult {
+	result, kept := fitToBudget(len(matched), readFeedResultCharBudget, "items", func(keep int) toolResult {
 		return toolResult{
 			Status:  "ok",
 			Summary: summary,

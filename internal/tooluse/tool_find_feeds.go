@@ -82,7 +82,7 @@ func (r *Runtime) findFeeds(ctx context.Context, callCtx CallContext, args json.
 	if len(found) == 0 {
 		summary, via = "No feeds found on this page", "none"
 	}
-	result, kept := fitToBudget(len(found), findFeedsResultCharBudget, func(keep int) toolResult {
+	result, kept := fitToBudget(len(found), findFeedsResultCharBudget, "feeds", func(keep int) toolResult {
 		return toolResult{
 			Status:  "ok",
 			Summary: summary,
