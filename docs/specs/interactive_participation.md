@@ -60,23 +60,25 @@ The two independent action suitability questions replace a forced mutually-exclu
 
 D1 2B (LiquidAI, Q8_0) is recommended for proactive participation. This rests on testing one deployment — llama-swap v280 with llama.cpp, CPU only, 8 threads of a Ryzen 9 7900X — where it handled participation decisions suitably in Russian and English, and a warm instance evaluated the five-question batch in about 1.3–1.6 s. D1 Omni 600M (Q8_0) stays selectable and may suit simpler classification, but in the same testing was significantly worse at nuanced social decisions and is not recommended for them. These observations say nothing about other D1-family models or quantizations.
 
-Profile thresholds are not recalibrated for D1: calibration is deferred until interaction statistics from real use are available.
+The built-in profile thresholds and suitability minimums were recalibrated for D1 2B experimentally (see section 5): the first observations showed the original heuristic gates were set well above the scores the model produces. The recalibrated values are starting points, to be refined once interaction statistics from real use under them are available.
 
 ## 5. Deterministic policy
 
 Each preset is a validated data structure, not a switch statement containing scattered logic. Stable identifiers, display names and immutable built-in defaults. Example fields: enabled, allowReact, allowReply, reactionThreshold, replyThreshold, relevanceWeight, contributionWeight, intrusionPenalty, reactionSuitabilityMin, replySuitabilityMin, maxIntrusion. No custom profile UI or persisted custom coefficients in MVP.
 
-Initial values (heuristic, require real-world calibration):
+Current values (experimental D1 2B calibration, #238; treat as starting points that need further real-world calibration):
 
-| Profile | Enabled | React | Reply | React threshold | Reply threshold | Intrusion penalty |
-|---|---:|---:|---:|---:|---:|---:|
-| Non-Interactive | no | no | no | n/a | n/a | n/a |
-| Interactive-Reactions-Low | yes | yes | no | .80 | n/a | .60 |
-| Interactive-Reactions-High | yes | yes | no | .45 | n/a | .35 |
-| Interactive-Talk-Low | yes | yes | yes | .50 | .90 | .50 |
-| Interactive-Talk-High | yes | yes | yes | .30 | .65 | .30 |
+| Profile | Enabled | React | Reply | React threshold | Reply threshold | Intrusion penalty | React suitability min | Reply suitability min |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Non-Interactive | no | no | no | n/a | n/a | n/a | n/a | n/a |
+| Interactive-Reactions-Low | yes | yes | no | .35 | n/a | .60 | .55 | n/a |
+| Interactive-Reactions-High | yes | yes | no | .25 | n/a | .35 | .45 | n/a |
+| Interactive-Talk-Low | yes | yes | yes | .35 | .45 | .50 | .50 | .40 |
+| Interactive-Talk-High | yes | yes | yes | .25 | .40 | .30 | .45 | .35 |
 
-For all enabled presets start with relevance weight .45, contribution weight .55, reaction suitability minimum .60, reply suitability minimum .70, hard intrusion veto .80. The weights sum to 1. All thresholds/penalties are finite [0,1]. Where both actions are enabled require `reactionThreshold <= replyThreshold`. Disabled actions are disabled by flags, not by special threshold values (1.0 is reachable).
+These values were set experimentally from the first D1 2B observations (December 2026: 86 Talk-Low evaluations, almost none passing the original gates of .50/.90 with suitability minimums .60/.70). The earlier heuristic values (reaction threshold .80/.45/.50/.30, reply threshold .90/.65, suitability minimums .60/.70 for all) overestimated the scores D1 2B produces, which left proactive participation effectively inactive. The intrusion penalties, weights, veto and identifiers were not changed. A reaction-only profile's reply threshold and reply suitability minimum are inert, as the reply action is disabled by its flag. The Non-Interactive row keeps the former minimums (.60/.70) as inert placeholders.
+
+For all enabled presets use relevance weight .45, contribution weight .55 and hard intrusion veto .80. The weights sum to 1. The suitability minimums are per profile (see the table); within each family (Reactions, Talk) the High profile is never more restrictive than the Low one in any gate. All thresholds/penalties are finite [0,1]. Where both actions are enabled require `reactionThreshold <= replyThreshold`. Disabled actions are disabled by flags, not by special threshold values (1.0 is reachable).
 
 Reference evaluation (all comparisons inclusive except veto):
 
@@ -97,7 +99,7 @@ return Ignore
 
 The nominal reaction window is [reactionThreshold, replyThreshold) in talk profiles, but React may also be selected above the reply threshold if reply is not suitable and a reaction independently passes its own gate. This is intentional. Reaction-only profiles have no upper limit for reactions; reply is never allowed. Even a high overall score does not automatically imply a reaction. The policy contains no randomness in MVP. Scores are suitability signals, not calibrated probabilities of true user approval; actual participation frequency does not equal slider segment width.
 
-Examples (Talk-Low: .50/.90): base .94, reply .80, react .20 -> Reply; base .94, reply .20, react .80 -> React; base .75, reply .95, react .20 -> Ignore; base .60, react .80 -> React. The intrusion veto overrides all. Some high thresholds may be rarely reached with this score formula; tune after deployment, not by assuming a known response rate.
+Examples (Talk-Low: .35/.45, suitability minimums .50/.40): base .94, reply .80, react .20 -> Reply; base .94, reply .20, react .80 -> React; base .40, reply .95, react .20 -> Ignore; base .40, reply .95, react .80 -> React. The intrusion veto overrides all. Some high thresholds may be rarely reached with this score formula; tune after deployment, not by assuming a known response rate.
 
 ## 6. Runtime integration
 

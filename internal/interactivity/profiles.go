@@ -47,13 +47,14 @@ type Profile struct {
 	MaxIntrusion float64
 }
 
-// Shared coefficients of all enabled built-ins (spec §5).
+// Shared coefficients of all enabled built-ins (spec §5). Thresholds,
+// intrusion penalties and suitability minimums are per-profile (#238): they
+// were set experimentally from the first D1 2B observations and are starting
+// points for calibration, not tuned values.
 const (
-	builtinRelevanceWeight        = 0.45
-	builtinContributionWeight     = 0.55
-	builtinReactionSuitabilityMin = 0.60
-	builtinReplySuitabilityMin    = 0.70
-	builtinMaxIntrusion           = 0.80
+	builtinRelevanceWeight    = 0.45
+	builtinContributionWeight = 0.55
+	builtinMaxIntrusion       = 0.80
 )
 
 // Profiles returns the five built-in profiles in settings-enum order. The
@@ -74,8 +75,8 @@ func Profiles() []Profile {
 			RelevanceWeight:        builtinRelevanceWeight,
 			ContributionWeight:     builtinContributionWeight,
 			IntrusionPenalty:       0,
-			ReactionSuitabilityMin: builtinReactionSuitabilityMin,
-			ReplySuitabilityMin:    builtinReplySuitabilityMin,
+			ReactionSuitabilityMin: 0.60,
+			ReplySuitabilityMin:    0.70,
 			MaxIntrusion:           builtinMaxIntrusion,
 		},
 		{
@@ -84,13 +85,13 @@ func Profiles() []Profile {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             false,
-			ReactionThreshold:      0.80,
+			ReactionThreshold:      0.35,
 			ReplyThreshold:         1,
 			RelevanceWeight:        builtinRelevanceWeight,
 			ContributionWeight:     builtinContributionWeight,
 			IntrusionPenalty:       0.60,
-			ReactionSuitabilityMin: builtinReactionSuitabilityMin,
-			ReplySuitabilityMin:    builtinReplySuitabilityMin,
+			ReactionSuitabilityMin: 0.55,
+			ReplySuitabilityMin:    0.70,
 			MaxIntrusion:           builtinMaxIntrusion,
 		},
 		{
@@ -99,13 +100,13 @@ func Profiles() []Profile {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             false,
-			ReactionThreshold:      0.45,
+			ReactionThreshold:      0.25,
 			ReplyThreshold:         1,
 			RelevanceWeight:        builtinRelevanceWeight,
 			ContributionWeight:     builtinContributionWeight,
 			IntrusionPenalty:       0.35,
-			ReactionSuitabilityMin: builtinReactionSuitabilityMin,
-			ReplySuitabilityMin:    builtinReplySuitabilityMin,
+			ReactionSuitabilityMin: 0.45,
+			ReplySuitabilityMin:    0.70,
 			MaxIntrusion:           builtinMaxIntrusion,
 		},
 		{
@@ -114,13 +115,13 @@ func Profiles() []Profile {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             true,
-			ReactionThreshold:      0.50,
-			ReplyThreshold:         0.90,
+			ReactionThreshold:      0.35,
+			ReplyThreshold:         0.45,
 			RelevanceWeight:        builtinRelevanceWeight,
 			ContributionWeight:     builtinContributionWeight,
 			IntrusionPenalty:       0.50,
-			ReactionSuitabilityMin: builtinReactionSuitabilityMin,
-			ReplySuitabilityMin:    builtinReplySuitabilityMin,
+			ReactionSuitabilityMin: 0.50,
+			ReplySuitabilityMin:    0.40,
 			MaxIntrusion:           builtinMaxIntrusion,
 		},
 		{
@@ -129,13 +130,13 @@ func Profiles() []Profile {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             true,
-			ReactionThreshold:      0.30,
-			ReplyThreshold:         0.65,
+			ReactionThreshold:      0.25,
+			ReplyThreshold:         0.40,
 			RelevanceWeight:        builtinRelevanceWeight,
 			ContributionWeight:     builtinContributionWeight,
 			IntrusionPenalty:       0.30,
-			ReactionSuitabilityMin: builtinReactionSuitabilityMin,
-			ReplySuitabilityMin:    builtinReplySuitabilityMin,
+			ReactionSuitabilityMin: 0.45,
+			ReplySuitabilityMin:    0.35,
 			MaxIntrusion:           builtinMaxIntrusion,
 		},
 	}

@@ -9,7 +9,8 @@ import (
 
 // TestBuiltInProfilesMatchSpec pins every field of the five built-in
 // profiles against the authoritative spec §5 table. Any policy tuning must
-// update this table deliberately.
+// update this table deliberately. The values are experimental starting
+// points set from the first D1 2B observations (#238), not tuned values.
 func TestBuiltInProfilesMatchSpec(t *testing.T) {
 	want := map[adminconfig.InteractionProfile]Profile{
 		adminconfig.ProfileNonInteractive: {
@@ -29,12 +30,12 @@ func TestBuiltInProfilesMatchSpec(t *testing.T) {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             false,
-			ReactionThreshold:      0.80,
+			ReactionThreshold:      0.35,
 			ReplyThreshold:         1,
 			RelevanceWeight:        0.45,
 			ContributionWeight:     0.55,
 			IntrusionPenalty:       0.60,
-			ReactionSuitabilityMin: 0.60,
+			ReactionSuitabilityMin: 0.55,
 			ReplySuitabilityMin:    0.70,
 			MaxIntrusion:           0.80,
 		},
@@ -42,12 +43,12 @@ func TestBuiltInProfilesMatchSpec(t *testing.T) {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             false,
-			ReactionThreshold:      0.45,
+			ReactionThreshold:      0.25,
 			ReplyThreshold:         1,
 			RelevanceWeight:        0.45,
 			ContributionWeight:     0.55,
 			IntrusionPenalty:       0.35,
-			ReactionSuitabilityMin: 0.60,
+			ReactionSuitabilityMin: 0.45,
 			ReplySuitabilityMin:    0.70,
 			MaxIntrusion:           0.80,
 		},
@@ -55,26 +56,26 @@ func TestBuiltInProfilesMatchSpec(t *testing.T) {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             true,
-			ReactionThreshold:      0.50,
-			ReplyThreshold:         0.90,
+			ReactionThreshold:      0.35,
+			ReplyThreshold:         0.45,
 			RelevanceWeight:        0.45,
 			ContributionWeight:     0.55,
 			IntrusionPenalty:       0.50,
-			ReactionSuitabilityMin: 0.60,
-			ReplySuitabilityMin:    0.70,
+			ReactionSuitabilityMin: 0.50,
+			ReplySuitabilityMin:    0.40,
 			MaxIntrusion:           0.80,
 		},
 		adminconfig.ProfileTalkHigh: {
 			Enabled:                true,
 			AllowReact:             true,
 			AllowReply:             true,
-			ReactionThreshold:      0.30,
-			ReplyThreshold:         0.65,
+			ReactionThreshold:      0.25,
+			ReplyThreshold:         0.40,
 			RelevanceWeight:        0.45,
 			ContributionWeight:     0.55,
 			IntrusionPenalty:       0.30,
-			ReactionSuitabilityMin: 0.60,
-			ReplySuitabilityMin:    0.70,
+			ReactionSuitabilityMin: 0.45,
+			ReplySuitabilityMin:    0.35,
 			MaxIntrusion:           0.80,
 		},
 	}

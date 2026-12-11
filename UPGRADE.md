@@ -73,6 +73,20 @@ The database is migrated automatically (schema v17). No configuration change is 
   after the host name (`https://example.com#part`) no longer gets the link ignored or rejected, `/summarize` included.
 - **Downgrade**: an older version ignores the new columns and fetches any URL again.
 
+### Built-in interaction profiles recalibrated (#238)
+
+The built-in proactive interaction profiles (Reactions low/high, Talk low/high) now use lower thresholds and per-profile
+action suitability minimums, set experimentally from the scores D1 2B produces in real chats. The previous values were
+set too high for it, so proactive participation was effectively inactive. There is no migration and no new setting: the
+profile identifiers, the scoring formula, the weights and the intrusion veto are unchanged, and the new values apply
+automatically. `docs/specs/interactive_participation.md` lists them.
+
+- **Participation may increase** after upgrading in every chat with an enabled profile (anything but Non-Interactive).
+  A lower profile, or Non-Interactive, still dials it down.
+- **Interaction statistics are not reset automatically.** The existing records were gathered under the old gates.
+  Export them, then reset them by hand before a new calibration experiment, so that observations made under different
+  parameters are not mixed.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode
