@@ -179,17 +179,21 @@ WHERE chat_id = ?
 	return settings, true, nil
 }
 
+// bootstrapChatSettingsQuery creates the chat's override row, all fields
+// inheriting, when it does not exist yet.
+const bootstrapChatSettingsQuery = `
+INSERT INTO chat_settings(chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled, preview_mode, keep_tool_history, updated_at, updated_by)
+VALUES(?, '', '', '', '', NULL, '', NULL, CURRENT_TIMESTAMP, ?)
+ON CONFLICT(chat_id) DO NOTHING
+`
+
 func (s *Store) SetChatField(ctx context.Context, chatID int64, field, value string, actorID int64) error {
 	column, transformed, err := chatFieldAssignment(field, value)
 	if err != nil {
 		return err
 	}
 
-	if _, err := s.db.ExecContext(ctx, `
-INSERT INTO chat_settings(chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled, preview_mode, keep_tool_history, updated_at, updated_by)
-VALUES(?, '', '', '', '', NULL, '', NULL, CURRENT_TIMESTAMP, ?)
-ON CONFLICT(chat_id) DO NOTHING
-`, chatID, actorID); err != nil {
+	if _, err := s.db.ExecContext(ctx, bootstrapChatSettingsQuery, chatID, actorID); err != nil {
 		return fmt.Errorf("bootstrap chat settings: %w", err)
 	}
 

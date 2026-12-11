@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"text/template"
 )
 
@@ -27,6 +28,10 @@ type Service struct {
 	recognizerAvailable func(name string) bool
 	// globalChanged is notified after a global setting is stored.
 	globalChanged func(ctx context.Context, field, value string, actorID int64)
+	// writeMu serializes settings writes: batches read current values and
+	// write under it, so single-field writes (the Telegram menu) cannot slip
+	// in between a batch's staleness check and its commit.
+	writeMu sync.Mutex
 }
 
 func NewService(store Store, builtins BuiltinTemplates, promptValidator PromptValidator) *Service {

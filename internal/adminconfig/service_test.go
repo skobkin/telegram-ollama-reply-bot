@@ -21,6 +21,9 @@ func (s *stubStore) GetGlobalSettings(context.Context) (GlobalSettings, error) {
 func (s *stubStore) SetGlobalField(context.Context, string, string, int64) error {
 	return nil
 }
+func (s *stubStore) ApplySettingChanges(context.Context, int64, []StoredChange, int64) error {
+	return nil
+}
 func (s *stubStore) GetChatSettings(context.Context, int64) (ChatSettings, bool, error) {
 	return s.chat, s.chatFound, nil
 }

@@ -20,6 +20,9 @@ func (s *promptStoreStub) GetGlobalSettings(context.Context) (adminconfig.Global
 	return s.global, nil
 }
 func (s *promptStoreStub) SetGlobalField(context.Context, string, string, int64) error { return nil }
+func (s *promptStoreStub) ApplySettingChanges(context.Context, int64, []adminconfig.StoredChange, int64) error {
+	return nil
+}
 func (s *promptStoreStub) GetChatSettings(context.Context, int64) (adminconfig.ChatSettings, bool, error) {
 	return s.chat, s.chatFound, nil
 }

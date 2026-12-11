@@ -209,6 +209,25 @@ func (s *recordingStore) GetChatSettings(_ context.Context, chatID int64) (admin
 	return settings, true, nil
 }
 
+func (s *recordingStore) ApplySettingChanges(ctx context.Context, chatID int64, changes []adminconfig.StoredChange, actorID int64) error {
+	for _, change := range changes {
+		var err error
+		switch {
+		case chatID == 0:
+			err = s.SetGlobalField(ctx, change.Field, change.Value, actorID)
+		case change.Clear:
+			err = s.ClearChatField(ctx, chatID, change.Field, actorID)
+		default:
+			err = s.SetChatField(ctx, chatID, change.Field, change.Value, actorID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (s *recordingStore) SetChatField(_ context.Context, chatID int64, field, value string, _ int64) error {
 	if err := s.takeFailure("SetChatField"); err != nil {
 		return err

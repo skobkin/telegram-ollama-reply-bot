@@ -167,6 +167,25 @@ func (s *memStore) GetChatSettings(_ context.Context, chatID int64) (adminconfig
 	return settings, true, nil
 }
 
+func (s *memStore) ApplySettingChanges(ctx context.Context, chatID int64, changes []adminconfig.StoredChange, actorID int64) error {
+	for _, change := range changes {
+		var err error
+		switch {
+		case chatID == 0:
+			err = s.SetGlobalField(ctx, change.Field, change.Value, actorID)
+		case change.Clear:
+			err = s.ClearChatField(ctx, chatID, change.Field, actorID)
+		default:
+			err = s.SetChatField(ctx, chatID, change.Field, change.Value, actorID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (s *memStore) SetChatField(_ context.Context, chatID int64, field, value string, _ int64) error {
 	s.record("SetChatField:" + field + "=" + value)
 	s.mu.Lock()

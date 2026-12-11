@@ -35,6 +35,11 @@ func (s *adminStoreStub) SetGlobalField(context.Context, string, string, int64) 
 
 	return nil
 }
+func (s *adminStoreStub) ApplySettingChanges(context.Context, int64, []adminconfig.StoredChange, int64) error {
+	s.writes.Add(1)
+
+	return nil
+}
 func (s *adminStoreStub) GetChatSettings(context.Context, int64) (adminconfig.ChatSettings, bool, error) {
 	return s.chatSettings, s.chatFound, nil
 }

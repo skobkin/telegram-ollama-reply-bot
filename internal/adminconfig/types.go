@@ -430,6 +430,10 @@ type ResolvedChatConfig struct {
 type Store interface {
 	GetGlobalSettings(ctx context.Context) (GlobalSettings, error)
 	SetGlobalField(ctx context.Context, field, value string, actorID int64) error
+	// ApplySettingChanges writes validated changes of one scope atomically:
+	// chatID == 0 is the global scope, otherwise that chat's overrides. Any
+	// failure leaves every change unwritten.
+	ApplySettingChanges(ctx context.Context, chatID int64, changes []StoredChange, actorID int64) error
 	GetChatSettings(ctx context.Context, chatID int64) (ChatSettings, bool, error)
 	SetChatField(ctx context.Context, chatID int64, field, value string, actorID int64) error
 	ClearChatField(ctx context.Context, chatID int64, field string, actorID int64) error
