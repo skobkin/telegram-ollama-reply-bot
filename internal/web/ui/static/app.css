@@ -108,3 +108,16 @@ th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(
 .status-warnings { margin: 0; padding-left: 1.25rem; }
 .status-warnings-line { background: var(--warn-bg); border-radius: 0.25rem; padding: 0.25rem 0.5rem; }
 .status-warnings li { background: var(--warn-bg); border-radius: 0.25rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; list-style-position: inside; }
+
+/* Prompts and line diffs */
+.crumbs { margin: 0; }
+.muted { color: var(--muted); }
+.tag { display: inline-block; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; font-size: 0.85em; }
+.prompt-table td:first-child { width: 60%; }
+.prompt-body { display: block; width: 100%; min-height: 12rem; padding: 0.5rem; font: 0.9rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 0.375rem; resize: vertical; }
+.diff { margin: 0; padding: 0.5rem 0; overflow-x: auto; font: 0.9rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--border); border-radius: 0.375rem; }
+.diff-line { display: inline-block; width: 100%; padding: 0 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-add { background: var(--ok-bg); }
+.diff-del { background: var(--error-bg); }
+.diff-skip { color: var(--muted); font-style: italic; }
+summary { cursor: pointer; }

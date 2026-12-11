@@ -10,7 +10,7 @@ import (
 // decisionInstructions lists the decision instructions among the prompts. It
 // exists in the menu only: the value is the settings field of the same name,
 // with that field's rules (length limit, no template syntax, no built-in).
-const decisionInstructions adminconfig.PromptFeature = "decision_instructions"
+const decisionInstructions = adminconfig.PromptFeatureDecisionInstructions
 
 // promptSourceNone marks instructions that are set nowhere.
 const promptSourceNone adminconfig.PromptSource = "none"

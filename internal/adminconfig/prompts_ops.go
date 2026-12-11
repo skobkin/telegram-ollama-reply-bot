@@ -7,6 +7,16 @@ import (
 	"strings"
 )
 
+// PromptBodyLimit is the cap on a prompt template body accepted from the admin
+// UIs (32 KiB, in bytes). The service does not enforce it: each UI checks the
+// text it receives before calling SetPrompt.
+const PromptBodyLimit = 32 * 1024
+
+// ErrPromptChanged reports that a prompt differs from the text a caller based
+// its change on, because another admin or UI changed it meanwhile. Nothing was
+// written.
+var ErrPromptChanged = errors.New("prompt changed since it was loaded")
+
 // PromptSource reports where an effective prompt body comes from.
 type PromptSource string
 
@@ -26,6 +36,23 @@ type PromptStatus struct {
 	HasChatStored   bool
 	HasGlobalStored bool
 	Effective       PromptSource
+}
+
+// PromptFeatureLabel is the display name of a prompt feature (or of the
+// decision instructions), shared by every admin UI.
+func PromptFeatureLabel(feature PromptFeature) string {
+	switch feature {
+	case PromptFeatureChat:
+		return "Chat"
+	case PromptFeatureSummarize:
+		return "Summarize"
+	case PromptFeatureImageRecognition:
+		return "Image recognition"
+	case PromptFeatureDecisionInstructions:
+		return "Decision instructions"
+	default:
+		return string(feature)
+	}
 }
 
 // BuiltinPrompt returns the built-in template body for a feature verbatim
@@ -104,7 +131,8 @@ func (s *Service) ActivePrompt(ctx context.Context, feature PromptFeature, chatI
 }
 
 // SetPrompt validates and stores a prompt body for a scope. Validation runs
-// before persistence; an invalid body never overwrites the stored one.
+// before persistence; an invalid body never overwrites the stored one. Writes
+// serialize with every other settings and prompt write.
 func (s *Service) SetPrompt(ctx context.Context, feature PromptFeature, chatID int64, body string, actorID int64) error {
 	if !IsPromptFeature(feature) {
 		return fmt.Errorf("unknown prompt feature %q", feature)
@@ -114,7 +142,34 @@ func (s *Service) SetPrompt(ctx context.Context, feature PromptFeature, chatID i
 		return err
 	}
 
-	return s.store.SetPromptTemplate(ctx, feature, chatID, body, actorID)
+	return s.locked(func() error { return s.store.SetPromptTemplate(ctx, feature, chatID, body, actorID) })
+}
+
+// SetPromptIfUnchanged is SetPrompt for a caller that edited a text it read
+// earlier: under the write lock it re-reads the body in effect for the scope
+// (ActivePrompt) and writes only when it still equals beforeBody. Otherwise it
+// returns ErrPromptChanged and writes nothing. The body is validated first.
+func (s *Service) SetPromptIfUnchanged(ctx context.Context, feature PromptFeature, chatID int64, beforeBody, body string, actorID int64) error {
+	if !IsPromptFeature(feature) {
+		return fmt.Errorf("unknown prompt feature %q", feature)
+	}
+
+	if err := s.validatePromptBody(feature, body); err != nil {
+		return err
+	}
+
+	return s.locked(func() error {
+		current, _, err := s.ActivePrompt(ctx, feature, chatID)
+		if err != nil {
+			return err
+		}
+
+		if current != beforeBody {
+			return ErrPromptChanged
+		}
+
+		return s.store.SetPromptTemplate(ctx, feature, chatID, body, actorID)
+	})
 }
 
 // ResetChatPrompt removes a chat-scoped template so the chat falls back to
@@ -124,7 +179,7 @@ func (s *Service) ResetChatPrompt(ctx context.Context, feature PromptFeature, ch
 		return fmt.Errorf("unknown prompt feature %q", feature)
 	}
 
-	return s.store.ClearPromptTemplate(ctx, feature, chatID)
+	return s.locked(func() error { return s.store.ClearPromptTemplate(ctx, feature, chatID) })
 }
 
 // RestoreBuiltinGlobalPrompt removes the globally stored template so the
@@ -134,7 +189,7 @@ func (s *Service) RestoreBuiltinGlobalPrompt(ctx context.Context, feature Prompt
 		return fmt.Errorf("unknown prompt feature %q", feature)
 	}
 
-	return s.store.ClearPromptTemplate(ctx, feature, 0)
+	return s.locked(func() error { return s.store.ClearPromptTemplate(ctx, feature, 0) })
 }
 
 // ValidatePromptBody checks a prompt body against the injected validator

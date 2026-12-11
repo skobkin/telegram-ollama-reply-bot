@@ -643,18 +643,7 @@ func promptSourceLabel(source adminconfig.PromptSource) string {
 }
 
 func promptFeatureLabel(feature adminconfig.PromptFeature) string {
-	switch feature {
-	case adminconfig.PromptFeatureChat:
-		return "Chat"
-	case adminconfig.PromptFeatureSummarize:
-		return "Summarize"
-	case adminconfig.PromptFeatureImageRecognition:
-		return "Image recognition"
-	case decisionInstructions:
-		return "Decision instructions"
-	default:
-		return string(feature)
-	}
+	return adminconfig.PromptFeatureLabel(feature)
 }
 
 func sourceMark(overridden bool) string {

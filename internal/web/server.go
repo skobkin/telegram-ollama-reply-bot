@@ -179,6 +179,7 @@ func publicOrigin(raw string) (string, error) {
 func (s *Server) routes() {
 	s.registerAuthRoutes()
 	s.registerStatusRoutes()
+	s.registerPromptRoutes()
 	s.registerStaticRoutes()
 
 	// Everything else: the not-found page for a signed-in admin, the sign-in

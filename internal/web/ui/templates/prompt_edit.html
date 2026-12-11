@@ -1,0 +1,46 @@
+{{define "title"}}{{.Data.Label}} — {{.Data.Name}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="{{.ListHref}}">&larr; Prompts</a></p>
+<h1>{{.Label}} <span class="muted">— {{.Name}}</span></h1>
+{{if .Notice}}<p class="flash flash-warn" role="alert">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
+<section class="card">
+  <p>Effective source: <strong>{{.Source}}</strong></p>
+  {{if .NoBody}}<p>No decision instructions are set.</p>{{end}}
+  <form method="post" action="{{.Action}}">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="before" value="{{.Before}}">
+    <label for="prompt-body">Text</label>
+    <textarea name="body" id="prompt-body" class="prompt-body" rows="18" spellcheck="false" autocomplete="off" required>
+{{.Body}}</textarea>
+    <p class="muted">At most {{.Limit}} bytes.{{if .IsInstructions}} Plain text, saved without blank space around it.{{else}} A Go template; it is checked before it is saved.{{end}}</p>
+    <button type="submit" class="button-primary">Save</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Saved text compared with {{.DiffBase}}</h2>
+  {{if .TooLarge}}
+  <p>The texts are too large to diff.</p>
+  {{else if .Same}}
+  <p>{{if .DiffNone}}No difference.{{else}}This is the same as {{.DiffBase}}.{{end}}</p>
+  {{else}}
+  <pre class="diff" aria-label="Lines that differ from {{.DiffBase}}">{{range .Diff}}{{if .Skipped}}<span class="diff-line diff-skip">… {{.Skipped}} unchanged lines …</span>{{else}}<span class="diff-line {{.Class}}">{{.Mark}} {{.Text}}</span>{{end}}
+{{end}}</pre>
+  <p class="muted">Lines marked + are in the saved text only, lines marked - are in {{.DiffBase}} only.</p>
+  {{end}}
+</section>
+{{if .CanReset}}
+<section class="card">
+  <details>
+    <summary>{{.ResetLabel}}…</summary>
+    <form method="post" action="{{.ResetPath}}">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <p>{{.ResetWarning}}</p>
+      <button type="submit" class="button-secondary">{{.ResetLabel}}</button>
+    </form>
+  </details>
+</section>
+{{end}}
+{{end}}
+{{end}}

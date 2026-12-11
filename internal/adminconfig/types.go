@@ -211,6 +211,12 @@ const (
 	PromptFeatureChat             PromptFeature = "chat"
 	PromptFeatureSummarize        PromptFeature = "summarize"
 	PromptFeatureImageRecognition PromptFeature = "image_recognition"
+
+	// PromptFeatureDecisionInstructions names the decision instructions where
+	// the admin UIs list them next to the prompts. They are not a template:
+	// the value is the settings field of the same name, so it is not part of
+	// PromptFeatures and IsPromptFeature rejects it.
+	PromptFeatureDecisionInstructions PromptFeature = "decision_instructions"
 )
 
 type GlobalSettings struct {

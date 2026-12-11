@@ -28,7 +28,7 @@ const AdminInputMarker = "⚙️ Admin input"
 // PromptBodyLimit is the hard cap on prompt bodies accepted from uploads and
 // text input (32 KiB, enforced on actual bytes — the adapter additionally
 // bounds the document download itself).
-const PromptBodyLimit = 32 * 1024
+const PromptBodyLimit = adminconfig.PromptBodyLimit
 
 // MaxAdminUploadBytes bounds the admin document download itself: the largest
 // of every upload kind's own limit. The controller enforces the per-kind

@@ -452,13 +452,15 @@ func TestPageHelperUsesPageTitleAndNavFromPath(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t)
-	h.srv.handle("GET /global/prompts", func(w http.ResponseWriter, r *http.Request) {
+	// A path under a nav entry that no page owns, so that real pages never
+	// collide with this probe.
+	h.srv.handle("GET /chats/overrides/probe", func(w http.ResponseWriter, r *http.Request) {
 		h.srv.page(w, r, "status", statusView{AppName: "x", Version: "y"})
 	})
 
-	body := h.get("/global/prompts", withCookies(h.signIn())).Body.String()
+	body := h.get("/chats/overrides/probe", withCookies(h.signIn())).Body.String()
 
-	if !strings.Contains(body, `href="/global/prompts" aria-current="page"`) || !strings.Contains(body, "<title>Prompts · Bot admin</title>") {
+	if !strings.Contains(body, `href="/chats/overrides" aria-current="page"`) || !strings.Contains(body, "<title>Overrides · Bot admin</title>") {
 		t.Fatalf("nav/title not derived from the path: %s", body)
 	}
 }

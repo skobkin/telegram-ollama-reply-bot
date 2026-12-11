@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testBuiltins() BuiltinTemplates {
@@ -198,5 +199,116 @@ func TestPromptResets(t *testing.T) {
 	}
 	if err := svc.RestoreBuiltinGlobalPrompt(ctx, PromptFeature("nope")); err == nil {
 		t.Fatalf("unknown feature must be rejected")
+	}
+}
+
+func TestSetPromptIfUnchangedWritesWhenTheBodyIsUnchanged(t *testing.T) {
+	ctx := context.Background()
+	store := &stubStore{prompts: map[string]string{"chat:0": "old"}}
+	svc := NewService(store, BuiltinTemplates{PromptFeatureChat: "builtin"}, nil)
+
+	if err := svc.SetPromptIfUnchanged(ctx, PromptFeatureChat, 0, "old", "new", 7); err != nil {
+		t.Fatalf("SetPromptIfUnchanged: %v", err)
+	}
+
+	if got := store.prompts["chat:0"]; got != "new" {
+		t.Errorf("stored = %q, want new", got)
+	}
+
+	// The builtin counts as the body in effect when nothing is stored.
+	fresh := &stubStore{}
+	svc = NewService(fresh, BuiltinTemplates{PromptFeatureChat: "builtin"}, nil)
+
+	if err := svc.SetPromptIfUnchanged(ctx, PromptFeatureChat, 0, "builtin", "mine", 7); err != nil {
+		t.Fatalf("from the builtin: %v", err)
+	}
+}
+
+func TestSetPromptIfUnchangedRefusesAStaleBody(t *testing.T) {
+	ctx := context.Background()
+	store := &stubStore{prompts: map[string]string{"chat:0": "someone else's"}}
+	svc := NewService(store, BuiltinTemplates{PromptFeatureChat: "builtin"}, nil)
+
+	err := svc.SetPromptIfUnchanged(ctx, PromptFeatureChat, 0, "old", "new", 7)
+	if !errors.Is(err, ErrPromptChanged) {
+		t.Fatalf("error = %v, want ErrPromptChanged", err)
+	}
+
+	if got := store.prompts["chat:0"]; got != "someone else's" {
+		t.Errorf("stored = %q, want it untouched", got)
+	}
+}
+
+// A chat's body in effect is the global one until the chat has its own: a
+// global change under a chat editor is stale.
+func TestSetPromptIfUnchangedComparesTheEffectiveBodyOfAChat(t *testing.T) {
+	ctx := context.Background()
+	store := &stubStore{prompts: map[string]string{"chat:0": "global v2"}}
+	svc := NewService(store, BuiltinTemplates{PromptFeatureChat: "builtin"}, nil)
+
+	if err := svc.SetPromptIfUnchanged(ctx, PromptFeatureChat, 5, "global v1", "chat text", 7); !errors.Is(err, ErrPromptChanged) {
+		t.Fatalf("error = %v, want ErrPromptChanged", err)
+	}
+
+	if _, ok := store.prompts["chat:5"]; ok {
+		t.Error("nothing may be written for the chat")
+	}
+
+	if err := svc.SetPromptIfUnchanged(ctx, PromptFeatureChat, 5, "global v2", "chat text", 7); err != nil {
+		t.Fatalf("current global body: %v", err)
+	}
+}
+
+func TestSetPromptIfUnchangedValidatesAndRejectsUnknownFeatures(t *testing.T) {
+	ctx := context.Background()
+	store := &stubStore{prompts: map[string]string{"chat:0": "old"}}
+	svc := NewService(store, BuiltinTemplates{PromptFeatureChat: "builtin"}, nil)
+
+	if err := svc.SetPromptIfUnchanged(ctx, PromptFeatureChat, 0, "old", "{{.Broken", 7); err == nil || errors.Is(err, ErrPromptChanged) {
+		t.Errorf("error = %v, want a validation error", err)
+	}
+
+	if err := svc.SetPromptIfUnchanged(ctx, PromptFeature("nope"), 0, "", "x", 7); err == nil {
+		t.Error("an unknown feature must be refused")
+	}
+
+	if store.prompts["chat:0"] != "old" {
+		t.Errorf("stored = %q, want it untouched", store.prompts["chat:0"])
+	}
+}
+
+// Every prompt write takes the service write lock, so a Telegram-menu write
+// cannot slip between a compare-and-set's check and its write.
+func TestPromptWritesSerializeOnTheServiceWriteLock(t *testing.T) {
+	ctx := context.Background()
+	writes := map[string]func(*Service) error{
+		"SetPrompt":                  func(s *Service) error { return s.SetPrompt(ctx, PromptFeatureChat, 0, "x", 7) },
+		"SetPromptIfUnchanged":       func(s *Service) error { return s.SetPromptIfUnchanged(ctx, PromptFeatureChat, 0, "builtin", "x", 7) },
+		"ResetChatPrompt":            func(s *Service) error { return s.ResetChatPrompt(ctx, PromptFeatureChat, 5) },
+		"RestoreBuiltinGlobalPrompt": func(s *Service) error { return s.RestoreBuiltinGlobalPrompt(ctx, PromptFeatureChat) },
+	}
+
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			svc := NewService(&stubStore{}, BuiltinTemplates{PromptFeatureChat: "builtin"}, nil)
+
+			svc.writeMu.Lock()
+
+			done := make(chan error, 1)
+			go func() { done <- write(svc) }()
+
+			select {
+			case err := <-done:
+				svc.writeMu.Unlock()
+				t.Fatalf("%s finished while the write lock was held (err %v)", name, err)
+			case <-time.After(50 * time.Millisecond):
+			}
+
+			svc.writeMu.Unlock()
+
+			if err := <-done; err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
 	}
 }

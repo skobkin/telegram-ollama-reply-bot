@@ -1,0 +1,25 @@
+{{define "title"}}Prompts — {{.Data.Name}}{{end}}
+{{define "content"}}
+{{with .Data}}
+{{if .ChatHref}}<p class="crumbs"><a href="{{.ChatHref}}">&larr; Chat {{.ChatID}}</a></p>{{end}}
+<h1>Prompts <span class="muted">— {{.Name}}</span></h1>
+<section class="card">
+  {{if .Global}}
+  <p>These apply to every chat that has no text of its own. Open one to read it, compare it with the built-in text and change it.</p>
+  {{else}}
+  <p>Where a chat has no text of its own it uses the global one. Open one to compare it with what the chat would otherwise use.</p>
+  {{end}}
+  <table class="prompt-table">
+    <thead><tr><th scope="col">Prompt</th><th scope="col">Effective source</th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <td><a href="{{.Href}}">{{.Label}}</a>{{if .Note}}<br><span class="muted">{{.Note}}</span>{{end}}</td>
+        <td>{{.Source}}{{if .Override}} <span class="tag">chat override</span>{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+{{end}}
