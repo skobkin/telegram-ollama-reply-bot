@@ -1,0 +1,31 @@
+{{define "title"}}Overrides{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Overrides</h1>
+<p class="muted">Where a chat deviates from the global settings and prompts. A cell appears only where the chat has its own value; it links to the setting or prompt. {{.Deviating}} of {{.Chats}} known chat(s) deviate.</p>
+{{if .Rows}}
+<div class="table-scroll">
+<table class="overrides">
+  <thead>
+    <tr>
+      <th scope="col">Chat</th>
+      {{range .Columns}}<th scope="col">{{.Label}}{{if .Prompt}} <span class="tag">prompt</span>{{end}}</th>{{end}}
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Rows}}
+    <tr>
+      <th scope="row"><a href="{{.Href}}">{{.Name}}</a></th>
+      {{range .Cells}}
+      {{if .Set}}<td class="cell-set"><a href="{{.Href}}">{{.Text}}</a>{{if .Inactive}} <span class="tag">inactive</span>{{end}}</td>{{else}}<td class="cell-empty"></td>{{end}}
+      {{end}}
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<section class="card"><p>No chat deviates from the global settings and prompts.</p></section>
+{{end}}
+{{end}}
+{{end}}

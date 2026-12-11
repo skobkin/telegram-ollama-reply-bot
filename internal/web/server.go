@@ -181,6 +181,8 @@ func (s *Server) routes() {
 	s.registerStatusRoutes()
 	s.registerGlobalRoutes()
 	s.registerPromptRoutes()
+	s.registerChatRoutes()
+	s.registerAccessRoutes()
 	s.registerStatsRoutes()
 	s.registerStaticRoutes()
 

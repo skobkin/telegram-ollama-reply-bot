@@ -1,0 +1,19 @@
+{{define "title"}}{{.Data.Heading}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{.Heading}}</h1>
+<section class="card">
+  {{range .Lines}}<p>{{.}}</p>{{end}}
+  {{with .Warning}}<p class="flash flash-warn" role="alert">{{.}}</p>{{end}}
+  <form method="post" action="{{.Action}}">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+    <input type="hidden" name="confirm" value="1">
+    <p class="actions">
+      <button type="submit" class="{{if .Danger}}button-danger{{else}}button-primary{{end}}">{{.Button}}</button>
+      <a href="{{.Cancel}}">Cancel</a>
+    </p>
+  </form>
+</section>
+{{end}}
+{{end}}

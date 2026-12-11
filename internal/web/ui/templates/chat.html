@@ -1,0 +1,60 @@
+{{define "title"}}{{.Data.Name}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/chats">&larr; Chats</a></p>
+<h1>{{.Name}}</h1>
+<section class="card">
+  <dl class="facts">
+    <dt>Chat ID</dt><dd><code>{{.IDText}}</code></dd>
+    {{if .Known}}<dt>Type</dt><dd>{{.Type}}</dd>{{else}}<dt>Known</dt><dd>The bot has not seen this chat.</dd>{{end}}
+    <dt>Access</dt><dd>{{.Access}}</dd>
+    <dt>Interactivity</dt><dd>{{.Mode}}{{if .ModeOverridden}} <span class="tag tag-override">Overridden</span>{{end}}</dd>
+    <dt>Profile</dt><dd>{{.Profile}}{{if .ProfileOverridden}} <span class="tag tag-override">Overridden</span>{{end}}</dd>
+  </dl>
+  {{with .Warning}}<p class="flash flash-warn" role="note">{{.}}</p>{{end}}
+</section>
+
+<section class="card">
+  <h2>Overrides</h2>
+  {{if or .SettingOverrides .PromptOverrides}}
+  <dl class="facts">
+    {{if .SettingOverrides}}<dt>Settings</dt><dd>{{range $i, $l := .SettingOverrides}}{{if $i}}, {{end}}{{$l}}{{end}}</dd>{{end}}
+    {{if .PromptOverrides}}<dt>Prompts</dt><dd>{{range $i, $l := .PromptOverrides}}{{if $i}}, {{end}}{{$l}}{{end}}</dd>{{end}}
+  </dl>
+  {{else}}
+  <p>None: everything is inherited from the global values.</p>
+  {{end}}
+  <p class="actions">
+    <a class="button-link" href="{{.SettingsHref}}">Settings</a>
+    <a class="button-link" href="{{.PromptsHref}}">Prompts</a>
+  </p>
+</section>
+
+<section class="card">
+  <h2>Access</h2>
+  <p>{{.Access}}.</p>
+  {{if .Allowlisted}}
+  <p><a href="{{.RemoveHref}}">Remove from the allowlist</a></p>
+  {{else if .Known}}
+  <form method="post" action="/access/allowlist" class="inline-form">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="chat" value="{{.IDText}}">
+    <input type="hidden" name="action" value="add">
+    <input type="hidden" name="return" value="chat">
+    <button type="submit">Add to the allowlist</button>
+  </form>
+  {{end}}
+</section>
+
+{{if or .SettingOverrides .PromptOverrides}}
+<section class="card">
+  <h2>Reset</h2>
+  <p>Each reset asks for a confirmation first. Access is not changed.</p>
+  <p class="actions">
+    {{if .SettingOverrides}}<a class="button-link danger" href="{{.ResetSettingsHref}}">Reset settings (keep prompts)</a>{{end}}
+    <a class="button-link danger" href="{{.ResetAllHref}}">Reset all settings and prompts</a>
+  </p>
+</section>
+{{end}}
+{{end}}
+{{end}}

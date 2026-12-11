@@ -1,0 +1,6 @@
+{{define "title"}}Review changes — {{.Data.Name}}{{end}}
+{{define "content"}}
+<p class="crumbs"><a href="{{.Data.ChatHref}}">&larr; {{.Data.Name}}</a></p>
+<h1>Review changes <span class="muted">— {{.Data.Name}}</span></h1>
+{{template "review-form" .Data.Review}}
+{{end}}

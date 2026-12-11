@@ -1,0 +1,41 @@
+{{define "title"}}Chats{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Chats</h1>
+<p class="muted">Chats the bot has seen. Access policy: <strong>{{.Policy}}</strong> (<a href="/access">manage access</a>).</p>
+<form method="get" action="/chats" class="card chat-filter">
+  <label>Search <input type="search" name="q" value="{{.Query}}" placeholder="Name, @username or chat id"></label>
+  <label>Type
+    <select name="type">
+      <option value="all"{{if eq .Type "all"}} selected{{end}}>All</option>
+      <option value="groups"{{if eq .Type "groups"}} selected{{end}}>Groups</option>
+      <option value="private"{{if eq .Type "private"}} selected{{end}}>Private</option>
+    </select>
+  </label>
+  <button type="submit" class="button-primary">Filter</button>
+  {{if .Filtered}}<a href="/chats">Clear</a>{{end}}
+</form>
+<section class="card">
+  {{if .Rows}}
+  <table class="chat-table">
+    <thead><tr><th scope="col">Chat</th><th scope="col">Type</th><th scope="col">ID</th><th scope="col">Access</th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <th scope="row"><a href="{{.Href}}">{{.Name}}</a></th>
+        <td>{{.Type}}</td>
+        <td><code>{{.ID}}</code></td>
+        <td>{{.Access}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  <p class="muted pager">{{.Total}} chat(s){{if gt .Pages 1}}, page {{.Page}} of {{.Pages}}{{end}}.
+    {{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">&larr; Previous</a>{{end}}
+    {{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next &rarr;</a>{{end}}</p>
+  {{else}}
+  <p>{{if .Filtered}}No chats match.{{else}}The bot has not seen any chat yet.{{end}}</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}

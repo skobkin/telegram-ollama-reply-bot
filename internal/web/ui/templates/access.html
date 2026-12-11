@@ -1,0 +1,49 @@
+{{define "title"}}Access{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Access</h1>
+<section class="card">
+  <dl class="facts">
+    <dt>Policy</dt><dd><strong>{{.Policy}}</strong></dd>
+  </dl>
+  <p>{{.PolicyText}}</p>
+  <p><a class="button-link{{if .SwitchDanger}} danger{{end}}" href="{{.SwitchHref}}">Switch to {{.SwitchTo}}</a></p>
+</section>
+
+<section class="card">
+  <h2>Allowlist ({{.Count}})</h2>
+  {{if .Rows}}
+  <table class="chat-table">
+    <thead><tr><th scope="col">Chat</th><th scope="col">ID</th><th scope="col">Type</th><th scope="col">Added</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <th scope="row">{{if .Known}}<a href="{{.ChatHref}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th>
+        <td><code>{{.ID}}</code></td>
+        <td>{{.Type}}</td>
+        <td>{{.Added}}</td>
+        <td><a href="{{.RemoveHref}}">Remove</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{if gt .Pages 1}}<p class="muted pager">Page {{.Page}} of {{.Pages}}.
+    {{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">&larr; Previous</a>{{end}}
+    {{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next &rarr;</a>{{end}}</p>{{end}}
+  {{else}}
+  <p>The allowlist is empty{{if eq .Policy "allowlist"}}: no ordinary chats are allowed under the allowlist policy{{end}}.</p>
+  {{end}}
+</section>
+
+<section class="card">
+  <h2>Add a chat</h2>
+  <p class="muted">Only chats the bot has seen can be added; find the id on the <a href="/chats">Chats</a> page.</p>
+  <form method="post" action="/access/allowlist" class="inline-form">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="action" value="add">
+    <label>Chat ID <input type="text" name="chat" inputmode="numeric" autocomplete="off" required></label>
+    <button type="submit" class="button-primary">Add to the allowlist</button>
+  </form>
+</section>
+{{end}}
+{{end}}

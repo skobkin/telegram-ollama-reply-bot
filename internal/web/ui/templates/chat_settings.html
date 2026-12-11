@@ -1,0 +1,7 @@
+{{define "title"}}Settings — {{.Data.Name}}{{end}}
+{{define "content"}}
+<p class="crumbs"><a href="{{.Data.ChatHref}}">&larr; {{.Data.Name}}</a></p>
+<h1>Settings <span class="muted">— {{.Data.Name}}</span></h1>
+<p class="muted">Prompts and the decision instructions of this chat are on the <a href="{{.Data.PromptsHref}}">prompts page</a>.</p>
+{{template "settings-form" .Data.Form}}
+{{end}}
