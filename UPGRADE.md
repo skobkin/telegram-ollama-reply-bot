@@ -41,7 +41,9 @@ variables in the README table stay in the environment.
   cannot deliver still stops the boot.
 - **Search**: `SEARCH__BACKEND` and `SEARCH__CHAIN` become one ordered provider list; a chain without a known provider
   imports as an empty list, which turns web search off. A provider can only be selected while its API key is set; a
-  selected provider whose key is removed later is skipped.
+  selected provider whose key is removed later is skipped. **A search key rejected at startup (refused or out of
+  credits) no longer aborts the boot**: that provider is skipped with a warning, the menu shows why, and the other
+  selected providers keep working.
 - **Image recognition**: the recognizer is chosen in the menu, and image recognition can now also be switched per
   chat. MiniMax can only be selected while `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY` is set. MiniMax selected
   without a key, or with a key rejected at startup, **no longer aborts the boot**: image recognition is off (images are

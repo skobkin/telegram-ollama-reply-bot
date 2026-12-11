@@ -122,7 +122,10 @@ Search providers can only be selected while their API key is set
 (`PROVIDERS__TAVILY__API_KEY`, `PROVIDERS__KAGI__API_KEY`); MiniMax image
 recognition likewise needs `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY`. If a
 selected provider or recognizer loses its key, it is skipped (search) or image
-recognition turns off with a startup warning (MiniMax); the menu says why.
+recognition turns off with a startup warning (MiniMax); the menu says why. A key
+that the provider rejects at startup (refused, or no credits left) is handled
+the same way: the provider or recognizer is skipped with a warning until the
+key is fixed and the bot restarts, instead of stopping the boot.
 
 ### Network routing and the System One endpoint
 

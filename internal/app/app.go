@@ -524,16 +524,11 @@ func Run(ctx context.Context) (runErr error) {
 	ext := extractor.NewPipeline(contentFetcher, extractBackends, logManager.Logger("content/extractor"))
 	// Every provider with an API key is built; each request uses the ones
 	// the search_providers setting lists. The boot probe covers the
-	// providers selected now that have a key: to start past a provider that
-	// rejects its key, remove the key.
+	// providers selected now that have a key; one that rejects its key is
+	// skipped with a warning until the key is fixed and the bot restarts.
 	searchRouter := search.NewRouter(cfg.Providers, httpclient.New(), logManager.Logger("content/search"))
-	searchSource, searchOpts := searchWiring(searchRouter)
-	if err := verifySearcherAuth(ctx, searchRouter.For(bootConfig.Runtime.SearchProviders), logger); err != nil {
-		logger.Error("search provider rejected credentials", "error", err)
-		sentry.CaptureException(err)
-
-		return err
-	}
+	rejectedSearch := probeSearchProviders(ctx, searchRouter, bootConfig.Runtime.SearchProviders, logger)
+	searchSource, searchOpts := searchWiring(searchRouter, rejectedSearch)
 	stores := memory.New(memory.Config{
 		MaxBytes:           cfg.State.MaxBytes,
 		HistoryMaxBytes:    cfg.State.HistoryMaxBytes,

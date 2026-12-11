@@ -77,7 +77,12 @@ Notes:
 - **Search providers** lists only providers whose API key is set
   (`PROVIDERS__*__API_KEY`). A stored provider whose key was later removed is
   skipped per request and shown as "no API key". An empty list turns search
-  off; the per-chat web search switch remains the permission.
+  off; the per-chat web search switch remains the permission. At startup each
+  selected provider with a key is probed on its own; one that rejects its key
+  (refused or out of credits) is skipped with a WARN and shown as "API key
+  rejected at start" until the key is fixed and the bot restarts. The bot
+  still starts: the selection lives in the database, and a bot that cannot
+  start could not be reconfigured. Transient probe failures keep the provider.
 - **Image recognizer**: MiniMax can only be selected while its API key is set.
   If MiniMax is stored but the key is missing, or the key is rejected at
   startup, recognition is off at runtime (the stored choice is kept) and the

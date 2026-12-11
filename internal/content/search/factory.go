@@ -3,6 +3,7 @@ package search
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -58,6 +59,14 @@ func (r *Router) Available() []string {
 	}
 
 	return names
+}
+
+// Remove drops a provider, e.g. one whose key the boot probe rejected: it
+// is no longer available and serves no request. It is meant for boot-time
+// wiring, before the router serves requests, and is not safe to call
+// concurrently with For or Available.
+func (r *Router) Remove(name string) {
+	r.providers = slices.DeleteFunc(r.providers, func(p namedSearcher) bool { return p.name == name })
 }
 
 // For returns the searcher for the named providers that have a key, in the

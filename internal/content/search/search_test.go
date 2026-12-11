@@ -200,6 +200,26 @@ func TestRouterForUsesTheRequestedProviders(t *testing.T) {
 	}
 }
 
+// A provider removed at boot (its key was rejected) is neither listed as
+// available nor used by any request.
+func TestRouterRemoveDropsTheProvider(t *testing.T) {
+	t.Parallel()
+
+	router := &Router{providers: []namedSearcher{{name: "tavily", searcher: stubSearcher{}}, {name: "kagi", searcher: stubSearcher{}}}, logger: testLogger()}
+	router.Remove("tavily")
+	router.Remove("unknown")
+
+	if got := router.Available(); len(got) != 1 || got[0] != "kagi" {
+		t.Fatalf("Available() = %v, want [kagi]", got)
+	}
+	if router.For([]string{"tavily"}) != nil {
+		t.Fatal("a removed provider must not serve requests")
+	}
+	if router.For([]string{"tavily", "kagi"}) == nil {
+		t.Fatal("the remaining provider must still serve requests")
+	}
+}
+
 func TestStaticSourceIgnoresTheProviderList(t *testing.T) {
 	t.Parallel()
 
