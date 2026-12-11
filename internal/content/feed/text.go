@@ -2,6 +2,7 @@ package feed
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
@@ -17,6 +18,25 @@ func PlainText(s string, maxRunes int) string {
 	}
 
 	var out strings.Builder
+	// Whitespace is collapsed while writing, so out only grows with visible
+	// text and the early stop below measures what the result will hold:
+	// indentation and empty tags must not use up the budget before the text.
+	pendingSpace := false
+	writeText := func(text []byte) {
+		for len(text) > 0 {
+			r, size := utf8.DecodeRune(text)
+			if unicode.IsSpace(r) {
+				pendingSpace = true
+			} else {
+				if pendingSpace && out.Len() > 0 {
+					out.WriteByte(' ')
+				}
+				pendingSpace = false
+				out.Write(text[:size])
+			}
+			text = text[size:]
+		}
+	}
 	// Stop tokenizing once enough text is collected: a summary is capped
 	// anyway and feeds can carry whole articles.
 	enough := func() bool { return maxRunes > 0 && out.Len() > maxRunes*utf8.UTFMax }
@@ -33,7 +53,7 @@ func PlainText(s string, maxRunes int) string {
 		switch tokenType {
 		case html.TextToken:
 			if !skipping {
-				out.Write(tokenizer.Text())
+				writeText(tokenizer.Text())
 			}
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
 			name, _ := tokenizer.TagName()
@@ -41,7 +61,7 @@ func PlainText(s string, maxRunes int) string {
 				skipping = tokenType == html.StartTagToken
 			}
 			// Tags separate words: "a<br>b" reads as "a b", not "ab".
-			out.WriteByte(' ')
+			pendingSpace = true
 		}
 	}
 

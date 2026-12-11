@@ -271,6 +271,21 @@ func TestPlainTextBoundsWorkOnHugeInput(t *testing.T) {
 	}
 }
 
+// Indentation and empty markup before the text must not count toward the
+// early stop: pretty-printed article HTML would otherwise yield an empty or
+// cut-short summary with no ellipsis.
+func TestPlainTextIgnoresWhitespaceAndMarkupBeforeTheText(t *testing.T) {
+	t.Parallel()
+
+	in := strings.Repeat("<div>\n        ", 500) + "<p>Hello world, this is the real article text.</p>"
+	if got := PlainText(in, 300); got != "Hello world, this is the real article text." {
+		t.Fatalf("PlainText = %q", got)
+	}
+	if got := PlainText(in, 11); got != "Hello worl…" {
+		t.Fatalf("capped PlainText = %q", got)
+	}
+}
+
 func TestDiscover(t *testing.T) {
 	t.Parallel()
 
