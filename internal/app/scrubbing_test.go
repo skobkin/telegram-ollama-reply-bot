@@ -187,12 +187,12 @@ func TestSentryBeforeSendScrubsAllStringSurfaces(t *testing.T) {
 		Transaction: "task LLMFIXTURE",
 		Fingerprint: []string{"fp", "LLMFIXTURE"},
 		Tags:        map[string]string{"route": "LLMFIXTURE"},
-		Extra: map[string]any{
-			"detail": "LLMFIXTURE",
-			"nested": map[string]any{"deep": []any{"LLMFIXTURE", 42}},
-		},
 		Contexts: map[string]sentry.Context{
 			"runtime": {"version": "LLMFIXTURE"},
+			"payload": {
+				"detail": "LLMFIXTURE",
+				"nested": map[string]any{"deep": []any{"LLMFIXTURE", 42}},
+			},
 		},
 		Breadcrumbs: []*sentry.Breadcrumb{
 			{
@@ -235,8 +235,8 @@ func TestSentryBeforeSendScrubsAllStringSurfaces(t *testing.T) {
 		t.Error(failure)
 	}
 
-	if event.Extra["detail"] != "[REDACTED:llm-api-token]" {
-		t.Fatalf("Extra value not scrubbed: %v", event.Extra["detail"])
+	if event.Contexts["payload"]["detail"] != "[REDACTED:llm-api-token]" {
+		t.Fatalf("context value not scrubbed: %v", event.Contexts["payload"]["detail"])
 	}
 
 	if event.Request.Headers["Authorization"] != "Bearer [REDACTED:llm-api-token]" {
@@ -248,7 +248,7 @@ func TestSentryBeforeSendScrubsAllStringSurfaces(t *testing.T) {
 	}
 
 	// Numbers survive nested walks untouched.
-	nested := event.Extra["nested"].(map[string]any)["deep"].([]any)
+	nested := event.Contexts["payload"]["nested"].(map[string]any)["deep"].([]any)
 	if nested[1] != 42 {
 		t.Fatalf("non-string nested value was altered: %v", nested[1])
 	}
@@ -276,15 +276,9 @@ func collectLeakFailures(event *sentry.Event) []string {
 		check("tag "+key, tag)
 	}
 
-	for _, failure := range collectMapLeakFailures(event.Extra) {
-		failures = append(failures, "extra: "+failure)
-	}
-
 	for name, contextData := range event.Contexts {
-		for key, value := range contextData {
-			if s, ok := value.(string); ok && containsAny(s, "LLMFIXTURE") {
-				failures = append(failures, "context "+name+"."+key+": "+s)
-			}
+		for _, failure := range collectMapLeakFailures(contextData) {
+			failures = append(failures, "context "+name+": "+failure)
 		}
 	}
 
@@ -417,15 +411,17 @@ func TestSentryBeforeSendDeepNestingAndCyclesNoPanic(t *testing.T) {
 	cursor["payload"] = "LLMFIXTURE"
 
 	event := &sentry.Event{
-		Extra: map[string]any{
-			"cyclic": cyclic,
-			"deep":   deep,
+		Contexts: map[string]sentry.Context{
+			"payload": {
+				"cyclic": cyclic,
+				"deep":   deep,
+			},
 		},
 	}
 
 	hook(event, nil) // must not panic or hang
 
-	rendered := fmt.Sprintf("%v %v", event.Extra["cyclic"], event.Extra["deep"])
+	rendered := fmt.Sprintf("%v %v", event.Contexts["payload"]["cyclic"], event.Contexts["payload"]["deep"])
 	if strings.Contains(rendered, "LLMFIXTURE") {
 		t.Fatalf("content past the depth cap survived unredacted: %s", rendered)
 	}
@@ -525,13 +521,13 @@ func TestSentryBeforeSendSerializedPayloadFailClosed(t *testing.T) {
 
 	event := sentry.NewEvent()
 	event.Message = "leaky payload"
-	event.Extra = map[string]any{
+	event.Contexts = map[string]sentry.Context{"payload": {
 		"deep": deep,
 		// A custom struct the typed walk cannot enter.
 		"opaque": struct{ Token string }{Token: "LLMFIXTURE"},
 		// A map key embedding the secret.
 		"note LLMFIXTURE": "value",
-	}
+	}}
 
 	hub.CaptureEvent(event)
 	hub.Flush(time.Second)
@@ -583,8 +579,8 @@ func TestSentryBeforeSendStatefulMarshalerPayload(t *testing.T) {
 
 	event := &sentry.Event{
 		Message: "stateful payload",
-		Extra: map[string]any{
-			"payload": &statefulPayload{},
+		Contexts: map[string]sentry.Context{
+			"extra": {"payload": &statefulPayload{}},
 		},
 	}
 
@@ -619,8 +615,8 @@ func TestSentryBeforeSendDecodesEscapedSecrets(t *testing.T) {
 	hook := newSentryBeforeSend(newSecretScrubber(cfg))
 
 	event := &sentry.Event{
-		Extra: map[string]any{
-			"payload": struct{ Tok string }{Tok: "ESC&FIXTURE"},
+		Contexts: map[string]sentry.Context{
+			"extra": {"payload": struct{ Tok string }{Tok: "ESC&FIXTURE"}},
 		},
 	}
 

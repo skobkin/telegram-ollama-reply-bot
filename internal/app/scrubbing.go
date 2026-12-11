@@ -492,7 +492,7 @@ func newSentryBeforeSend(scrubber *secretscrub.Scrubber) func(*sentry.Event, *se
 	}
 }
 
-// Arbitrary payload maps (mechanism data, breadcrumb data, extra, contexts)
+// Arbitrary payload maps (mechanism data, breadcrumb data, contexts)
 // are scrubbed through the shared serialization boundary of
 // secretscrub.Scrubber.ScrubMap, which copies them into event-owned storage
 // with depth-capped, fail-closed traversal.
@@ -505,7 +505,7 @@ func scrubEvent(scrubber *secretscrub.Scrubber, event *sentry.Event) {
 	event.Message = scrubber.Scrub(event.Message)
 	event.Transaction = scrubber.Scrub(event.Transaction)
 
-	// Scope-sourced payloads (breadcrumbs, fingerprint, extra, contexts) are
+	// Scope-sourced payloads (breadcrumbs, fingerprint, contexts) are
 	// shared by reference between concurrent events, so every scrubbed copy
 	// is event-owned instead of mutating shared memory in place.
 	if len(event.Fingerprint) > 0 {
@@ -572,7 +572,6 @@ func scrubEvent(scrubber *secretscrub.Scrubber, event *sentry.Event) {
 	}
 
 	scrubStringMap(scrubber, event.Tags)
-	event.Extra = scrubber.ScrubMap(event.Extra)
 
 	// The contexts map is rebuilt so context names — caller-chosen strings
 	// that could embed secret material — are scrubbed alongside their data.
