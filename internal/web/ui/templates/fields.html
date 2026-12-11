@@ -1,0 +1,118 @@
+{{/* Shared pieces of the settings forms. Parsed with every page, so a page
+     that edits settings calls "settings-form" or "review-form". */}}
+
+{{define "field"}}
+{{if .Ref}}
+<div class="field field-ref" id="ref-{{.Spec.Name}}">
+  <span class="field-label">{{.Spec.Label}}</span>
+  <p class="field-note">Set once, under <a href="#{{.Ref}}">{{.RefSection}}</a>.</p>
+</div>
+{{else}}
+<div class="field{{if .Error}} has-error{{end}}" id="{{.Anchor}}" data-field="{{.Spec.Name}}" data-control="{{.Control}}" data-orig="{{.Orig}}"{{if .ClearNoop}} data-clear-noop="1"{{end}}>
+  <div class="field-head">
+    <label class="field-label" for="in-{{.Spec.Name}}">{{.Spec.Label}}</label>
+    {{if not .Global}}{{if .Overridden}}<span class="tag tag-override">Overridden</span>{{else}}<span class="tag">Inherited</span>{{end}}{{end}}
+  </div>
+  {{if eq .Control "bool"}}{{template "field-bool" .}}
+  {{else if eq .Control "select"}}{{template "field-select" .}}
+  {{else if eq .Control "list"}}{{template "field-list" .}}
+  {{else if eq .Control "text"}}{{template "field-text" .}}
+  {{else}}{{template "field-string" .}}{{end}}
+  {{if .Error}}<p class="field-error" id="err-{{.Spec.Name}}" role="alert">{{.Error}}</p>{{end}}
+  {{with .Spec.Help}}<p class="field-help">{{.}}</p>{{end}}
+  {{with .Hint}}<p class="field-hint">{{.}}</p>{{end}}
+  {{if and (not .Global) (not .Overridden)}}{{if .Inherited}}<p class="field-hint">Global value: {{.Inherited}}</p>{{end}}{{end}}
+  {{if .Clearable}}
+  <label class="field-clear"><input type="checkbox" name="clear.{{.Spec.Name}}" value="1"{{if .Clear}} checked{{end}}> {{if .Global}}Clear (unset){{else}}Use the global value{{end}}</label>
+  {{end}}
+  <input type="hidden" name="orig.{{.Spec.Name}}" value="{{.Orig}}">
+  <input type="hidden" name="before.{{.Spec.Name}}" value="{{.Before.Value}}">
+  {{if not .Global}}<input type="hidden" name="beforeset.{{.Spec.Name}}" value="{{if .Before.Set}}1{{else}}0{{end}}">{{end}}
+</div>
+{{end}}
+{{end}}
+
+{{define "field-datalist"}}{{if .Suggestions}}<datalist id="dl-{{.Spec.Name}}">{{range .Suggestions}}<option value="{{.Value}}"{{if .Label}} label="{{.Label}}"{{end}}></option>{{end}}</datalist>{{end}}{{end}}
+
+{{define "field-string"}}
+<input type="text" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off" spellcheck="false"{{if .Suggestions}} list="dl-{{.Spec.Name}}"{{end}}{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+{{template "field-datalist" .}}
+{{end}}
+
+{{define "field-text"}}
+<textarea id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="5"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Current}}</textarea>
+{{end}}
+
+{{define "field-bool"}}
+<input type="hidden" name="f.{{.Spec.Name}}" value="false">
+<label class="switch"><input type="checkbox" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="true"{{if .Checked}} checked{{end}}> <span>On</span></label>
+{{end}}
+
+{{define "field-select"}}
+<select id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+  {{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</option>{{end}}
+</select>
+{{end}}
+
+{{define "field-list"}}
+<textarea id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="4" data-list{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Lines}}</textarea>
+<p class="field-hint">One entry per line; the order matters. Available:
+  {{range $i, $c := .Choices}}{{if $i}}, {{end}}<code>{{$c.Value}}</code>{{if $c.Reason}} (unavailable: {{$c.Reason}}){{end}}{{end}}.</p>
+{{end}}
+
+{{define "settings-form"}}
+{{with .Intro}}<p class="muted">{{.}}</p>{{end}}
+{{if .ErrorCount}}<p class="flash flash-error" role="alert">{{.ErrorCount}} setting(s) could not be accepted. Fix them below; nothing was saved.</p>{{end}}
+<nav class="anchors" aria-label="Sections">
+  <ul>{{range .Sections}}<li{{if .Child}} class="child"{{end}}><a href="#{{.Anchor}}">{{.Section.Title}}</a></li>{{end}}</ul>
+</nav>
+<form method="post" action="{{.ReviewURL}}" class="settings-form" data-settings-form>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{range .Sections}}
+  {{if .Hub}}
+  <h2 class="hub" id="{{.Anchor}}">{{.Section.Title}}</h2>
+  {{else}}
+  <section class="card" id="{{.Anchor}}">
+    {{if .Child}}<h3>{{.Section.Title}}</h3>{{else}}<h2>{{.Section.Title}}</h2>{{end}}
+    {{range .Status}}<p class="section-status">{{.}}</p>{{end}}
+    {{range .Fields}}{{template "field" .}}{{end}}
+  </section>
+  {{end}}
+  {{end}}
+  <div class="savebar" data-savebar>
+    <span class="savebar-count" data-count aria-live="polite">Edit a setting, then review the changes.</span>
+    <button type="submit" class="button-primary">Review changes</button>
+  </div>
+</form>
+{{end}}
+
+{{define "review-form"}}
+{{if .StaleCount}}<p class="flash flash-warn" role="alert">{{.StaleCount}} setting(s) changed since you opened the form, by someone else or in the Telegram menu. Nothing was saved. Check them below: saving now replaces their current value with yours.</p>{{end}}
+{{range .Notes}}<p class="flash flash-warn" role="note">{{.}}</p>{{end}}
+<form method="post" action="{{.SaveURL}}" class="review-form">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <table class="review">
+    <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
+    <tbody>
+    {{range .Items}}
+    <tr{{if .Stale}} class="stale"{{end}}>
+      <th scope="row">{{.Label}}{{if .Stale}}<br><span class="tag tag-stale">Changed by someone else meanwhile</span>{{end}}</th>
+      <td class="old">{{.Old}}</td>
+      <td class="new">{{.New}}{{if .Cleared}} <span class="tag">cleared</span>{{end}}
+        <input type="hidden" name="f.{{.Name}}" value="{{.Value}}">
+        {{if .Clear}}<input type="hidden" name="clear.{{.Name}}" value="1">{{end}}
+        <input type="hidden" name="orig.{{.Name}}" value="{{.Orig}}">
+        <input type="hidden" name="before.{{.Name}}" value="{{.Before.Value}}">
+        <input type="hidden" name="beforeset.{{.Name}}" value="{{if .Before.Set}}1{{else}}0{{end}}">
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <div class="savebar static">
+    <button type="submit" class="button-primary">Save {{len .Items}} change(s)</button>
+    <button type="submit" class="button-secondary" formaction="{{.EditURL}}">Edit again</button>
+    <a href="{{.CancelURL}}">Discard</a>
+  </div>
+</form>
+{{end}}

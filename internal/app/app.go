@@ -728,11 +728,11 @@ func Run(ctx context.Context) (runErr error) {
 	if systemOneClient.Configured() {
 		systemOneDiscovery = purposeDiscovery{lister: systemOneClient, purpose: modelcaps.Decisions}
 	}
-	controllerOpts = append(controllerOpts, core.WithModelDiscovery(
-		purposeDiscovery{lister: llmc, purpose: modelcaps.Chat},
-		purposeDiscovery{lister: imageDiscovery, purpose: modelcaps.Vision},
-		systemOneDiscovery,
-	))
+	chatDiscovery := purposeDiscovery{lister: llmc, purpose: modelcaps.Chat}
+	visionDiscovery := purposeDiscovery{lister: imageDiscovery, purpose: modelcaps.Vision}
+	controllerOpts = append(controllerOpts, core.WithModelDiscovery(chatDiscovery, visionDiscovery, systemOneDiscovery))
+	// The web settings pages suggest models from the same providers.
+	var imageGenDiscovery core.ModelDiscovery
 	if imageGenerator != nil {
 		imageGenCfg := cfg.LLM
 		imageGenCfg.Backends.OpenAICompat = config.OpenAICompatBackendConfig{
@@ -747,9 +747,8 @@ func Run(ctx context.Context) (runErr error) {
 
 			return err
 		}
-		controllerOpts = append(controllerOpts, core.WithImageGenerationDiscovery(
-			purposeDiscovery{lister: imageGenModels, purpose: modelcaps.ImageGeneration},
-		))
+		imageGenDiscovery = purposeDiscovery{lister: imageGenModels, purpose: modelcaps.ImageGeneration}
+		controllerOpts = append(controllerOpts, core.WithImageGenerationDiscovery(imageGenDiscovery))
 	}
 	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
@@ -770,6 +769,7 @@ func Run(ctx context.Context) (runErr error) {
 			AdminIDs:   cfg.Bot.AdminIDs,
 			Deployment: adminDeployment,
 			Stats:      statsCollector,
+			Models:     newWebModelLister(chatDiscovery, visionDiscovery, systemOneDiscovery, imageGenDiscovery),
 			BuildInfo:  web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
 			StartedAt:  startedAt,
 			UnreadEnv:  config.UnreadEnvVars(os.Environ()),

@@ -179,6 +179,7 @@ func publicOrigin(raw string) (string, error) {
 func (s *Server) routes() {
 	s.registerAuthRoutes()
 	s.registerStatusRoutes()
+	s.registerGlobalRoutes()
 	s.registerPromptRoutes()
 	s.registerStaticRoutes()
 

@@ -6,12 +6,17 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/web/ui"
 )
 
 const layoutFile = "layout.html"
+
+// partialFiles are template files that only hold shared {{define}} blocks:
+// they are parsed into every page's set and are not pages themselves.
+var partialFiles = []string{"fields.html"}
 
 // NavItem is one entry of the navigation bar; an entry with Children is a
 // group heading (with or without a page of its own).
@@ -116,11 +121,21 @@ func newRenderer(fsys fs.FS, assets *ui.Assets) (*renderer, error) {
 
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || name == layoutFile || !strings.HasSuffix(name, ".html") {
+		if e.IsDir() || name == layoutFile || !strings.HasSuffix(name, ".html") || slices.Contains(partialFiles, name) {
 			continue
 		}
 
-		t, err := template.New(name).Funcs(funcs).ParseFS(fsys, layoutFile, name)
+		files := []string{layoutFile}
+
+		for _, partial := range partialFiles {
+			if _, err := fs.Stat(fsys, partial); err == nil {
+				files = append(files, partial)
+			}
+		}
+
+		files = append(files, name)
+
+		t, err := template.New(name).Funcs(funcs).ParseFS(fsys, files...)
 		if err != nil {
 			return nil, fmt.Errorf("parse template %s: %w", name, err)
 		}
