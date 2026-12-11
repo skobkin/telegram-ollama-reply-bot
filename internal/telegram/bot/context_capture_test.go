@@ -71,7 +71,7 @@ func (f summarizerFunc) SummarizeSilent(ctx context.Context, scope llm.PromptSco
 func TestSummarizeCancelledByShutdownIsNotReportedToSentry(t *testing.T) {
 	counter := bindSentryEventCounter(t)
 
-	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, &dmCatalogSpy{})
+	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, summarizeModelStore())
 	p.bot.extractor = &stubExtractor{article: extractor.Article{Title: "T", Text: strings.Repeat("word ", 50), URL: "https://example.com/a"}}
 	p.bot.sanitizer = markdown.NewTgMarkdownV2Sanitizer()
 
@@ -145,7 +145,7 @@ func TestSummarizeFetchesWithTheSettings(t *testing.T) {
 func TestSummarizeBackendFailureIsStillReportedToSentry(t *testing.T) {
 	counter := bindSentryEventCounter(t)
 
-	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, &dmCatalogSpy{})
+	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, summarizeModelStore())
 	p.bot.extractor = &stubExtractor{article: extractor.Article{Title: "T", Text: strings.Repeat("word ", 50), URL: "https://example.com/a"}}
 	p.bot.sanitizer = markdown.NewTgMarkdownV2Sanitizer()
 	p.bot.llm = summarizerFunc(func(context.Context) error {

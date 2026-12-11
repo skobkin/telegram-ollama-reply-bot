@@ -45,7 +45,7 @@ func TestSummarizeMalformedURLIsNeitherReportedNorLogged(t *testing.T) {
 func TestSummarizeEmptyArticleLogsHostOnly(t *testing.T) {
 	bindSentryEventCounter(t)
 
-	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, &dmCatalogSpy{})
+	p := newPipelineTestBot(t, config.BotConfig{AdminIDs: []int64{7}}, summarizeModelStore())
 	var logs bytes.Buffer
 	p.bot.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	p.bot.extractor = &stubExtractor{article: extractor.Article{URL: "https://example.com/secret/path?token=hunter2"}}

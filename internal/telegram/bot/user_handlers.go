@@ -51,7 +51,26 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 		return nil
 	}
 
-	settings := b.runtimeSettings(ctx.Context())
+	// The operation snapshot: one settings read, taken before any network
+	// work so a chat with no model selected is refused without downloading
+	// the page. Without an admin service the resolved model is empty by
+	// construction, so that case is left to the late ErrModelNotConfigured
+	// branch below.
+	resolved, ok := b.resolveChatConfig(ctx.Context(), message)
+	if !ok {
+		logger.Warn("summarize refused: chat config resolution failed", "chat_id", message.Chat.ID)
+		_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, "Bot settings could not be read. Try again later.")))
+
+		return nil
+	}
+	if b.admin != nil && resolved.SummarizeModel == "" {
+		logger.Warn("summarize refused: no model is selected", "chat_id", message.Chat.ID)
+		_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, noChatModelText)))
+
+		return nil
+	}
+
+	settings := resolved.Runtime
 	article, err := b.extractor.GetArticleFromURL(ctx.Context(), url, extractor.OptionsFor(settings))
 	if err != nil {
 		// The extractor stack reports real defects itself; routine outcomes
