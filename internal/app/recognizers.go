@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	core "telegram-ollama-reply-bot/internal/adminui"
 	"telegram-ollama-reply-bot/internal/vision"
 )
 
@@ -57,15 +56,12 @@ func (s recognizerSet) has(name string) bool {
 	return false
 }
 
-// controllerOptions shows each unavailable recognizer in the admin UI with
-// its reason; such a recognizer cannot be selected.
-func (s recognizerSet) controllerOptions() []core.ControllerOption {
-	opts := make([]core.ControllerOption, 0, len(s.unavailable))
+// markUnavailable shows each unavailable recognizer in the admin UIs with its
+// reason; such a recognizer cannot be selected.
+func (s recognizerSet) markUnavailable(deployment *adminconfig.Deployment) {
 	for name, reason := range s.unavailable {
-		opts = append(opts, core.WithUnavailableOption("image_recognizer", name, reason))
+		deployment.MarkUnavailable("image_recognizer", name, reason)
 	}
-
-	return opts
 }
 
 // warnIfUnavailable warns at boot when the stored recognizer cannot serve

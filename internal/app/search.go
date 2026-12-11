@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	core "telegram-ollama-reply-bot/internal/adminui"
 	"telegram-ollama-reply-bot/internal/content/search"
 )
 
@@ -52,20 +51,21 @@ func probeSearchProviders(ctx context.Context, providers searchProviderSet, sele
 	return rejected
 }
 
-// searchWiring returns the tool's search source and the admin menu options
-// for the providers that have an API key. A provider without one is shown
-// as unavailable with the variable that enables it, and one whose key was
-// rejected at boot with that reason. With no key at all the web search
-// settings are hidden and the tool is not registered (nil source, as an
-// untyped interface value); when keys exist but all were rejected, the
+// searchWiring returns the tool's search source and records, in the
+// deployment both admin UIs read, which providers have no API key. A provider
+// without one is shown as unavailable with the variable that enables it, and
+// one whose key was rejected at boot with that reason. With no key at all the
+// web search settings are hidden and the tool is not registered (nil source,
+// as an untyped interface value); when keys exist but all were rejected, the
 // settings stay visible so the admin sees why search is off.
-func searchWiring(router *search.Router, rejected map[string]string) (search.Source, []core.ControllerOption) {
+func searchWiring(router *search.Router, rejected map[string]string, deployment *adminconfig.Deployment) search.Source {
 	available := router.Available()
 	if len(available) == 0 && len(rejected) == 0 {
-		return nil, []core.ControllerOption{core.WithHiddenWebSearch()}
+		deployment.HideWebSearch = true
+
+		return nil
 	}
 
-	var opts []core.ControllerOption
 	for _, option := range adminconfig.SearchProviderEnumOptions() {
 		if slices.Contains(available, option.Value) {
 			continue
@@ -74,8 +74,8 @@ func searchWiring(router *search.Router, rejected map[string]string) (search.Sou
 		if !wasRejected {
 			reason = "no API key, set " + searchProviderKeyVars[option.Value]
 		}
-		opts = append(opts, core.WithUnavailableOption("search_providers", option.Value, reason))
+		deployment.MarkUnavailable("search_providers", option.Value, reason)
 	}
 
-	return router, opts
+	return router
 }

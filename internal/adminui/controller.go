@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -229,8 +230,8 @@ type ModelDiscovery interface {
 
 // ControllerOptions carries the optional wiring of the controller. Zero
 // values keep every new feature inert: no discovery providers means
-// manual-entry-only pickers, an empty ImageRecognitionEndpoint names the
-// main connector.
+// manual-entry-only pickers, an empty Deployment.ImageRecognitionEndpoint names
+// the main connector.
 type ControllerOptions struct {
 	// ChatModels serves the generation and summarize model pickers (the
 	// backend that serves both features).
@@ -245,19 +246,10 @@ type ControllerOptions struct {
 	// ImageGenerationModels serves the image generation model picker. Nil
 	// means no generation backend is configured.
 	ImageGenerationModels ModelDiscovery
-	// ImageRecognitionEndpoint names where the OpenAI-compatible recognizer
-	// connects, for the Images status line ("dedicated endpoint"). Empty
-	// means the main connector.
-	ImageRecognitionEndpoint string
-	// HideWebSearch hides the web search settings (permission and providers)
-	// while no search provider has an API key in the environment: they can
-	// only narrow an existing capability, so offering them would be
-	// misleading. Hiding is render-time only: stored values stay untouched.
-	HideWebSearch bool
-	// HideImageGeneration hides the image generation settings (permission and
-	// model) while no generation backend is configured in the environment.
-	// Render-time only: stored values stay untouched.
-	HideImageGeneration bool
+	// Deployment holds what this deployment cannot offer: hidden settings,
+	// unusable options with their reasons, and the recognizer endpoint shown
+	// on the Images status line. The web admin UI reads the same value.
+	Deployment adminconfig.Deployment
 	// StatsReport renders the PNG report attached to the statistics export.
 	// Nil keeps the export JSON-only.
 	StatsReport StatsReportRenderer
@@ -274,10 +266,6 @@ type ControllerOptions struct {
 	// configured proactive participation from seeing group messages. Nil
 	// never warns.
 	PrivacyModeBlocks func(context.Context) bool
-	// Unavailable maps a field to the enum or list options this deployment
-	// cannot use, each with the reason shown to the admin (a provider
-	// without an API key). Such options are shown but cannot be selected.
-	Unavailable map[string]map[string]string
 }
 
 // ControllerOption mutates ControllerOptions at wiring time.
@@ -287,13 +275,23 @@ type ControllerOption func(*ControllerOptions)
 // unusable in this deployment, with the reason the editor shows.
 func WithUnavailableOption(field, value, reason string) ControllerOption {
 	return func(o *ControllerOptions) {
-		if o.Unavailable == nil {
-			o.Unavailable = map[string]map[string]string{}
+		o.Deployment.MarkUnavailable(field, value, reason)
+	}
+}
+
+// WithDeployment sets the whole deployment description at once. Options
+// applied after it add to it.
+func WithDeployment(d adminconfig.Deployment) ControllerOption {
+	return func(o *ControllerOptions) {
+		// Copy the map: later options must not write into the caller's.
+		deployment := d
+		if d.Unavailable != nil {
+			deployment.Unavailable = make(map[string]map[string]string, len(d.Unavailable))
+			for field, options := range d.Unavailable {
+				deployment.Unavailable[field] = maps.Clone(options)
+			}
 		}
-		if o.Unavailable[field] == nil {
-			o.Unavailable[field] = map[string]string{}
-		}
-		o.Unavailable[field][value] = reason
+		o.Deployment = deployment
 	}
 }
 
@@ -335,7 +333,7 @@ func WithPrivacyModeCheck(blocks func(context.Context) bool) ControllerOption {
 // connects, shown on the Images status line.
 func WithImageRecognitionEndpoint(endpoint string) ControllerOption {
 	return func(o *ControllerOptions) {
-		o.ImageRecognitionEndpoint = endpoint
+		o.Deployment.ImageRecognitionEndpoint = endpoint
 	}
 }
 
@@ -343,7 +341,7 @@ func WithImageRecognitionEndpoint(endpoint string) ControllerOption {
 // configured).
 func WithHiddenWebSearch() ControllerOption {
 	return func(o *ControllerOptions) {
-		o.HideWebSearch = true
+		o.Deployment.HideWebSearch = true
 	}
 }
 
@@ -351,7 +349,7 @@ func WithHiddenWebSearch() ControllerOption {
 // generation backend is configured).
 func WithHiddenImageGeneration() ControllerOption {
 	return func(o *ControllerOptions) {
-		o.HideImageGeneration = true
+		o.Deployment.HideImageGeneration = true
 	}
 }
 
@@ -826,13 +824,13 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if len(action.Args) != 1 {
 			return errInvalidArg
 		}
-		section, ok := sectionByCode(action.Args[0])
-		if !ok || !section.availableIn(s.Screen.ChatID == 0) {
+		section, ok := adminconfig.SectionByCode(action.Args[0])
+		if !ok || !section.AvailableIn(s.Screen.ChatID == 0) {
 			return errInvalidArg
 		}
 		// Top-level sections open from the hub, children from their parent.
-		fromHub := s.Screen.Kind == ScreenHub && section.parent == ""
-		fromParent := s.Screen.Kind == ScreenSection && section.parent != "" && s.Screen.Section == section.parent
+		fromHub := s.Screen.Kind == ScreenHub && section.Parent == ""
+		fromParent := s.Screen.Kind == ScreenSection && section.Parent != "" && s.Screen.Section == section.Parent
 		if !fromHub && !fromParent {
 			return errInvalidArg
 		}
@@ -1499,7 +1497,7 @@ func (c *Controller) handleValueVerb(ctx context.Context, adminID int64, s *Sess
 	switch spec.Kind {
 	case adminconfig.KindEnum:
 		// validated inside the service Set operation
-		if reason, unavailable := c.opts.Unavailable[name][value]; unavailable {
+		if reason, unavailable := c.opts.Deployment.UnavailableReason(name, value); unavailable {
 			s.setNotice(NoticeWarning, spec.EnumLabel(value)+" is unavailable: "+reason)
 			s.MarkRerender()
 
@@ -1590,7 +1588,7 @@ func (c *Controller) handleListVerb(ctx context.Context, adminID int64, s *Sessi
 		case index >= 0:
 			list = slices.Delete(list, index, index+1)
 		default:
-			if reason, unavailable := c.opts.Unavailable[name][entry]; unavailable {
+			if reason, unavailable := c.opts.Deployment.UnavailableReason(name, entry); unavailable {
 				s.setNotice(NoticeWarning, spec.EnumLabel(entry)+" is unavailable: "+reason)
 				s.MarkRerender()
 
@@ -2056,14 +2054,15 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 		if err != nil {
 			return nil, err
 		}
+		warnings := adminconfig.GlobalWarningFlagsFor(global)
 		screen = b.dashboard(DashboardData{
 			Summary:            summary,
 			RecentChats:        recent,
 			Uptime:             c.manager.Now().Sub(c.started),
 			Stickers:           c.opts.Stickers != nil,
 			PrivacyModeBlocked: c.opts.PrivacyModeBlocks != nil && c.opts.PrivacyModeBlocks(ctx),
-			DebugLogging:       global.RuntimeOrDefault().LogLevel == adminconfig.LogLevelDebug,
-			NoChatModel:        global.ChatModel == "",
+			DebugLogging:       warnings.DebugLogging,
+			NoChatModel:        warnings.NoChatModel,
 		})
 
 	case ScreenCatalog:

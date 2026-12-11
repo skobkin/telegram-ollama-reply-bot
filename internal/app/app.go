@@ -528,7 +528,13 @@ func Run(ctx context.Context) (runErr error) {
 	// skipped with a warning until the key is fixed and the bot restarts.
 	searchRouter := search.NewRouter(cfg.Providers, httpclient.New(), logManager.Logger("content/search"))
 	rejectedSearch := probeSearchProviders(ctx, searchRouter, bootConfig.Runtime.SearchProviders, logger)
-	searchSource, searchOpts := searchWiring(searchRouter, rejectedSearch)
+	// adminDeployment is what this deployment cannot offer, read by every
+	// admin UI: hidden settings, unusable options with their reasons, and the
+	// recognizer endpoint.
+	adminDeployment := adminconfig.Deployment{ImageRecognitionEndpoint: imageEndpoint}
+	// Providers without an API key are shown as unavailable; with none at
+	// all, the web search settings would be no-ops and are hidden.
+	searchSource := searchWiring(searchRouter, rejectedSearch, &adminDeployment)
 	stores := memory.New(memory.Config{
 		MaxBytes:           cfg.State.MaxBytes,
 		HistoryMaxBytes:    cfg.State.HistoryMaxBytes,
@@ -713,18 +719,11 @@ func Run(ctx context.Context) (runErr error) {
 	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
-	controllerOpts = append(controllerOpts, recognizers.controllerOptions()...)
-	if imageEndpoint != "" {
-		controllerOpts = append(controllerOpts, core.WithImageRecognitionEndpoint(imageEndpoint))
-	}
-	// Providers without an API key are shown as unavailable; with none at
-	// all, the web search settings would be no-ops and are hidden.
-	controllerOpts = append(controllerOpts, searchOpts...)
-	if imageGenerator == nil {
-		// Same for image generation: the permission and the model only
-		// narrow a configured backend.
-		controllerOpts = append(controllerOpts, core.WithHiddenImageGeneration())
-	}
+	recognizers.markUnavailable(&adminDeployment)
+	// Image generation settings hide the same way: the permission and the
+	// model only narrow a configured backend.
+	adminDeployment.HideImageGeneration = imageGenerator == nil
+	controllerOpts = append(controllerOpts, core.WithDeployment(adminDeployment))
 	adminUIManager := core.NewManager(nil)
 	adminUIController := core.NewController(adminUIManager, adminService, cfg.Bot.AdminIDs, statsCollector, controllerOpts...)
 	adminAdapter := adminui.NewAdapter(

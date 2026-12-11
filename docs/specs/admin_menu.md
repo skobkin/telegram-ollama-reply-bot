@@ -75,6 +75,15 @@ Hiding rules are render-time only; stored values are never changed:
 The System One decision model appears in both Models and Interactivity and
 opens the same editor.
 
+The sections table, the hiding rules, the unavailable-option reasons, the
+section status lines and value formatting live in `internal/adminconfig`
+(`Sections`, `Deployment`, `DisplayValue`), not in the Telegram layer, and the
+web admin UI reads the same ones. A new setting is therefore one `FieldSpec`
+plus one section entry, and it appears in both UIs. Only the callback codes
+stay in `internal/adminui`. `Deployment` is built once in `app.Run` from the
+environment (no search key, no generation backend, unusable recognizers, the
+recognizer endpoint) and handed to every UI.
+
 ### Section screens
 
 One button per setting, one per row: `Language: English ›`. In a chat the

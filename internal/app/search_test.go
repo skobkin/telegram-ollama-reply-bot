@@ -9,20 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	core "telegram-ollama-reply-bot/internal/adminui"
+	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/content/search"
 	"telegram-ollama-reply-bot/internal/provider"
 )
-
-func applyControllerOptions(opts []core.ControllerOption) core.ControllerOptions {
-	var o core.ControllerOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
-
-	return o
-}
 
 // A provider without an API key is shown but cannot be picked, with the
 // variable that would enable it; with no key at all, the web search settings
@@ -31,11 +22,11 @@ func TestSearchWiringFollowsTheConfiguredKeys(t *testing.T) {
 	t.Parallel()
 
 	kagiOnly := search.NewRouter(config.ProvidersConfig{Kagi: config.KagiProviderConfig{APIKey: "k"}}, http.DefaultClient, nil)
-	source, opts := searchWiring(kagiOnly, nil)
+	var o adminconfig.Deployment
+	source := searchWiring(kagiOnly, nil, &o)
 	if source == nil {
 		t.Fatal("a provider with a key must give the tool a source")
 	}
-	o := applyControllerOptions(opts)
 	if o.HideWebSearch {
 		t.Fatal("web search must stay visible while a provider has a key")
 	}
@@ -47,11 +38,12 @@ func TestSearchWiringFollowsTheConfiguredKeys(t *testing.T) {
 	}
 
 	none := search.NewRouter(config.ProvidersConfig{}, http.DefaultClient, nil)
-	source, opts = searchWiring(none, nil)
+	var hidden adminconfig.Deployment
+	source = searchWiring(none, nil, &hidden)
 	if source != nil {
 		t.Fatal("no provider key means no search source")
 	}
-	if !applyControllerOptions(opts).HideWebSearch {
+	if !hidden.HideWebSearch {
 		t.Fatal("web search settings must be hidden without any provider key")
 	}
 }
@@ -118,9 +110,9 @@ func TestSearchWiringShowsARejectedKey(t *testing.T) {
 
 	router := search.NewRouter(config.ProvidersConfig{Tavily: config.TavilyProviderConfig{APIKey: "t"}}, http.DefaultClient, nil)
 	router.Remove("tavily")
-	_, opts := searchWiring(router, map[string]string{"tavily": searchProviderRejectedReason("tavily")})
+	var o adminconfig.Deployment
+	searchWiring(router, map[string]string{"tavily": searchProviderRejectedReason("tavily")}, &o)
 
-	o := applyControllerOptions(opts)
 	if o.HideWebSearch {
 		t.Fatal("web search must stay visible when keys were rejected")
 	}

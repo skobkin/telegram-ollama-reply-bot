@@ -44,7 +44,7 @@ const (
 )
 
 func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
-	format := func(raw string) string { return formatValue(data.Spec, raw) }
+	format := func(raw string) string { return adminconfig.DisplayValue(data.Spec, raw) }
 
 	var text strings.Builder
 	scope := "🌍 Global"
@@ -95,7 +95,7 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 	}
 	chosen := func(value string) bool {
 		current := data.Value
-		if current == "" && isProfileField(data.Spec.Name) {
+		if current == "" && adminconfig.IsProfileField(data.Spec.Name) {
 			current = string(adminconfig.ProfileNonInteractive)
 		}
 
@@ -260,7 +260,7 @@ func (c *Controller) fieldEditorData(ctx context.Context, state ScreenState) (Fi
 		Models:       state.Models,
 		ModelPage:    state.Page,
 		HasDiscovery: c.discoveryFor(state.Field) != nil,
-		Unavailable:  c.opts.Unavailable[state.Field],
+		Unavailable:  c.opts.Deployment.Unavailable[state.Field],
 	}
 	if data.Global {
 		settings, err := c.service.Store().GetGlobalSettings(ctx)

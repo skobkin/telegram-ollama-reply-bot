@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	core "telegram-ollama-reply-bot/internal/adminui"
 	"telegram-ollama-reply-bot/internal/vision"
 )
 
@@ -78,19 +77,17 @@ func TestRecognizerSetAvailability(t *testing.T) {
 	}
 }
 
-// The admin UI shows each unavailable recognizer with its reason.
-func TestRecognizerSetControllerOptions(t *testing.T) {
+// Each unavailable recognizer is marked in the deployment with its reason.
+func TestRecognizerSetMarksUnavailable(t *testing.T) {
 	t.Parallel()
 
 	set := newRecognizerSet(context.Background(), compatRecognizer(), nil, appTestLogger())
-	var opts core.ControllerOptions
-	for _, apply := range set.controllerOptions() {
-		apply(&opts)
-	}
-	if got := opts.Unavailable["image_recognizer"][adminconfig.RecognizerMiniMaxVLM]; got != minimaxNoKeyReason {
+	var deployment adminconfig.Deployment
+	set.markUnavailable(&deployment)
+	if got := deployment.Unavailable["image_recognizer"][adminconfig.RecognizerMiniMaxVLM]; got != minimaxNoKeyReason {
 		t.Fatalf("unavailable reason = %q", got)
 	}
-	if _, listed := opts.Unavailable["image_recognizer"][adminconfig.RecognizerOpenAICompat]; listed {
+	if _, listed := deployment.Unavailable["image_recognizer"][adminconfig.RecognizerOpenAICompat]; listed {
 		t.Fatal("an available recognizer must stay selectable")
 	}
 }

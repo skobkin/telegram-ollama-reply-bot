@@ -6,52 +6,6 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 )
 
-// unsetValue renders a setting with no value.
-const unsetValue = "—"
-
-// formatValue renders one value for display: enum labels, formatted
-// numbers, and what an unset value means. Every screen shows values through
-// it, so raw storage values never appear.
-func formatValue(spec adminconfig.FieldSpec, raw string) string {
-	switch spec.Kind {
-	case adminconfig.KindBool, adminconfig.KindBoolTriState:
-		if raw == "true" {
-			return "On"
-		}
-
-		return "Off"
-	case adminconfig.KindEnum:
-		if raw == "" && isProfileField(spec.Name) {
-			// An empty profile means the non-interactive default everywhere.
-			raw = string(adminconfig.ProfileNonInteractive)
-		}
-		if raw == "" {
-			return unsetValue
-		}
-
-		return spec.EnumLabel(raw)
-	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize, adminconfig.KindList:
-		return spec.FormatValue(raw)
-	case adminconfig.KindString:
-	}
-
-	if raw != "" {
-		return raw
-	}
-	switch spec.Name {
-	case "chat_model":
-		return "⚠️ none selected"
-	case "summarize_model", "image_recognition_model":
-		return "the chat model"
-	case "image_generation_model":
-		return "none"
-	case "systemone_model":
-		return "unconfigured"
-	default:
-		return unsetValue
-	}
-}
-
 // clearLabel is the button that clears a selected global model: models
 // with a named fallback state say what they reset to, the others just
 // clear.
@@ -64,10 +18,6 @@ func clearLabel(field string) string {
 	default:
 		return "✕ Clear"
 	}
-}
-
-func isProfileField(name string) bool {
-	return name == "interaction_profile" || name == "default_interaction_profile"
 }
 
 // globalSettingsValue returns the stored (raw) global value of one field.

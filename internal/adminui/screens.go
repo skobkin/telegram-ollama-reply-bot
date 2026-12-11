@@ -104,7 +104,7 @@ func (b screenBuilder) dashboard(data DashboardData) *Screen {
 	fmt.Fprintf(&text, "Access policy: %s — %d allowlisted chat(s)\n", data.Summary.Policy, data.Summary.AllowlistCount)
 	fmt.Fprintf(&text, "Uptime: %s\n", formatDuration(data.Uptime))
 	if data.NoChatModel {
-		text.WriteString("\n⚠️ No chat model is selected: the bot cannot reply. " +
+		text.WriteString("\n⚠️ " + adminconfig.WarningNoChatModel + " " +
 			"Pick one in 🌍 Global settings ▸ 🤖 Models.\n")
 	}
 	if data.PrivacyModeBlocked {
@@ -112,7 +112,7 @@ func (b screenBuilder) dashboard(data DashboardData) *Screen {
 			"where the bot is an admin. Disable it in @BotFather or set BOT__TELEGRAM__READ_ALL_GROUP_MESSAGES=true.\n")
 	}
 	if data.DebugLogging {
-		text.WriteString("\n⚠️ Debug logging is on: logs carry more detail than usual. " +
+		text.WriteString("\n⚠️ " + adminconfig.WarningDebugLogging + " " +
 			"Set the log level back in 🌍 Global settings ▸ ⚙ System when the investigation is done.\n")
 	}
 
