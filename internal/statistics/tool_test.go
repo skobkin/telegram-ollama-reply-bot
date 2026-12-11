@@ -830,3 +830,25 @@ func TestToolModelAttributionIsBoundedAndTagsOverflowModel(t *testing.T) {
 		t.Fatalf("overflow models share one tagged slice: %+v", last)
 	}
 }
+
+func TestToolChatsListsTrackedChatsInIDOrder(t *testing.T) {
+	c := newToolCollector()
+	if got := c.ToolChats(); len(got) != 0 {
+		t.Fatalf("empty dataset lists chats %v", got)
+	}
+
+	recordTurn(c, []string{"a"}, nil, inChat(-200))
+	recordTurn(c, []string{"a"}, nil, inChat(-100))
+	recordTurn(c, []string{"a"}, nil, inChat(-200))
+
+	got := c.ToolChats()
+	if len(got) != 2 || got[0] != -200 || got[1] != -100 {
+		t.Fatalf("ToolChats = %v, want [-200 -100]", got)
+	}
+
+	c.ResetToolUsage()
+
+	if got := c.ToolChats(); len(got) != 0 {
+		t.Fatalf("a reset keeps chats %v", got)
+	}
+}

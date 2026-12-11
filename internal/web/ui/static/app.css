@@ -213,6 +213,9 @@ summary { cursor: pointer; }
 .stats-table caption { text-align: left; color: var(--muted); font-size: 0.9rem; padding: 0.25rem 0; }
 .stats-table th.num, .stats-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stats-table th[scope="row"] { font-weight: 500; }
+.stats-table th a.sort { color: inherit; text-decoration: none; white-space: nowrap; }
+.stats-table th a.sort:hover, .stats-table th a.sort:focus-visible { text-decoration: underline; }
+.stats-table th[aria-sort] { color: var(--accent); }
 
 .scopebar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1rem; }
 .scopebar label { display: flex; flex-direction: column; font-size: 0.85rem; color: var(--muted); }

@@ -423,22 +423,25 @@ func (h Hist) MarkerTable() Table {
 // "≈1.5s" for an interpolated value, "≥120s" when the percentile falls in the
 // open-ended bin (only a lower bound exists), "—" without data.
 func PercentileTable(title string, p statistics.LatencyPercentiles, samples uint64) Table {
-	cell := func(v *statistics.PercentileValue) string {
-		switch {
-		case v == nil:
-			return dash
-		case v.AtLeastMs != nil:
-			return "≥" + humanMs(*v.AtLeastMs)
-		case v.ApproxMs != nil:
-			return "≈" + humanMs(*v.ApproxMs)
-		default:
-			return dash
-		}
-	}
-
 	return Table{
 		Caption: fmt.Sprintf("%s percentiles, approximated from the histogram (N=%d)", title, samples),
 		Head:    []string{"Percentile", "Latency"},
-		Rows:    [][]string{{"p50", cell(p.P50)}, {"p90", cell(p.P90)}, {"p99", cell(p.P99)}},
+		Rows:    [][]string{{"p50", percentileCell(p.P50)}, {"p90", percentileCell(p.P90)}, {"p99", percentileCell(p.P99)}},
+	}
+}
+
+// percentileCell renders one percentile: "≈1.5s" for an interpolated value,
+// "≥120s" when it falls in the open-ended bin (only a lower bound exists),
+// "—" without data.
+func percentileCell(v *statistics.PercentileValue) string {
+	switch {
+	case v == nil:
+		return dash
+	case v.AtLeastMs != nil:
+		return "≥" + humanMs(*v.AtLeastMs)
+	case v.ApproxMs != nil:
+		return "≈" + humanMs(*v.ApproxMs)
+	default:
+		return dash
 	}
 }

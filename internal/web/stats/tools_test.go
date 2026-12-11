@@ -1,0 +1,493 @@
+package stats
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"telegram-ollama-reply-bot/internal/statistics"
+)
+
+func toolRowNames(tb *Table) []string {
+	var out []string
+	for _, r := range tb.Rows {
+		out = append(out, r[0])
+	}
+
+	return out
+}
+
+func toolsTable(t *testing.T, p Page) *Table {
+	t.Helper()
+
+	return figureByID(t, p, "tools").Table
+}
+
+func TestParseToolQuery(t *testing.T) {
+	cases := []struct {
+		name string
+		in   url.Values
+		want ToolQuery
+	}{
+		{"empty", url.Values{}, ToolQuery{}},
+		{"chat", url.Values{"chat": {"-1001"}}, ToolQuery{Chat: -1001, ChatSet: true}},
+		{"private chat is ignored", url.Values{"chat": {"555"}}, ToolQuery{}},
+		{"bad chat", url.Values{"chat": {"x"}}, ToolQuery{}},
+		{"models view", url.Values{"view": {"models"}}, ToolQuery{View: "models"}},
+		{"unknown view", url.Values{"view": {"zzz"}}, ToolQuery{}},
+		{"sort", url.Values{"sort": {"attempts"}, "dir": {"asc"}}, ToolQuery{Sort: "attempts", Dir: "asc"}},
+		{"unknown sort column", url.Values{"sort": {"password"}, "dir": {"asc"}}, ToolQuery{}},
+		{"unknown direction", url.Values{"sort": {"tool"}, "dir": {"sideways"}}, ToolQuery{Sort: "tool"}},
+		{"profile and model do not apply", url.Values{"profile": {"talk_low"}, "model": {"m"}}, ToolQuery{}},
+	}
+
+	for _, c := range cases {
+		if got := ParseToolQuery(c.in); got != c.want {
+			t.Errorf("%s: ParseToolQuery = %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestToolsTableRowsAndFlags(t *testing.T) {
+	p := Tools(toolSnap(t), nil, ToolQuery{})
+	tb := toolsTable(t, p)
+
+	wantHead := []string{"Tool", "Advertised turns", "Utilization", "Attempts", "Succeeded", "Failed", "Rejected", "Recovery", "p50", "p90", "Flags"}
+	if strings.Join(tb.Head, "|") != strings.Join(wantHead, "|") {
+		t.Fatalf("head = %v", tb.Head)
+	}
+
+	byName := func(name string) []string { return rowOf(t, tb, name) }
+
+	// search: advertised in 3 turns, called in 2 of them (turn 3's call was rejected),
+	// 4 attempts = 2 succeeded + 1 failed + 1 rejected; of the 2 turns with an error 1 was followed by a success.
+	search := byName("search")
+	if search[1] != "3" || search[3] != "4" || search[4] != "2" || search[5] != "1" || search[6] != "1" {
+		t.Errorf("search row = %v", search)
+	}
+
+	if !strings.HasSuffix(search[2], "(2/3)") || search[7] != "50.0% (1/2)" || search[10] != "—" {
+		t.Errorf("search utilization/recovery/flags = %v", search)
+	}
+
+	// Registered but never advertised, advertised but never called, gone from the catalog.
+	if f := byName("never")[10]; f != "never advertised" {
+		t.Errorf("never flags = %q", f)
+	}
+
+	if f := byName("idle")[10]; f != "advertised, unused" {
+		t.Errorf("idle flags = %q", f)
+	}
+
+	if f := byName("legacy")[10]; f != "advertised, unused, no longer registered" {
+		t.Errorf("legacy flags = %q", f)
+	}
+
+	// The hallucinated names row is a tag, never a name, and is not "registered".
+	ghost := byName("(unregistered names)")
+	if ghost[3] != "1" || ghost[6] != "1" || ghost[10] != "never advertised" {
+		t.Errorf("unregistered row = %v", ghost)
+	}
+
+	// A rate over nothing is a dash, never 0%.
+	never := byName("never")
+	for _, i := range []int{2, 7, 8, 9} {
+		if never[i] != "—" {
+			t.Errorf("never[%d] = %q, want —", i, never[i])
+		}
+	}
+
+	// Default order is the snapshot's: attempts descending.
+	if got := toolRowNames(tb)[0]; got != "search" {
+		t.Errorf("first row = %q", got)
+	}
+}
+
+func TestToolsTableLinksOnlyTrackedTools(t *testing.T) {
+	tb := toolsTable(t, Tools(toolSnap(t), nil, ToolQuery{Chat: -100, ChatSet: true}))
+
+	for i, r := range tb.Rows {
+		link := tb.LinkAt(i)
+
+		switch r[0] {
+		case "(unregistered names)", "(other registered tools)":
+			if link != "" {
+				t.Errorf("%s must not link to a detail page, got %q", r[0], link)
+			}
+		case "search":
+			if link != "/statistics/tools/search?chat=-100" {
+				t.Errorf("search link = %q", link)
+			}
+		}
+	}
+}
+
+func TestToolsSortingIsServerSideWithAWhitelist(t *testing.T) {
+	snap := toolSnap(t)
+
+	order := func(q ToolQuery) string { return strings.Join(toolRowNames(toolsTable(t, Tools(snap, nil, q))), ",") }
+
+	byAttempts := order(ToolQuery{})
+	if byAttempts != order(ToolQuery{Sort: "attempts", Dir: "desc"}) {
+		t.Error("attempts descending is the default order")
+	}
+
+	// An unknown column is rejected by the parser, and falls back to the default order.
+	if got := order(ParseToolQuery(url.Values{"sort": {"nonsense"}})); got != byAttempts {
+		t.Errorf("unknown column order = %s, want %s", got, byAttempts)
+	}
+
+	names := strings.Split(order(ToolQuery{Sort: "tool", Dir: "asc"}), ",")
+	// Named tools alphabetically, the tag rows last.
+	if strings.Join(names, ",") != "fetch,idle,legacy,never,search,(unregistered names)" {
+		t.Errorf("by name asc = %v", names)
+	}
+
+	names = strings.Split(order(ToolQuery{Sort: "tool", Dir: "desc"}), ",")
+	if names[0] != "search" || names[len(names)-1] != "(unregistered names)" {
+		t.Errorf("by name desc = %v (tag rows stay last)", names)
+	}
+
+	// Rates without a denominator sort last in both directions.
+	for _, dir := range []string{"asc", "desc"} {
+		got := strings.Split(order(ToolQuery{Sort: "utilization", Dir: dir}), ",")
+		if got[len(got)-1] == "search" || got[len(got)-1] == "fetch" {
+			t.Errorf("utilization %s: a tool with a rate sorts last: %v", dir, got)
+		}
+	}
+
+	// Both tools with a rate come first, the two without one last.
+	got := strings.Split(order(ToolQuery{Sort: "utilization", Dir: "desc"}), ",")
+	if first := got[0] + "," + got[1]; first != "search,fetch" && first != "fetch,search" {
+		t.Errorf("utilization desc = %v", got)
+	}
+
+	if rest := got[len(got)-2:]; strings.Join(rest, ",") != "never,(unregistered names)" && strings.Join(rest, ",") != "(unregistered names),never" {
+		t.Errorf("rows without a rate = %v", rest)
+	}
+
+	// Ties keep the default order, so the table never shuffles between reloads.
+	if a, b := order(ToolQuery{Sort: "failed", Dir: "asc"}), order(ToolQuery{Sort: "failed", Dir: "asc"}); a != b {
+		t.Error("sorting is not stable")
+	}
+}
+
+func TestToolsSortHeadersLinkAndAnnounceTheDirection(t *testing.T) {
+	p := Tools(toolSnap(t), nil, ToolQuery{Chat: -100, ChatSet: true, Sort: "attempts", Dir: "desc"})
+	tb := toolsTable(t, p)
+
+	attempts := tb.SortAt(3)
+	if attempts.Dir != "descending" || attempts.Href != "/statistics/tools?chat=-100&dir=asc&sort=attempts#tools" {
+		t.Errorf("attempts header = %+v", attempts)
+	}
+
+	// A column that is not sorted by yet starts in its natural direction.
+	if h := tb.SortAt(0); h.Dir != "" || !strings.Contains(h.Href, "dir=asc&sort=tool") {
+		t.Errorf("tool header = %+v", h)
+	}
+
+	if h := tb.SortAt(1); !strings.Contains(h.Href, "dir=desc&sort=advertised") {
+		t.Errorf("advertised header = %+v", h)
+	}
+
+	// Flags are not sortable.
+	if h := tb.SortAt(10); h.Href != "" {
+		t.Errorf("flags header = %+v", h)
+	}
+}
+
+func TestToolsFigureTextCarriesEveryCellAndTheChartMatches(t *testing.T) {
+	p := Tools(toolSnap(t), nil, ToolQuery{})
+	fig := figureByID(t, p, "tools")
+
+	for _, r := range fig.Table.Rows {
+		line := strings.Join(strings.Fields(strings.Join(r, " ")), " ")
+
+		var found bool
+
+		for _, l := range strings.Split(fig.Text, "\n") {
+			if strings.Join(strings.Fields(l), " ") == line {
+				found = true
+			}
+		}
+
+		if !found {
+			t.Errorf("row %v is not a line of the text block:\n%s", r, fig.Text)
+		}
+	}
+
+	if fig.Stacked == nil {
+		t.Fatal("no stacked attempts chart")
+	}
+
+	for _, row := range fig.Stacked.Rows {
+		tr := rowOf(t, fig.Table, row.Label)
+		counts := map[string]string{}
+
+		for _, s := range row.Segments {
+			counts[s.Label] = num(s.Count)
+		}
+
+		if counts["Succeeded"] != tr[4] || counts["Failed"] != tr[5] || counts["Rejected"] != tr[6] {
+			t.Errorf("%s: chart %v vs table %v", row.Label, counts, tr[4:7])
+		}
+
+		if row.Total != mustUint(t, tr[3]) {
+			t.Errorf("%s: chart total %d vs attempts %s", row.Label, row.Total, tr[3])
+		}
+	}
+
+	// Only tools with attempts are drawn (a zero-use tool has nothing to stack).
+	for _, row := range fig.Stacked.Rows {
+		if row.Total == 0 {
+			t.Errorf("zero-attempt row %q in the chart", row.Label)
+		}
+	}
+}
+
+func mustUint(t *testing.T, s string) uint64 {
+	t.Helper()
+
+	n, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		t.Fatalf("%q is not a count: %v", s, err)
+	}
+
+	return n
+}
+
+func TestToolsEmptySnapshotSaysSo(t *testing.T) {
+	p := Tools(emptyToolSnap(), nil, ToolQuery{})
+	if p.Empty == "" || len(p.Figures) != 0 {
+		t.Fatalf("empty page = %+v", p)
+	}
+
+	// A registered catalog without any turn is still an empty period.
+	c := statistics.NewCollector(statistics.Config{Now: func() time.Time { return fixtureNow }})
+	c.SetToolCatalog([]string{"a", "b"})
+
+	if p := Tools(c.ToolSnapshot(statistics.GlobalScope()), nil, ToolQuery{}); p.Empty == "" || len(p.Figures) != 0 {
+		t.Errorf("catalog-only page = %+v", p)
+	}
+
+	// A narrowed selection with nothing must not claim the dataset is empty.
+	narrowed := Tools(emptyToolSnap(), nil, ToolQuery{Chat: -9, ChatSet: true})
+	if !strings.Contains(narrowed.Empty, "selected chat") {
+		t.Errorf("narrowed empty message = %q", narrowed.Empty)
+	}
+}
+
+func TestToolsSummaryFigureCarriesTurnsByMode(t *testing.T) {
+	p := Tools(toolSnap(t), nil, ToolQuery{})
+	tb := figureByID(t, p, "turns").Table
+
+	explicit := rowOf(t, tb, "Explicit")
+	proactive := rowOf(t, tb, "Proactive")
+
+	// Head: Mode, Turns, With tool calls, Timed out, Cancelled, Generation failed.
+	if explicit[1] != "4" || explicit[2] != "75.0% (3/4)" || proactive[1] != "1" || proactive[2] != "100.0% (1/1)" {
+		t.Errorf("explicit = %v, proactive = %v", explicit, proactive)
+	}
+
+	// No failed turns: the rate is a real 0%, not a dash.
+	if explicit[3] != "0.0% (0/4)" {
+		t.Errorf("explicit timeouts = %q", explicit[3])
+	}
+
+	// A mode without turns has no rates.
+	none := Tools(func() statistics.ToolSnapshot {
+		c := statistics.NewCollector(statistics.Config{Now: func() time.Time { return fixtureNow }})
+		c.RecordToolTurn(statistics.ToolTurnObservation{Epoch: c.ToolEpoch(), ChatID: -1, GenerationModel: "m", Advertised: []string{"a"}})
+
+		return c.ToolSnapshot(statistics.GlobalScope())
+	}(), nil, ToolQuery{})
+
+	if r := rowOf(t, figureByID(t, none, "turns").Table, "Proactive"); r[2] != "—" || r[3] != "—" {
+		t.Errorf("proactive row without turns = %v", r)
+	}
+}
+
+func TestToolsModelsViewIsGlobalOnly(t *testing.T) {
+	p := Tools(toolSnap(t), nil, ToolQuery{View: "models"})
+	fig := figureByID(t, p, "models")
+
+	if len(fig.Table.Rows) != 2 || fig.Stacked == nil {
+		t.Fatalf("models figure = %+v", fig)
+	}
+
+	m1 := rowOf(t, fig.Table, "m1 · explicit")
+	// Head: Model and mode, Turns, Attempts, Succeeded, Unsuccessful.
+	if m1[1] != "4" || m1[2] != "5" || m1[3] != "80.0% (4/5)" || m1[4] != "20.0% (1/5)" {
+		t.Errorf("m1 row = %v", m1)
+	}
+
+	// Per-chat statistics carry no model dimension.
+	chat := Tools(toolCollector(t).ToolSnapshot(statistics.ChatScope(-100)), nil, ToolQuery{Chat: -100, ChatSet: true, View: "models"})
+	if !strings.Contains(chat.Empty, "per chat") || len(chat.Figures) != 0 {
+		t.Errorf("chat-scoped models page = empty %q, %d figures", chat.Empty, len(chat.Figures))
+	}
+
+	if len(p.SubTabs) != 2 || !p.SubTabs[1].Active {
+		t.Errorf("sub tabs = %+v", p.SubTabs)
+	}
+}
+
+func TestToolsScopeBarListsGroupChatsOnly(t *testing.T) {
+	c := toolCollector(t)
+	p := Tools(c.ToolSnapshot(statistics.GlobalScope()), c.ToolChats(), ToolQuery{})
+
+	if p.Scope == nil || len(p.Scope.Profiles) != 0 || len(p.Scope.Models) != 0 {
+		t.Fatalf("scope bar = %+v", p.Scope)
+	}
+
+	var values []string
+	for _, ch := range p.Scope.Chats {
+		values = append(values, ch.Value)
+	}
+
+	if strings.Join(values, ",") != ",-200,-100" && strings.Join(values, ",") != ",-100,-200" {
+		t.Errorf("chat choices = %v (555 is a private chat and is never offered)", values)
+	}
+
+	for _, ch := range p.Scope.Chats {
+		if strings.Contains(ch.Value+ch.Label, "555") {
+			t.Errorf("private chat leaked into the scope bar: %+v", ch)
+		}
+	}
+}
+
+func TestToolsNoticesDiscloseWhatTheBoundsOmit(t *testing.T) {
+	snap := toolSnap(t)
+	snap.PerChatComplete = false
+	snap.ModelAttributionComplete = false
+	snap.Catalog = statistics.ToolCatalogInfo{Size: 130, Tracked: 128, Omitted: 2}
+	snap.UntrackedSelection = "no tracked observations match this chat"
+	snap.Persistence.State = statistics.PersistWriteFailing
+
+	p := Tools(snap, nil, ToolQuery{})
+	all := strings.Join(p.Notices, "\n")
+
+	for _, want := range []string{"per-chat attribution", "model attribution", "2 registered tools", "No tracked observations match this chat", "Saving statistics is failing"} {
+		if !strings.Contains(strings.ToLower(all), strings.ToLower(want)) {
+			t.Errorf("notices lack %q:\n%s", want, all)
+		}
+	}
+}
+
+func TestToolDetailShowsOutcomesErrorsAndLatency(t *testing.T) {
+	snap := toolSnap(t)
+
+	p, ok := ToolDetail(snap, snap, nil, ToolQuery{}, "search")
+	if !ok {
+		t.Fatal("search has a detail page")
+	}
+
+	if !strings.Contains(p.Heading, "search") {
+		t.Errorf("heading = %q", p.Heading)
+	}
+
+	outcomes := figureByID(t, p, "outcomes")
+	if r := rowOf(t, outcomes.Table, "Succeeded"); r[1] != "2" || r[3] != "50.0% (2/4)" {
+		t.Errorf("succeeded = %v", r)
+	}
+
+	if r := rowOf(t, outcomes.Table, "Rejected before running"); r[1] != "1" || r[3] != "25.0% (1/4)" {
+		t.Errorf("rejected = %v", r)
+	}
+
+	classes := figureByID(t, p, "classes")
+	// 1 failed + 1 rejected: invalid_arguments 1, unavailable 1.
+	if r := rowOf(t, classes.Table, "invalid_arguments"); r[1] != "1" || r[3] != "50.0% (1/2)" {
+		t.Errorf("invalid_arguments = %v", r)
+	}
+
+	codes := figureByID(t, p, "codes")
+	if r := rowOf(t, codes.Table, "bad_args"); r[1] != "1" {
+		t.Errorf("bad_args = %v", r)
+	}
+
+	lat := figureByID(t, p, "latency")
+	if len(lat.Hists) != 1 || lat.Hists[0].Total != 3 || !strings.Contains(lat.Text, "p50") || !strings.Contains(lat.Text, "Bin") {
+		t.Errorf("latency figure = %+v", lat)
+	}
+
+	if rec := figureByID(t, p, "recovery"); rowOf(t, rec.Table, "Recovered after an error")[3] != "50.0% (1/2)" {
+		t.Errorf("recovery = %v", rec.Table.Rows)
+	}
+
+	// The tool was called by two models/modes: it is compared per model.
+	by := figureByID(t, p, "by-model")
+	if len(by.Table.Rows) != 2 {
+		t.Errorf("by-model rows = %v", by.Table.Rows)
+	}
+}
+
+func TestToolDetailOfAnUnusedToolHasDashesNotZeroRates(t *testing.T) {
+	snap := toolSnap(t)
+
+	p, ok := ToolDetail(snap, snap, nil, ToolQuery{}, "never")
+	if !ok {
+		t.Fatal("a catalog tool without use has a detail page")
+	}
+
+	outcomes := figureByID(t, p, "outcomes")
+	if r := rowOf(t, outcomes.Table, "Succeeded"); r[3] != "—" {
+		t.Errorf("succeeded rate = %q, want —", r[3])
+	}
+
+	for _, id := range []string{"classes", "codes", "by-model"} {
+		for _, f := range p.Figures {
+			if f.ID == id {
+				t.Errorf("figure %q is drawn for a tool without calls", id)
+			}
+		}
+	}
+
+	if !strings.Contains(strings.Join(p.Notices, " "), "never advertised") {
+		t.Errorf("notices = %v", p.Notices)
+	}
+}
+
+func TestToolDetailOfAnUnknownToolIsNotFound(t *testing.T) {
+	snap := toolSnap(t)
+
+	for _, name := range []string{"nope", "", "other_registered", "unregistered", "ghost"} {
+		if _, ok := ToolDetail(snap, snap, nil, ToolQuery{}, name); ok {
+			t.Errorf("%q has no detail page", name)
+		}
+	}
+
+	if _, ok := ToolDetail(snap, snap, nil, ToolQuery{}, "legacy"); !ok {
+		t.Error("a tool with data that is no longer registered still has a detail page")
+	}
+}
+
+func TestToolDetailInAChatWithoutTheToolSaysSo(t *testing.T) {
+	c := toolCollector(t)
+	global := c.ToolSnapshot(statistics.GlobalScope())
+	scoped := c.ToolSnapshot(statistics.ChatScope(-200))
+
+	// "legacy" has rows only in chat -100.
+	p, ok := ToolDetail(global, scoped, nil, ToolQuery{Chat: -200, ChatSet: true}, "legacy")
+	if !ok {
+		t.Fatal("legacy exists globally")
+	}
+
+	if !strings.Contains(p.Empty, "selected chat") {
+		t.Errorf("empty = %q", p.Empty)
+	}
+}
+
+func TestToolDetailEscapesNothingItself(t *testing.T) {
+	// The heading carries the raw name; html/template escapes it on output.
+	c := statistics.NewCollector(statistics.Config{Now: func() time.Time { return fixtureNow }})
+	c.SetToolCatalog([]string{`<b>x</b>`})
+	snap := c.ToolSnapshot(statistics.GlobalScope())
+
+	p, ok := ToolDetail(snap, snap, nil, ToolQuery{}, `<b>x</b>`)
+	if !ok || !strings.Contains(p.Heading, `<b>x</b>`) {
+		t.Fatalf("heading = %q ok=%v", p.Heading, ok)
+	}
+}

@@ -77,7 +77,9 @@ func TestJoinText(t *testing.T) {
 }
 
 func TestHumanMs(t *testing.T) {
-	cases := map[float64]string{0: "0ms", 100: "100ms", 999: "999ms", 1000: "1s", 2500: "2.5s", 60000: "60s", 120000: "120s"}
+	cases := map[float64]string{0: "0ms", 100: "100ms", 999: "999ms", 1000: "1s", 2500: "2.5s", 60000: "60s", 120000: "120s",
+		// An interpolated percentile carries float noise that must not be printed.
+		205.00000000000003: "205ms", 74.96: "75ms", 1234.5678: "1.23s", 0.04: "0ms", 999.96: "1s"}
 	for in, want := range cases {
 		if got := humanMs(in); got != want {
 			t.Errorf("humanMs(%v) = %q, want %q", in, got, want)

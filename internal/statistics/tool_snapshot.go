@@ -444,6 +444,22 @@ func (c *Collector) ToolSnapshot(scope InteractionScope) ToolSnapshot {
 	return snap
 }
 
+// ToolChats lists the chats the tool dataset tracks, in ID order: the choices
+// of a per-chat view. Chats beyond the tracking bound live in the overflow
+// rows and cannot be selected.
+func (c *Collector) ToolChats() []int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	chats := make([]int64, 0, len(c.tool.trackedChats))
+	for id := range c.tool.trackedChats {
+		chats = append(chats, id)
+	}
+	sort.Slice(chats, func(i, j int) bool { return chats[i] < chats[j] })
+
+	return chats
+}
+
 func (c *Collector) toolChatOverflowLocked() bool {
 	for key, row := range c.tool.byChat {
 		if key.chat.overflow && row.c[tcAttempts]+row.c[tcAdvertisedTurns] > 0 {

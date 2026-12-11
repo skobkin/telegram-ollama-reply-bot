@@ -7,6 +7,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -30,13 +31,15 @@ func ratio(n, d uint64) string {
 // num renders a counter as a plain decimal.
 func num(n uint64) string { return strconv.FormatUint(n, 10) }
 
-// humanMs renders a millisecond value compactly ("250ms", "2.5s").
+// humanMs renders a millisecond value compactly ("250ms", "2.5s"). Values
+// come from histogram interpolation, so they are rounded: whole milliseconds
+// below a second (the bins are wider than that), hundredths of a second above.
 func humanMs(ms float64) string {
-	if ms >= 1000 {
-		return strconv.FormatFloat(ms/1000, 'f', -1, 64) + "s"
+	if ms >= 999.5 {
+		return strconv.FormatFloat(math.Round(ms/10)/100, 'f', -1, 64) + "s"
 	}
 
-	return strconv.FormatFloat(ms, 'f', -1, 64) + "ms"
+	return strconv.FormatFloat(math.Round(ms), 'f', -1, 64) + "ms"
 }
 
 // Table is a rendered table. The first column is a label, every other
@@ -48,6 +51,34 @@ type Table struct {
 	Rows    [][]string
 	// Note is printed under the table (not part of the text block).
 	Note string
+	// Sorts, parallel to Head, make a header a sort link; RowLinks, parallel
+	// to Rows, make a row's first cell a link. Both are optional and appear
+	// in the HTML table only: the text block carries the cells.
+	Sorts    []SortLink
+	RowLinks []string
+}
+
+// SortLink is the sorting state of one column header: Href is empty for a
+// column that cannot be sorted, Dir is "ascending" or "descending" for the
+// column the table is sorted by and empty otherwise.
+type SortLink struct{ Href, Dir string }
+
+// SortAt returns the sorting state of column i (none when out of range).
+func (t Table) SortAt(i int) SortLink {
+	if i < 0 || i >= len(t.Sorts) {
+		return SortLink{}
+	}
+
+	return t.Sorts[i]
+}
+
+// LinkAt returns the link of row i's first cell ("" for none).
+func (t Table) LinkAt(i int) string {
+	if i < 0 || i >= len(t.RowLinks) {
+		return ""
+	}
+
+	return t.RowLinks[i]
 }
 
 // Text renders the table as aligned plain text for pasting into a note or

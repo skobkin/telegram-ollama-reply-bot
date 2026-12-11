@@ -32,6 +32,8 @@ func (s *Server) registerStatsRoutes() {
 			return stats.Compare(snap, q, by), stats.CompareHidden(by)
 		}))
 
+	s.registerToolStatsRoutes()
+
 	s.handle("GET "+statsPath+"/export/interaction.json", s.exportInteraction)
 	s.handle("GET "+statsPath+"/export/general.json", s.exportGeneral)
 

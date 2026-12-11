@@ -51,8 +51,8 @@
 {{define "datatable"}}{{with .}}
 <div class="table-wrap"><table class="stats-table">
 {{if .Caption}}<caption>{{.Caption}}</caption>{{end}}
-<thead><tr>{{range $i, $h := .Head}}<th scope="col"{{if $i}} class="num"{{end}}>{{$h}}</th>{{end}}</tr></thead>
-<tbody>{{range .Rows}}<tr>{{range $i, $c := .}}{{if $i}}<td class="num">{{$c}}</td>{{else}}<th scope="row">{{$c}}</th>{{end}}{{end}}</tr>
+<thead><tr>{{range $i, $h := .Head}}{{$s := $.SortAt $i}}<th scope="col"{{if $i}} class="num"{{end}}{{with $s.Dir}} aria-sort="{{.}}"{{end}}>{{if $s.Href}}<a class="sort" href="{{$s.Href}}">{{$h}}{{with $s.Dir}}<span aria-hidden="true"> {{if eq . "ascending"}}▲{{else}}▼{{end}}</span>{{end}}</a>{{else}}{{$h}}{{end}}</th>{{end}}</tr></thead>
+<tbody>{{range $r, $row := .Rows}}<tr>{{range $i, $c := $row}}{{if $i}}<td class="num">{{$c}}</td>{{else}}<th scope="row">{{with $.LinkAt $r}}<a href="{{.}}">{{$c}}</a>{{else}}{{$c}}{{end}}</th>{{end}}{{end}}</tr>
 {{end}}</tbody>
 </table></div>
 {{with .Note}}<p class="subtext">{{.}}</p>{{end}}
@@ -83,8 +83,9 @@
 <form class="card scopebar" method="get" action="{{.Action}}">
 {{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">
 {{end}}<label>Chat <select name="chat">{{range .Chats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-<label>Profile <select name="profile">{{range .Profiles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-<label>Decision model <select name="model">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+{{if .Profiles}}<label>Profile <select name="profile">{{range .Profiles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+{{end}}{{if .Models}}<label>Decision model <select name="model">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+{{end}}
 <button type="submit" class="button-primary">Apply</button>{{if .Narrowed}} <a href="{{.ClearHref}}">Clear selection</a>{{end}}
 <p class="subtext">Showing: {{.Label}}. Observation period since {{.PeriodStart}}; resets so far: {{.Resets}}.</p>
 </form>
