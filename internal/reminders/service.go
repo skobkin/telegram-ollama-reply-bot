@@ -49,8 +49,10 @@ type DeliveryRecorder interface {
 // advances exactly like a delivered one.
 type CanDeliverFunc func(ctx context.Context, chatID int64) (bool, error)
 
-// accessRetryBackoff spaces retries of reminders whose access check failed
-// transiently, so a flaky lookup cannot busy-loop the scheduler.
+// accessRetryBackoff spaces retries of a reminder whose delivery failed
+// transiently: the access check or the send failed, or the store could not
+// record the outcome. A due reminder that keeps failing would otherwise be
+// retried in a tight loop, since nextWait returns zero for it.
 const accessRetryBackoff = 5 * time.Minute
 
 // reminderDeliveryTimeout bounds the access check, the Telegram send and the
@@ -495,7 +497,7 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 				"reminder_id", reminder.ID,
 				"chat_id", reminder.Scope.ChatID)
 
-			return s.recordDelivery(ctx, reminder, s.now(), nextDue, active)
+			return s.recordOutcome(ctx, reminder, nextDue, active)
 		}
 	}
 
@@ -528,7 +530,22 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 	}
 	s.recordDelivered(deliveryCtx, reminder, sent, params.Text)
 
-	return s.recordDelivery(ctx, reminder, s.now(), nextDue, active)
+	return s.recordOutcome(ctx, reminder, nextDue, active)
+}
+
+// recordOutcome records a handled occurrence (sent or skipped by policy). When
+// the store read or write fails, the occurrence stays due, so it is backed off:
+// otherwise the scheduler would send it again at once, and keep resending for
+// as long as the store fails. The retry after the backoff may duplicate a
+// message that was already sent, which is preferred to losing the reminder.
+func (s *Service) recordOutcome(ctx context.Context, reminder Reminder, nextDue time.Time, active bool) error {
+	if err := s.recordDelivery(ctx, reminder, s.now(), nextDue, active); err != nil {
+		s.deferRetry(reminder.ID)
+
+		return fmt.Errorf("record delivery: %w", err)
+	}
+
+	return nil
 }
 
 // recordDelivery advances the reminder state after an occurrence was handled
@@ -614,7 +631,8 @@ func SameDeliveryState(a, b Reminder) bool {
 }
 
 // deferRetry backs a reminder off after a transient delivery failure (access
-// check error or failed send) so the scheduler does not spin on it.
+// check error, failed send or failed outcome write) so the scheduler does not
+// spin on it.
 func (s *Service) deferRetry(reminderID string) {
 	s.mu.Lock()
 	s.nextAttempt[reminderID] = s.now().Add(accessRetryBackoff)

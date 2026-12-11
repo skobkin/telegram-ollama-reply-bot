@@ -16,6 +16,10 @@ import (
 
 type storeStub struct {
 	items map[string]Reminder
+
+	// getErr, deliveryErr and lastDeliveredErr make GetReminder,
+	// UpdateReminderDelivery and UpdateReminderLastDelivered fail.
+	getErr, deliveryErr, lastDeliveredErr error
 }
 
 func newStoreStub() *storeStub {
@@ -40,6 +44,9 @@ func (s *storeStub) ListActiveReminders(_ context.Context, chatID int64) ([]Remi
 }
 
 func (s *storeStub) GetReminder(_ context.Context, reminderID string) (Reminder, bool, error) {
+	if s.getErr != nil {
+		return Reminder{}, false, s.getErr
+	}
 	reminder, ok := s.items[reminderID]
 
 	return reminder, ok, nil
@@ -57,6 +64,9 @@ func (s *storeStub) LoadActiveReminders(_ context.Context) ([]Reminder, error) {
 }
 
 func (s *storeStub) UpdateReminderDelivery(_ context.Context, reminderID string, deliveredAt time.Time, nextDueAt time.Time, active bool) error {
+	if s.deliveryErr != nil {
+		return s.deliveryErr
+	}
 	reminder := s.items[reminderID]
 	reminder.LastDeliveredAt = deliveredAt
 	reminder.NextDueAt = nextDueAt
@@ -90,6 +100,9 @@ func (s *storeStub) UpdateReminder(_ context.Context, reminder Reminder) error {
 }
 
 func (s *storeStub) UpdateReminderLastDelivered(_ context.Context, reminderID string, deliveredAt time.Time) error {
+	if s.lastDeliveredErr != nil {
+		return s.lastDeliveredErr
+	}
 	reminder := s.items[reminderID]
 	reminder.LastDeliveredAt = deliveredAt
 	s.items[reminderID] = reminder
