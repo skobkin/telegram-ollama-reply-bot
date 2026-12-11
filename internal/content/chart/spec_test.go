@@ -123,7 +123,7 @@ func TestRecoverRenderTurnsPanicsIntoErrRender(t *testing.T) {
 }
 
 func TestFormatValue(t *testing.T) {
-	cases := map[float64]string{0: "0", 0.0025: "0.0025", 12.3456: "12.35", -50: "-50", 120: "120", 1500: "1.5k"}
+	cases := map[float64]string{0: "0", 0.0025: "0.0025", 12.3456: "12.35", -50: "-50", 120: "120", 1500: "1.5k", 2000: "2k", -2500: "-2.5k", 1234567: "1.23M", 2e6: "2M"}
 	for in, want := range cases {
 		if got := formatValue(in); got != want {
 			t.Errorf("formatValue(%v) = %q, want %q", in, got, want)

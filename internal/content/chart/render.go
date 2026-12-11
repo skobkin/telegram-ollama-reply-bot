@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/go-analyze/charts"
 )
@@ -219,10 +220,27 @@ func formatValue(v float64) string {
 		return "0"
 	}
 	if math.Abs(v) >= 1000 {
-		return charts.FormatValueHumanizeShort(v, 2, false)
+		return trimShortFraction(charts.FormatValueHumanizeShort(v, 2, false))
 	}
 
 	return strconv.FormatFloat(v, 'g', 4, 64)
+}
+
+// trimShortFraction drops trailing fractional zeros from a shortened value
+// such as "1.50k" -> "1.5k" and "2.00M" -> "2M". go-humanize before v1.1.0
+// never padded the fraction and later versions always do, so normalising here
+// keeps the labels identical whichever version is linked.
+func trimShortFraction(s string) string {
+	if s == "" {
+		return s
+	}
+	suffix := s[len(s)-1]
+	if suffix >= '0' && suffix <= '9' || !strings.Contains(s, ".") {
+		return s
+	}
+	num := strings.TrimRight(strings.TrimRight(s[:len(s)-1], "0"), ".")
+
+	return num + string(suffix)
 }
 
 // niceStep rounds a raw step up to 1, 2 or 5 times a power of ten.
