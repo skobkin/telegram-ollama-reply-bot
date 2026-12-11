@@ -317,15 +317,3 @@ func (s *Server) registerStaticRoutes() {
 	// Anything else under the prefix is a plain 404, not a sign-in redirect.
 	s.public(ui.StaticPrefix, http.NotFound)
 }
-
-func (s *Server) registerStatusRoutes() {
-	s.handle("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/status", http.StatusSeeOther)
-	})
-
-	s.handle("GET /status", func(w http.ResponseWriter, r *http.Request) {
-		// REBASE(#231): the history/alerts blocks and the `paused` health
-		// state plug into the status page here.
-		s.page(w, r, "status", StatusData{AppName: s.deps.BuildInfo.AppName, Version: s.deps.BuildInfo.Version})
-	})
-}

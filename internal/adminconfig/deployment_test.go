@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDeploymentFieldHidden(t *testing.T) {
@@ -132,6 +133,58 @@ func TestDeploymentSectionStatus(t *testing.T) {
 	// Without a generation backend the deadline warning is moot.
 	if got := (Deployment{HideImageGeneration: true}).SectionStatus("ti", short); len(got) != 1 {
 		t.Fatalf("hidden generation must drop the deadline warning, got %v", got)
+	}
+}
+
+func TestDeploymentRecognizerState(t *testing.T) {
+	t.Parallel()
+
+	got := (Deployment{ImageRecognitionEndpoint: "dedicated endpoint"}).RecognizerState(GlobalSettings{ChatModel: "chat"})
+	want := RecognizerState{
+		Label: "OpenAI-compatible", OpenAICompat: true, Endpoint: "dedicated endpoint", Model: "chat", ModelFromChat: true,
+	}
+	if got != want {
+		t.Fatalf("chat model fallback = %+v, want %+v", got, want)
+	}
+
+	got = (Deployment{}).RecognizerState(GlobalSettings{ImageRecognitionModel: "vis", ChatModel: "chat"})
+	if got.Model != "vis" || got.ModelFromChat || got.Endpoint != "main connector" {
+		t.Fatalf("own model = %+v", got)
+	}
+
+	if got = (Deployment{}).RecognizerState(GlobalSettings{}); got.Model != "" || !got.OpenAICompat {
+		t.Fatalf("no model = %+v", got)
+	}
+
+	unavailable := Deployment{Unavailable: map[string]map[string]string{"image_recognizer": {RecognizerMiniMaxVLM: "no API key"}}}
+	got = unavailable.RecognizerState(GlobalSettings{Runtime: &RuntimeSettings{ImageRecognizer: RecognizerMiniMaxVLM}})
+	if !got.Unavailable || got.UnavailableReason != "no API key" || got.Label != "MiniMax VLM" || got.OpenAICompat {
+		t.Fatalf("unavailable = %+v", got)
+	}
+}
+
+func TestDeploymentImageGenerationShortfall(t *testing.T) {
+	t.Parallel()
+
+	short := GlobalSettings{Runtime: &RuntimeSettings{}}
+	*short.Runtime = DefaultRuntimeSettings()
+	short.Runtime.ProcessingTimeout = short.Runtime.ImageGenerationTimeout
+
+	got, isShort := (Deployment{}).ImageGenerationShortfall(short)
+	if !isShort || got.ProcessingTimeout != short.Runtime.ProcessingTimeout || got.Recommended <= got.ProcessingTimeout {
+		t.Fatalf("shortfall = %+v, %v", got, isShort)
+	}
+
+	if _, isShort = (Deployment{HideImageGeneration: true}).ImageGenerationShortfall(short); isShort {
+		t.Fatal("hidden generation must not report a shortfall")
+	}
+
+	long := GlobalSettings{Runtime: &RuntimeSettings{}}
+	*long.Runtime = DefaultRuntimeSettings()
+	long.Runtime.ProcessingTimeout = 15 * time.Minute
+
+	if _, isShort = (Deployment{}).ImageGenerationShortfall(long); isShort {
+		t.Fatal("a long processing timeout must not report a shortfall")
 	}
 }
 

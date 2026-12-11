@@ -1,6 +1,86 @@
 {{define "content"}}
 <h1>Status</h1>
-<section class="card">
-  <p>{{.Data.AppName}} {{.Data.Version}}</p>
+
+<section class="card status" aria-labelledby="status-build">
+  <h2 id="status-build">Build</h2>
+  <dl class="facts">
+    <dt>Application</dt><dd>{{.Data.AppName}}</dd>
+    <dt>Version</dt><dd>{{.Data.Version}}</dd>
+    {{with .Data.Uptime}}<dt>Uptime</dt><dd>{{.}}</dd>{{end}}
+  </dl>
 </section>
+
+{{if .Data.SettingsUnreadable}}
+<p class="flash flash-error" role="alert">Settings could not be read. The sections that depend on them are left out; try again in a moment.</p>
+{{end}}
+
+{{if .Data.HasSettings}}
+<section class="card status" aria-labelledby="status-warnings">
+  {{if .Data.Warnings}}
+  <h2 id="status-warnings">Global settings warnings</h2>
+  <ul class="status-warnings">
+    {{range .Data.Warnings}}<li>{{.}}</li>{{end}}
+  </ul>
+  {{else}}
+  <h2 id="status-warnings">Warnings</h2>
+  <p>No global settings warnings.</p>
+  {{end}}
+</section>
+
+<section class="card status" aria-labelledby="status-models">
+  <h2 id="status-models">Models</h2>
+  <dl class="facts">
+    {{range .Data.Models}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+  </dl>
+</section>
+
+<section class="card status" aria-labelledby="status-images">
+  <h2 id="status-images">Images</h2>
+  <dl class="facts">
+    <dt>Recognizer</dt><dd>{{.Data.Images.Recognizer}}</dd>
+  </dl>
+  {{with .Data.Images.Shortfall}}<p class="status-warnings-line">{{.}} <a href="/global/settings#f-processing_timeout">Raise the processing timeout</a>.</p>{{end}}
+</section>
+
+<section class="card status" aria-labelledby="status-search">
+  <h2 id="status-search">Web search</h2>
+  {{if .Data.Search.NoProvider}}
+  <p>No search provider is configured in this deployment, so web search is unavailable.</p>
+  {{else}}
+  <dl class="facts">
+    <dt>Web search</dt><dd>{{.Data.Search.Enabled}}</dd>
+  </dl>
+  <table>
+    <thead><tr><th scope="col">Search providers</th><th scope="col">Selected</th><th scope="col">Availability</th></tr></thead>
+    <tbody>
+      {{range .Data.Search.Providers}}
+      <tr>
+        <th scope="row">{{.Label}}</th>
+        <td>{{if .Position}}#{{.Position}}{{else}}no{{end}}</td>
+        <td>{{if .Unavailable}}Unavailable: {{.Unavailable}}{{else}}Available{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{end}}
+</section>
+
+<section class="card status" aria-labelledby="status-access">
+  <h2 id="status-access">Access</h2>
+  <dl class="facts">
+    <dt>Access policy</dt><dd>{{.Data.AccessPolicy}}</dd>
+    <dt>Allowlist</dt><dd>{{.Data.AllowlistCount}}</dd>
+  </dl>
+</section>
+{{end}}
+
+{{if .Data.UnreadEnv}}
+<section class="card status" aria-labelledby="status-env">
+  <h2 id="status-env">Unread environment variables</h2>
+  <p>These variables are set but the bot does not read them any more.</p>
+  <ul>
+    {{range .Data.UnreadEnv}}<li><code>{{.}}</code></li>{{end}}
+  </ul>
+</section>
+{{end}}
 {{end}}

@@ -453,7 +453,7 @@ func TestPageHelperUsesPageTitleAndNavFromPath(t *testing.T) {
 
 	h := newHarness(t)
 	h.srv.handle("GET /global/prompts", func(w http.ResponseWriter, r *http.Request) {
-		h.srv.page(w, r, "status", StatusData{AppName: "x", Version: "y"})
+		h.srv.page(w, r, "status", statusView{AppName: "x", Version: "y"})
 	})
 
 	body := h.get("/global/prompts", withCookies(h.signIn())).Body.String()

@@ -78,12 +78,6 @@ type PageData struct {
 	Data any
 }
 
-// StatusData is the data of the status page.
-type StatusData struct {
-	AppName string
-	Version string
-}
-
 // ErrorData is the data of error.html.
 type ErrorData struct {
 	Heading string

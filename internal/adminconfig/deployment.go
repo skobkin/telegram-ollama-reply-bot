@@ -1,6 +1,9 @@
 package adminconfig
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Deployment carries what this deployment cannot offer, as facts about the
 // environment: capabilities that are not configured and options that cannot be
@@ -82,50 +85,119 @@ func (d Deployment) SectionStatus(code string, settings GlobalSettings) []string
 	if code == "ti" {
 		lines = append(lines, d.RecognizerStatus(settings))
 	}
-	if code == "ti" && !d.HideImageGeneration {
-		runtime := settings.RuntimeOrDefault()
-		if recommended, short := runtime.ImageGenerationDeadlineShortfall(); short {
+	if code == "ti" {
+		if shortfall, short := d.ImageGenerationShortfall(settings); short {
 			lines = append(lines, fmt.Sprintf(
 				"⚠️ Processing timeout %s is shorter than %s, the generation timeout plus time for the replies around it: image requests may be declined. Raise it in 💬 Replies & history.",
-				FormatDuration(runtime.ProcessingTimeout), FormatDuration(recommended)))
+				FormatDuration(shortfall.ProcessingTimeout), FormatDuration(shortfall.Recommended)))
 		}
 	}
 
 	return lines
 }
 
-// RecognizerStatus is the Images status line about image recognition: the
-// selected recognizer, where it connects and with which model, or why
-// recognition is off when the recognizer is unavailable in this deployment.
-func (d Deployment) RecognizerStatus(settings GlobalSettings) string {
+// DeadlineShortfall describes a processing timeout that is too short for
+// image generation.
+type DeadlineShortfall struct {
+	ProcessingTimeout time.Duration
+	// Recommended is the smallest processing timeout that leaves room for
+	// the generation timeout and the replies around it.
+	Recommended time.Duration
+}
+
+// ImageGenerationShortfall reports a processing timeout shorter than image
+// generation needs. It is never reported while image generation is hidden in
+// this deployment. Both admin UIs word the warning themselves.
+func (d Deployment) ImageGenerationShortfall(settings GlobalSettings) (DeadlineShortfall, bool) {
+	if d.HideImageGeneration {
+		return DeadlineShortfall{}, false
+	}
+
+	runtime := settings.RuntimeOrDefault()
+	recommended, short := runtime.ImageGenerationDeadlineShortfall()
+	if !short {
+		return DeadlineShortfall{}, false
+	}
+
+	return DeadlineShortfall{ProcessingTimeout: runtime.ProcessingTimeout, Recommended: recommended}, true
+}
+
+// RecognizerState is the selected image recognizer and where it stands, as
+// facts; each admin UI words its own status line from it.
+type RecognizerState struct {
+	// Label is the recognizer's display name.
+	Label string
+	// Unavailable is set when the deployment cannot use the recognizer, so
+	// image recognition is off; UnavailableReason says why.
+	Unavailable       bool
+	UnavailableReason string
+	// OpenAICompat is set for the OpenAI-compatible recognizer, the only one
+	// with an endpoint and model selection.
+	OpenAICompat bool
+	// Endpoint is where it connects: the dedicated endpoint or "main
+	// connector".
+	Endpoint string
+	// Model is the model it uses; empty means none is selected. ModelFromChat
+	// says the chat model is used because no recognition model is set.
+	Model         string
+	ModelFromChat bool
+}
+
+// RecognizerState reports the selected recognizer for the global settings.
+func (d Deployment) RecognizerState(settings GlobalSettings) RecognizerState {
 	recognizer := settings.RuntimeOrDefault().ImageRecognizer
-	label := recognizer
+	state := RecognizerState{Label: recognizer, OpenAICompat: recognizer == RecognizerOpenAICompat}
 	for _, option := range RecognizerEnumOptions() {
 		if option.Value == recognizer {
-			label = option.Label
+			state.Label = option.Label
 		}
 	}
 
 	if reason, unavailable := d.UnavailableReason("image_recognizer", recognizer); unavailable {
-		return fmt.Sprintf("⚠️ %s is selected, but %s: image recognition is off.", label, reason)
+		state.Unavailable, state.UnavailableReason = true, reason
+
+		return state
 	}
-	if recognizer != RecognizerOpenAICompat {
-		return "🔎 Image recognition: " + label
+	if !state.OpenAICompat {
+		return state
 	}
 
-	endpoint := d.ImageRecognitionEndpoint
-	if endpoint == "" {
-		endpoint = "main connector"
+	state.Endpoint = d.ImageRecognitionEndpoint
+	if state.Endpoint == "" {
+		state.Endpoint = "main connector"
 	}
-	modelPart := "⚠️ no model selected"
 	switch {
 	case settings.ImageRecognitionModel != "":
-		modelPart = "model " + settings.ImageRecognitionModel
+		state.Model = settings.ImageRecognitionModel
 	case settings.ChatModel != "":
-		modelPart = "model " + settings.ChatModel + " (the chat model)"
+		state.Model, state.ModelFromChat = settings.ChatModel, true
 	}
 
-	return fmt.Sprintf("🔎 Image recognition: %s · %s · %s", label, endpoint, modelPart)
+	return state
+}
+
+// RecognizerStatus is the Telegram Images status line about image
+// recognition: the selected recognizer, where it connects and with which
+// model, or why recognition is off when the recognizer is unavailable in this
+// deployment.
+func (d Deployment) RecognizerStatus(settings GlobalSettings) string {
+	state := d.RecognizerState(settings)
+	if state.Unavailable {
+		return fmt.Sprintf("⚠️ %s is selected, but %s: image recognition is off.", state.Label, state.UnavailableReason)
+	}
+	if !state.OpenAICompat {
+		return "🔎 Image recognition: " + state.Label
+	}
+
+	modelPart := "⚠️ no model selected"
+	switch {
+	case state.ModelFromChat:
+		modelPart = "model " + state.Model + " (the chat model)"
+	case state.Model != "":
+		modelPart = "model " + state.Model
+	}
+
+	return fmt.Sprintf("🔎 Image recognition: %s · %s · %s", state.Label, state.Endpoint, modelPart)
 }
 
 // The warning sentences both admin UIs show. A UI may add its own navigation
