@@ -571,6 +571,7 @@ func Load() (*Config, error) {
 
 	cfg.HTTP.ListenAddr = strings.TrimSpace(cfg.HTTP.ListenAddr)
 	cfg.Web.PublicURL = strings.TrimSuffix(strings.TrimSpace(cfg.Web.PublicURL), "/")
+	cfg.Web.OIDC.ClientSecret = strings.TrimSpace(cfg.Web.OIDC.ClientSecret)
 
 	if err := cfg.HTTP.Validate(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)

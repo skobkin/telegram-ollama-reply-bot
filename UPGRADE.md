@@ -220,6 +220,11 @@ No database change is needed. Nothing changes until you set one of the new varia
   `WEB__OIDC__CLIENT_SECRET`. Put a reverse proxy in front for TLS; the UI must be served at the root of its own host
   name, and both the admin's browser and the bot must reach `oauth.telegram.org`. No forward-auth exception is needed.
   The README ("Web admin UI") has the details.
+- **Not yet verified against Telegram**: the sign-in flow was built from Telegram's documented OpenID Connect protocol
+  and tested against fakes; it has not been run against a real Telegram token. Which claim carries the user ID (the
+  `id` claim is used, with no fallback to `sub`), whether Telegram echoes `nonce`, whether it enforces PKCE and how it
+  matches redirect URLs are unconfirmed. If sign-in fails after you enable it, check the bot's log first: a message
+  that the token "carries no numeric user id" points at the claim. The Telegram `/admin` menu is unaffected.
 - **Subcommands**: `bot` still takes no arguments; `health` takes exactly one, `bot`.
 
 ## 0.34.0 — changes since 0.33.3

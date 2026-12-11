@@ -168,9 +168,21 @@ func TestToolsSortingIsServerSideWithAWhitelist(t *testing.T) {
 		t.Errorf("rows without a rate = %v", rest)
 	}
 
-	// Ties keep the default order, so the table never shuffles between reloads.
-	if a, b := order(ToolQuery{Sort: "failed", Dir: "asc"}), order(ToolQuery{Sort: "failed", Dir: "asc"}); a != b {
-		t.Error("sorting is not stable")
+	// Ties keep the default order, so the table never shuffles between
+	// reloads: only "search" has a failed call, and the rows with none
+	// (equal sort keys) stay in the default order, ahead of it.
+	var wantTies []string
+
+	for _, n := range strings.Split(byAttempts, ",") {
+		if n != "search" {
+			wantTies = append(wantTies, n)
+		}
+	}
+
+	wantTies = append(wantTies, "search")
+
+	if got := order(ToolQuery{Sort: "failed", Dir: "asc"}); got != strings.Join(wantTies, ",") {
+		t.Errorf("failed asc = %s, want ties in input order: %s", got, strings.Join(wantTies, ","))
 	}
 }
 
@@ -489,5 +501,84 @@ func TestToolDetailEscapesNothingItself(t *testing.T) {
 	p, ok := ToolDetail(snap, snap, nil, ToolQuery{}, `<b>x</b>`)
 	if !ok || !strings.Contains(p.Heading, `<b>x</b>`) {
 		t.Fatalf("heading = %q ok=%v", p.Heading, ok)
+	}
+}
+
+// Under a chat selection the flags describe that selection, not the whole
+// observation period.
+func TestToolFlagsUnderAChatSelectionSayInThisSelection(t *testing.T) {
+	c := toolCollector(t)
+	scoped := c.ToolSnapshot(statistics.ChatScope(-200))
+	q := ToolQuery{Chat: -200, ChatSet: true}
+
+	tb := toolsTable(t, Tools(scoped, nil, q))
+	for name, want := range map[string]string{
+		"fetch":  "never advertised in this selection",
+		"idle":   "never advertised in this selection",
+		"search": "—",
+	} {
+		if got := rowOf(t, tb, name)[10]; got != want {
+			t.Errorf("%s flags = %q, want %q", name, got, want)
+		}
+	}
+
+	// The unscoped table keeps the plain wording.
+	if f := rowOf(t, toolsTable(t, Tools(toolSnap(t), nil, ToolQuery{})), "never")[10]; f != "never advertised" {
+		t.Errorf("unscoped flags = %q", f)
+	}
+
+	// Advertised but unused, in a chat where it was advertised and not called.
+	scoped100 := c.ToolSnapshot(statistics.ChatScope(-100))
+	tb = toolsTable(t, Tools(scoped100, nil, ToolQuery{Chat: -100, ChatSet: true}))
+
+	if f := rowOf(t, tb, "idle")[10]; f != "advertised, unused in this selection" {
+		t.Errorf("idle flags in chat -100 = %q", f)
+	}
+
+	// "no longer registered" is a fact about the catalog, not the selection.
+	if f := rowOf(t, tb, "legacy")[10]; f != "advertised, unused in this selection, no longer registered" {
+		t.Errorf("legacy flags in chat -100 = %q", f)
+	}
+}
+
+func TestToolDetailNoticesUnderAChatSelection(t *testing.T) {
+	c := toolCollector(t)
+	global := c.ToolSnapshot(statistics.GlobalScope())
+	scoped := c.ToolSnapshot(statistics.ChatScope(-200))
+	q := ToolQuery{Chat: -200, ChatSet: true}
+
+	// fetch is registered and was advertised elsewhere, not in this chat.
+	p, ok := ToolDetail(global, scoped, nil, q, "fetch")
+	if !ok {
+		t.Fatal("fetch exists")
+	}
+
+	notes := strings.Join(p.Notices, " | ")
+	if !strings.Contains(notes, "never advertised in this selection") {
+		t.Errorf("notices = %q, want the selection wording", notes)
+	}
+
+	if strings.Contains(notes, "observation period") || strings.Contains(notes, "no longer registered") {
+		t.Errorf("notices = %q: a registered tool must not read as unregistered, nor the selection as the period", notes)
+	}
+
+	// A registered tool the selection has no row for is still registered.
+	for _, name := range []string{"fetch", "idle", "never", "search"} {
+		p, _ := ToolDetail(global, scoped, nil, q, name)
+		if strings.Contains(strings.Join(p.Notices, " "), "no longer registered") {
+			t.Errorf("%s: a registered tool is reported as no longer registered", name)
+		}
+	}
+
+	// Unscoped, the period wording stays.
+	p, _ = ToolDetail(global, global, nil, ToolQuery{}, "never")
+	if !strings.Contains(strings.Join(p.Notices, " "), "never advertised in the observation period") {
+		t.Errorf("unscoped notices = %v", p.Notices)
+	}
+
+	// An unregistered tool keeps its notice, taken from the global row.
+	p, _ = ToolDetail(global, scoped, nil, q, "legacy")
+	if !strings.Contains(strings.Join(p.Notices, " "), "no longer registered") {
+		t.Errorf("legacy notices = %v", p.Notices)
 	}
 }

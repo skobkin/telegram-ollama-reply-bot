@@ -165,3 +165,18 @@ func TestLoadHTTPUnset(t *testing.T) {
 		t.Fatalf("listen addr = %q, want empty", got.ListenAddr)
 	}
 }
+
+// Validate checks the client secret trimmed, so it must be used trimmed: a
+// secret with stray whitespace around it is what BotFather issued without it.
+func TestLoadTrimsTheClientSecret(t *testing.T) {
+	clearWebEnv(t)
+	t.Setenv("WEB__OIDC__CLIENT_SECRET", "  s3cret\t")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Web.OIDC.ClientSecret != "s3cret" {
+		t.Fatalf("client secret = %q, want it trimmed", cfg.Web.OIDC.ClientSecret)
+	}
+}

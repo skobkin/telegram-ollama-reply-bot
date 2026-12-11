@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -19,7 +20,9 @@ import (
 )
 
 // contentSecurityPolicy is sent with every response: nothing but the
-// bot's own origin, and no framing.
+// bot's own origin, and no framing. When the sign-in method redirects to a
+// provider, that provider's origin is added to form-action (see
+// Server.csp): browsers check a form's redirect chain against it.
 const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 // ModelLister lists the models the backend offers for a model setting, for the
@@ -75,6 +78,8 @@ type Server struct {
 	deps   Deps
 	opts   Options
 	origin string
+	// csp is the Content-Security-Policy header value.
+	csp    string
 	logger *slog.Logger
 	now    func() time.Time
 
@@ -135,6 +140,7 @@ func newServer(deps Deps, opts Options) (*Server, error) {
 		admins:   make(map[int64]struct{}, len(deps.AdminIDs)),
 		sessions: newSessionStore(deps.Now),
 		failures: newFailureLimiter(callbackFailureLimit, callbackFailureWindow, deps.Now),
+		csp:      policyFor(opts.Auth),
 		assets:   assets,
 		renderer: rend,
 		mux:      http.NewServeMux(),
@@ -157,6 +163,31 @@ func newServer(deps Deps, opts Options) (*Server, error) {
 	s.routes()
 
 	return s, nil
+}
+
+// redirectOrigined is implemented by sign-in methods that send the browser to
+// another origin.
+type redirectOrigined interface {
+	// RedirectOrigin is that origin, or "" when there is none.
+	RedirectOrigin() string
+}
+
+// policyFor is the Content-Security-Policy for a sign-in method: the fixed
+// policy, plus the method's redirect origin in form-action. The login form's
+// POST is answered by a redirect to that origin, which Chromium and WebKit
+// check against form-action.
+func policyFor(auth Authenticator) string {
+	ro, ok := auth.(redirectOrigined)
+	if !ok {
+		return contentSecurityPolicy
+	}
+
+	origin := ro.RedirectOrigin()
+	if origin == "" {
+		return contentSecurityPolicy
+	}
+
+	return strings.Replace(contentSecurityPolicy, "form-action 'self'", "form-action 'self' "+origin, 1)
 }
 
 // publicOrigin validates the configured public URL: an absolute http(s)
@@ -299,9 +330,11 @@ func (s *Server) authenticated(next http.HandlerFunc) http.HandlerFunc {
 // ServeHTTP adds the security headers to every response, then routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", contentSecurityPolicy)
+	h.Set("Content-Security-Policy", s.csp)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: under no-referrer browsers send
+	// "Origin: null" on form posts, which the origin check (rightly) refuses.
+	h.Set("Referrer-Policy", "same-origin")
 
 	// Pages are never cached; hashed assets set their own header.
 	if !hasStaticPrefix(r.URL.Path) {

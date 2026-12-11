@@ -294,3 +294,45 @@ func TestMountWhileServingIsRaceFree(t *testing.T) {
 	}
 	<-done
 }
+
+// The listener's own refusals (nothing mounted, body too large) carry the
+// same minimal headers as /healthz: nosniff and no-store.
+func TestServerOwnRefusalsCarryMinimalHeaders(t *testing.T) {
+	s := New("127.0.0.1:0", &Health{}, discardLogger())
+	base, _ := start(t, s)
+
+	check := func(name string, req *http.Request, wantStatus int) {
+		t.Helper()
+
+		resp, err := http.DefaultClient.Do(req) //nolint:gosec,noctx // loopback test server
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+
+		if resp.StatusCode != wantStatus {
+			t.Errorf("%s: status %d, want %d", name, resp.StatusCode, wantStatus)
+		}
+		if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q, want nosniff", name, got)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", name, got)
+		}
+	}
+
+	get, err := http.NewRequest(http.MethodGet, base+"/", nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	check("unmounted 404", get, http.StatusNotFound)
+
+	s.Mount(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	post, err := http.NewRequest(http.MethodPost, base+"/x", strings.NewReader(strings.Repeat("a", MaxBodyBytes+1)))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	post.ContentLength = MaxBodyBytes + 1
+	check("declared oversize 413", post, http.StatusRequestEntityTooLarge)
+}

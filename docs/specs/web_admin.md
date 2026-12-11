@@ -21,7 +21,9 @@ Never shown by any page, and never written to a log line at normal levels:
 
 - chat history, summaries or message text;
 - endpoint URLs, credentials, tokens or the client secret;
-- admin user IDs.
+- admin user IDs. The web UI writes none to any log line, at any level; who made a change is recorded only in the
+  stored audit fields (`updated_by`), as with the Telegram menu. The statistics reset line, for example, names the
+  dataset and the outcome, not the admin.
 
 Chats are named by what the chat catalog holds (title, display name or username), as in the Telegram menu. The
 statistics pages go further: a private chat (a positive chat ID, which is the user's ID) is printed as "Private chat" and
@@ -140,14 +142,19 @@ sequenceDiagram
     W-->>B: session cookie, redirect to /status
 ```
 
-- **Start.** A fresh `state`, PKCE verifier and `nonce` (32 random bytes each, unpadded base64url) are kept on the
-  server under a random ID carried by the `__Host-login` cookie. A record is single use, lives 10 minutes, and at most
-  256 are pending (the oldest is dropped). The browser is sent to `https://oauth.telegram.org/auth` with
-  `response_type=code`, `client_id` (the bot ID), `redirect_uri` (`<public URL>/auth/callback`), `scope=openid profile`,
-  `state`, `nonce`, `code_challenge` (SHA-256 of the verifier) and `code_challenge_method=S256`.
-- **Callback.** The record is taken first, so it cannot be used twice whatever happens. A missing cookie or record is a
-  plain 400. Otherwise `state` is compared in constant time before anything is sent to Telegram; a provider `error`, or a
-  missing `code` or `state`, fails the sign-in.
+- **Start.** A fresh `state`, PKCE verifier and `nonce` (32 random bytes each, unpadded base64url) and an expiry 10
+  minutes ahead are sealed with AES-256-GCM (random nonce per seal, the cookie name as associated data) under a random
+  key made when the bot starts, and carried by the `__Host-login` cookie. The server keeps nothing per start, so no
+  number of starts can crowd out another browser's sign-in, and there is no limit on starts. A restart changes the key,
+  so sign-ins in flight end with it. The browser is sent to `https://oauth.telegram.org/auth` with `response_type=code`,
+  `client_id` (the bot ID), `redirect_uri` (`<public URL>/auth/callback`), `scope=openid profile`, `state`, `nonce`,
+  `code_challenge` (SHA-256 of the verifier) and `code_challenge_method=S256`.
+- **Callback.** The login cookie is opened first; a cookie that is missing, malformed, altered, sealed under another
+  key or expired is a plain 400. Once the cookie has been checked it is expired in the response, whatever the outcome;
+  a callback refused as rate limited returns before that and keeps it, so the administrator can retry. The cookie can
+  be replayed until it expires, but it is useless without a fresh authorization code, which Telegram issues once.
+  `state` is compared in constant time before anything is sent to Telegram; a provider `error`, or a missing `code` or
+  `state`, fails the sign-in.
 - **Token request.** `POST https://oauth.telegram.org/token` with `grant_type=authorization_code`, `code`,
   `redirect_uri` and `code_verifier`, HTTP Basic authentication (bot ID and Client Secret). Redirects are never
   followed on this request, so the form body cannot be re-sent elsewhere. Responses are limited to 1 MiB, the client
@@ -169,12 +176,12 @@ sequenceDiagram
 - **Authorization.** The session layer, not the sign-in method, decides: the verified ID must be in `BOT__ADMIN_IDS`.
   A verified user who is not an administrator gets a plain 403 "Not allowed" page and no session. Another sign-in
   method (the one-time link, #241) plugs in at the same place: it only has to produce a verified user ID.
-- **Rate limiting.** More than 10 failed callbacks from one address within 60 seconds end in 429 (with
+- **Rate limiting of callbacks.** More than 10 failed callbacks from one address within 60 seconds end in 429 (with
   `Retry-After: 60`) until the window passes. Only failures of a sign-in that really started count: a callback without
-  a pending record is rejected cheaply and not counted, and neither is a verified non-administrator. The limiter keeps
-  at most 1024 addresses. The address is the connecting peer; forwarding headers are not trusted (a client could set
-  them to dodge the limit). Log lines say only that a sign-in succeeded, failed, was refused or was rate limited, with
-  the error text of the check that failed; they carry no user ID, name or token.
+  a valid login cookie is rejected cheaply and not counted, and neither is a verified non-administrator. The limiter
+  keeps at most 1024 addresses. The address is the connecting peer; forwarding headers are not trusted (a client could
+  set them to dodge the limit). Log lines say only that a sign-in succeeded, failed, was refused or was rate limited,
+  with the error text of the check that failed; they carry no user ID, name or token.
 
 Operator setup is in the README ("Web admin UI").
 
@@ -193,7 +200,7 @@ Operator setup is in the README ("Web admin UI").
   and expires the cookie.
 - The session's Telegram user ID is the `actorID` of every settings write, so `updated_by` keeps its meaning.
 - Each session has its own CSRF token and a one-shot flash message (shown on the next page, so it survives the redirect
-  after a POST).
+  after a POST). An error page does not show the flash and leaves it for the next page.
 
 ## 6. CSRF and request origin
 
@@ -204,7 +211,7 @@ Operator setup is in the README ("Web admin UI").
   token is a 403 and the handler does not run. A POST without a session gets the origin check, then a redirect to
   sign-in; nothing runs.
 - `POST /auth/login` has no session yet, so it has only the origin check. What ties the callback to the browser that
-  started it is the login cookie, the single-use record, `state` and the PKCE verifier.
+  started it is the sealed login cookie, `state` and the PKCE verifier.
 - Confirmations (policy change, allowlist removal, chat resets) are separate pages whose POST carries `confirm=1`; a
   POST without it changes nothing and redirects to the confirmation.
 
@@ -214,13 +221,26 @@ Set on every response by the web handler (`internal/web/server.go`):
 
 | Header | Value |
 |---|---|
-| `Content-Security-Policy` | `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` |
+| `Content-Security-Policy` | `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' <auth origin>` (see below) |
 | `X-Content-Type-Options` | `nosniff` |
-| `Referrer-Policy` | `no-referrer` |
+| `Referrer-Policy` | `same-origin` |
 | `Cache-Control` | `no-store` on every response except `/static/`; assets send `public, max-age=31536000, immutable` and an `ETag` instead |
 
+`form-action` carries the sign-in provider's origin, derived from the OIDC client's configured authorization URL
+(`https://oauth.telegram.org` by default), in addition to `'self'`, on every page. The login form's POST is answered by a
+303 redirect to that endpoint, and Chromium and WebKit apply `form-action` to the whole redirect chain, so with
+`'self'` alone the sign-in would be blocked. No other origin is added; a sign-in method that does not redirect
+elsewhere adds none.
+
+`Referrer-Policy` is `same-origin`, not the `no-referrer` the first draft of this spec named. Under `no-referrer`
+browsers send `Origin: null` on every non-GET request that is not CORS (Fetch's "append a request Origin header"), and
+the origin check (section 6) refuses `null`, so every form POST, sign-in included, would answer 403 in a real browser.
+`same-origin` sends the real `Origin` on same-origin posts and no referrer cross-origin, which keeps what `no-referrer`
+was for. `Origin: null` stays refused.
+
 The bot sets no HSTS header: that belongs to the reverse proxy that terminates TLS. `/healthz` is served by the
-listener and sets only its own `Cache-Control: no-store`.
+listener and sets only its own `Cache-Control: no-store`; the listener's own refusals (404 while nothing is mounted,
+413 for a declared oversize body) carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
 ## 8. Pages
 
@@ -284,7 +304,8 @@ onto #231. The place is marked `// REBASE(#231):` in `internal/web/routes_status
   The browser's CRLF is normalized to LF. Saving the text already in effect is "no changes", so a copy of the built-in
   or global text is never frozen.
 - Reset restores the built-in template (global), removes the chat's template or instructions (chat), or clears the
-  global instructions, as the Telegram menu does.
+  global instructions, as the Telegram menu does. Saves and resets log one Info line each (the feature and the chat ID,
+  0 for global), never the prompt text.
 
 ### Chats, overrides overview, access
 
@@ -295,7 +316,10 @@ onto #231. The place is marked `// REBASE(#231):` in `internal/web/routes_status
 - Chat resets are the two of the Telegram menu: overrides only (prompts and instructions stay) and everything (settings,
   chat prompts and instructions). Both are confirmed. Neither changes access.
 - Access shows the policy and the allowlist. Adding needs a chat the bot already knows (the Telegram chat picker is not
-  available on the web); an unknown ID is refused with a message. Removal and a policy change are confirmed.
+  available on the web); an unknown ID is refused with a message. Removal and a policy change are confirmed. A
+  confirmed change that is no change (the policy is already active, the chat is not on the allowlist) writes nothing,
+  so the audit fields are untouched, and says so ("already active", "not on the allowlist") instead of reporting
+  success.
 
 ## 9. Statistics
 
@@ -331,7 +355,7 @@ Rules for every view:
 | Scores | Where do the thresholds sit against what the model scores? | The base score histogram per profile with that profile's threshold markers, and the component scores as small multiples. Thresholds of different profiles are never marked on one histogram. The markers are the profile's current values; historical thresholds are not reconstructible, and the page says so. |
 | Latency | How long does a decision take? | Decision phase, model request and executed turn latency as histograms with p50, p90 and p99 approximated from the fixed-bin histograms. |
 | Compare | Which profile, decision model or chat behaves differently? | The key rates of Participation in one table, one row per profile, model or chat (`by`). Private chats are told apart by an ordinal, never by ID. |
-| Tools | Which tools earn their place in the context? | One table of every registered tool: advertised turns, utilization, attempts, succeeded, failed, rejected, recovery, p50, p90 and flags (never advertised, advertised but unused, no longer registered); a stacked bar of attempts; a by-model view; a detail page with error classes, error codes and the latency histogram. |
+| Tools | Which tools earn their place in the context? | One table of every registered tool: advertised turns, utilization, attempts, succeeded, failed, rejected, recovery, p50, p90 and flags (never advertised, advertised but unused, no longer registered; under a chat selection the first two read "in this selection", because they describe that chat only); a stacked bar of attempts; a by-model view; a detail page with error classes, error codes and the latency histogram. |
 
 Notes:
 
@@ -348,9 +372,12 @@ Notes:
 ## 10. Known limits
 
 - Sessions end when the bot restarts. There are no persistent sessions by design.
-- The sign-in failure limit is per connecting address. Behind a reverse proxy that address is the proxy's, so the limit
-  is shared by every client; forwarding headers are not trusted. A trusted-proxy setting is a possible follow-up. A
-  forward-auth proxy in front removes anonymous access altogether, but the UI does not depend on one.
+- The callback failure limit is per connecting address. Behind a reverse proxy that address is the proxy's, so the
+  limit is shared by every client: an anonymous client that sends failing callbacks (about 11 requests a minute are
+  enough, and it must keep sending) can trip it and block new web sign-ins for everyone while it continues. Existing
+  sessions and the Telegram menu are unaffected. Starts are not limited (nothing is stored per start). Forwarding
+  headers are not trusted; keying by the real client address behind a trusted proxy is a follow-up. A forward-auth
+  proxy in front removes anonymous access altogether, but the UI does not depend on one.
 - The chat list and the overrides overview read the chat catalog, so they cover only chats the bot has seen. The
   overview reads settings and prompts once per chat of the catalog (several small SQLite reads each) and is not
   paginated: fine for hundreds of chats, slower for many thousands. A chat that has overrides but no catalog entry is
@@ -358,7 +385,8 @@ Notes:
 - A chat can be added to the allowlist only when the bot already knows it.
 - Administrator IDs are read at startup, so a change of `BOT__ADMIN_IDS` needs a restart.
 - The UI is served at the root of its own host name; there is no sub-path mode.
-- Not confirmed against a real Telegram token when this was written: that the user ID is carried in the `id` claim of
+- The sign-in flow has not been verified against a real Telegram token: it is built from the documented protocol and
+  tested against fakes only. Not confirmed: that the user ID is carried in the `id` claim of
   the `profile` scope (the fallback to `sub` was removed on purpose, section 4), whether Telegram echoes `nonce` (it is
   checked when present and not required), whether PKCE is enforced on its side, and how redirect URLs are matched. If
   sign-in fails and the log says the token "carries no numeric user id", the claim is the first thing to check.

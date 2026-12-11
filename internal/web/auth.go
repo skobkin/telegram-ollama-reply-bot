@@ -7,10 +7,10 @@ import (
 )
 
 // ErrNoPendingSignIn is what Authenticator.Finish returns when the callback
-// matches no sign-in this server started: no login cookie, or its record is
-// unknown, used or expired. Anyone can send such a request, so it is rejected
-// cheaply and never counted by the failure limiter; only failures of a
-// sign-in that did start are.
+// matches no sign-in this server started: no login cookie, or one that is
+// malformed, altered, sealed under another key or expired. Anyone can send
+// such a request, so it is rejected cheaply and never counted by the failure
+// limiter; only failures of a sign-in that did start are.
 var ErrNoPendingSignIn = errors.New("web: no pending sign-in")
 
 // Authenticator is a sign-in method. It produces a verified Telegram user ID;
@@ -18,8 +18,9 @@ var ErrNoPendingSignIn = errors.New("web: no pending sign-in")
 // every method. OIDC is the first; the one-time link (#241) is the next.
 type Authenticator interface {
 	// Start begins a sign-in: it normally redirects the browser to the
-	// provider.
-	Start(w http.ResponseWriter, r *http.Request)
+	// provider. It writes nothing and returns an error when it cannot start
+	// one.
+	Start(w http.ResponseWriter, r *http.Request) error
 	// Finish completes the sign-in the browser returns with and returns the
 	// verified user ID. Any error means the sign-in failed; an error that
 	// wraps ErrNoPendingSignIn means there was no sign-in to complete.
@@ -45,7 +46,7 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 
 // handleLoginStart has no session to hold a CSRF token yet; the Origin check
 // keeps other sites from starting a sign-in in the admin's browser. The
-// login record bound to the cookie is what ties the callback to this browser.
+// sealed login cookie is what ties the callback to this browser.
 func (s *Server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 	if !s.sameOrigin(r) {
 		s.errorPage(w, r, http.StatusForbidden, "Request refused", "The request did not come from this site.")
@@ -53,7 +54,10 @@ func (s *Server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.opts.Auth.Start(w, r)
+	if err := s.opts.Auth.Start(w, r); err != nil {
+		s.logger.Error("web sign-in could not be started", "error", err)
+		s.errorPage(w, r, http.StatusInternalServerError, "Something went wrong", "The sign-in could not be started. Try again.")
+	}
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +73,9 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 	userID, err := s.opts.Auth.Finish(r)
 
-	// The login record is single use whatever the outcome.
+	// Once Finish has run, the login cookie is expired whatever the outcome.
+	// The rate-limited refusal above returns before it and keeps the cookie,
+	// so that the administrator can retry when the window has passed.
 	http.SetCookie(w, expiredCookie(loginCookieName))
 
 	if errors.Is(err, ErrNoPendingSignIn) {

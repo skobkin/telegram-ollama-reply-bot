@@ -173,6 +173,9 @@ func (r *renderer) render(page string, data PageData) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// errorTemplate is the page template of errorPage().
+const errorTemplate = "error"
+
 // page renders the template name inside layout.html with status 200. The
 // signed-in user, CSRF token, pending flash message and navigation come from
 // the request; data is the page's own data, available as .Data.
@@ -188,7 +191,12 @@ func (s *Server) pageStatus(w http.ResponseWriter, r *http.Request, status int, 
 	if sess, ok := sessionOf(r); ok {
 		pd.Admin = sess.UserID
 		pd.CSRF = csrfToken(r)
-		pd.Flash = s.sessions.popFlash(sess.ID)
+
+		// An error page does not show the flash, so it leaves it for the
+		// next page instead of losing it.
+		if name != errorTemplate {
+			pd.Flash = s.sessions.popFlash(sess.ID)
+		}
 	}
 
 	body, err := s.renderer.render(name, pd)
@@ -209,5 +217,5 @@ func (s *Server) pageStatus(w http.ResponseWriter, r *http.Request, status int, 
 
 // errorPage renders error.html with the given status.
 func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int, heading, message string) {
-	s.pageStatus(w, r, status, "error", ErrorData{Heading: heading, Message: message})
+	s.pageStatus(w, r, status, errorTemplate, ErrorData{Heading: heading, Message: message})
 }

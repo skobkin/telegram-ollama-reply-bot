@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -133,6 +134,7 @@ type promptHarness struct {
 	spy     *spyStore
 	session *http.Cookie
 	csrf    string
+	logs    *bytes.Buffer
 }
 
 func newPromptHarness(t *testing.T) *promptHarness {
@@ -163,11 +165,14 @@ func newPromptHarness(t *testing.T) *promptHarness {
 	auth := &fakeAuth{userID: testAdminID}
 	clock := &testClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 
+	logs := &bytes.Buffer{}
+
 	srv, err := newServer(Deps{
 		Admin:     svc,
 		AdminIDs:  []int64{testAdminID},
 		BuildInfo: BuildInfo{AppName: "test-bot", Version: "v1.2.3"},
 		Now:       clock.now,
+		Logger:    slog.New(slog.NewTextHandler(logs, nil)),
 	}, Options{PublicURL: testPublicURL, Auth: auth})
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
@@ -176,7 +181,7 @@ func newPromptHarness(t *testing.T) *promptHarness {
 	h := &harness{t: t, srv: srv, auth: auth, clock: clock}
 	session := h.signIn()
 
-	return &promptHarness{harness: h, svc: svc, spy: spy, session: session, csrf: h.csrfFor(session)}
+	return &promptHarness{harness: h, svc: svc, spy: spy, session: session, csrf: h.csrfFor(session), logs: logs}
 }
 
 func (p *promptHarness) getPage(path string) *httpRecorder {
@@ -957,4 +962,33 @@ func TestDiffLinesAreSeparatedByNewlines(t *testing.T) {
 
 	body := p.getPage("/global/prompts/chat").Body.String()
 	mustContain(t, body, "</span>\n<span class=\"diff-line")
+}
+
+// Prompt writes leave an Info line like the other web writes: the feature and
+// the chat, never the prompt text and never the admin.
+func TestPromptSaveAndResetAreLoggedWithoutTextOrActor(t *testing.T) {
+	p := newPromptHarness(t)
+
+	const marker = "Zebra-marker-text."
+
+	path := chatPath(testChatID, "/summarize")
+
+	p.save(path, marker, p.beforeOf(path))
+	p.postForm(path+"/reset", url.Values{})
+	p.save("/global/prompts/chat", marker, p.beforeOf("/global/prompts/chat"))
+	p.postForm("/global/prompts/chat/reset", url.Values{})
+
+	out := p.logs.String()
+
+	for _, want := range []string{
+		"web prompt saved", "web prompt reset", "feature=summarize", fmt.Sprintf("chat_id=%d", testChatID), "feature=chat", "chat_id=0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
+	}
+
+	if strings.Contains(out, "Zebra") || strings.Contains(out, "admin=") || strings.Contains(out, "actor") {
+		t.Errorf("log carries prompt text or the admin:\n%s", out)
+	}
 }

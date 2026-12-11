@@ -215,6 +215,23 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The confirmation page was rendered earlier: the policy may have been
+	// switched meanwhile. Writing it again would only rewrite the audit
+	// fields.
+	current, err := s.deps.Admin.AccessPolicy(r.Context())
+	if err != nil {
+		s.chatFailed(w, r, "policy", err)
+
+		return
+	}
+
+	if current == policy {
+		s.flash(r, Flash{Kind: "warn", Text: "Policy " + string(policy) + " is already active."})
+		http.Redirect(w, r, "/access", http.StatusSeeOther)
+
+		return
+	}
+
 	if err := s.deps.Admin.SetAccessPolicy(r.Context(), policy, adminID(r)); err != nil {
 		s.chatFailed(w, r, "policy", err)
 
@@ -386,6 +403,20 @@ func (s *Server) allowlistRemove(w http.ResponseWriter, r *http.Request, id int6
 		}
 
 		http.Redirect(w, r, confirm, http.StatusSeeOther)
+
+		return
+	}
+
+	listed, err := s.allowlistedSet(r.Context())
+	if err != nil {
+		s.chatFailed(w, r, "allowlist", err)
+
+		return
+	}
+
+	if !listed[id] {
+		s.flash(r, Flash{Kind: "warn", Text: "That chat is not on the allowlist."})
+		http.Redirect(w, r, target, http.StatusSeeOther)
 
 		return
 	}

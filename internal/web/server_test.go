@@ -388,7 +388,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 		want := map[string]string{
 			"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 			"X-Content-Type-Options":  "nosniff",
-			"Referrer-Policy":         "no-referrer",
+			"Referrer-Policy":         "same-origin",
 		}
 
 		for k, v := range want {
@@ -690,5 +690,98 @@ func TestNewValidatesOptions(t *testing.T) {
 		if _, err := New(Deps{AdminIDs: []int64{1}}, opts); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
+	}
+}
+
+// Under "Referrer-Policy: no-referrer" browsers send "Origin: null" on every
+// non-GET request, which the origin check must refuse; the policy is
+// "same-origin" so that the real browser's form posts name the UI's origin.
+func TestReferrerPolicyIsSameOriginAndNullOriginStaysRefused(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+
+	if got := h.get("/auth/login").Header().Get("Referrer-Policy"); got != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q, want same-origin", got)
+	}
+
+	rec := h.post("/auth/login", url.Values{}, withHeader("Origin", "null"))
+	if rec.Code != http.StatusForbidden || h.auth.startCalls() != 0 {
+		t.Fatalf("login with a null origin: status %d, starts %d; want 403 and no start", rec.Code, h.auth.startCalls())
+	}
+
+	session := h.signIn()
+	token := h.csrfFor(session)
+
+	rec = h.post("/auth/logout", url.Values{"csrf": {token}}, withCookies(session), withHeader("Origin", "null"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("logout with a null origin = %d, want 403", rec.Code)
+	}
+}
+
+func cspDirective(csp, name string) string {
+	for _, d := range strings.Split(csp, ";") {
+		d = strings.TrimSpace(d)
+		if d == name || strings.HasPrefix(d, name+" ") {
+			return d
+		}
+	}
+
+	return ""
+}
+
+// The login form's POST is answered by a redirect to the sign-in provider,
+// and browsers apply form-action to that redirect, so the provider's origin
+// is allowed there and nothing else is.
+func TestCSPFormActionAllowsTheSignInProviderOrigin(t *testing.T) {
+	t.Parallel()
+
+	const provider = "https://oauth.example.test"
+
+	h := newHarnessAuth(t, &fakeAuth{userID: testAdminID, origin: provider})
+
+	for name, rec := range map[string]*httpRecorder{
+		"login page": h.get("/auth/login"),
+		"not found":  h.get("/nope"),
+		"static":     h.get("/static/app.deadbeef.css"),
+	} {
+		csp := rec.Header().Get("Content-Security-Policy")
+
+		if got, want := cspDirective(csp, "form-action"), "form-action 'self' "+provider; got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+
+		// Everything else is the fixed policy, unchanged.
+		base := strings.Replace(csp, "form-action 'self' "+provider, "form-action 'self'", 1)
+		if base != contentSecurityPolicy {
+			t.Errorf("%s: policy %q differs from the base beyond form-action", name, csp)
+		}
+	}
+
+	plain := newHarness(t).get("/auth/login").Header().Get("Content-Security-Policy")
+	if plain != contentSecurityPolicy {
+		t.Errorf("an authenticator without a redirect origin changed the policy: %q", plain)
+	}
+}
+
+// An error page does not show the flash, so it must not consume it either:
+// the message is still there on the next page.
+func TestErrorPageKeepsThePendingFlash(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	session := h.signIn()
+	h.srv.sessions.setFlash(session.Value, Flash{Kind: "ok", Text: "Saved earlier"})
+
+	if rec := h.get("/nope", withCookies(session)); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "Saved earlier") {
+		t.Fatalf("error page = %d, must not show or consume the flash", rec.Code)
+	}
+
+	if body := h.get("/status", withCookies(session)).Body.String(); !strings.Contains(body, "Saved earlier") {
+		t.Fatal("the flash was lost on the error page")
+	}
+
+	if body := h.get("/status", withCookies(session)).Body.String(); strings.Contains(body, "Saved earlier") {
+		t.Fatal("the flash must still be one-shot")
 	}
 }

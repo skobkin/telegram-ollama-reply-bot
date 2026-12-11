@@ -12,11 +12,17 @@ import (
 // there: a usage row, or a catalog entry), scoped the snapshot under the
 // selection. ok is false for a tool that is not in global.
 func ToolDetail(global, scoped statistics.ToolSnapshot, chats []int64, q ToolQuery, name string) (page Page, ok bool) {
-	if _, found := findToolRow(global, name); !found {
+	globalRow, found := findToolRow(global, name)
+	if !found {
 		return Page{}, false
 	}
 
 	row, inScope := findToolRow(scoped, name)
+
+	// Whether the tool is registered is a fact about the catalog, not the
+	// selection: a tool without a row in the selection is no "unregistered"
+	// zero row.
+	row.Registered = globalRow.Registered
 
 	p := Page{
 		Key:     "tools",
@@ -27,7 +33,12 @@ func ToolDetail(global, scoped statistics.ToolSnapshot, chats []int64, q ToolQue
 		Links:   []Link{{Label: "All tools", Href: ToolQuery{Chat: q.Chat, ChatSet: q.ChatSet}.href()}},
 	}
 
-	p.Notices = append(p.Notices, toolFlagNotices(row)...)
+	if !inScope {
+		// Nothing was observed in the selection, so its flags say nothing.
+		row.NeverAdvertised, row.AdvertisedUnused = false, false
+	}
+
+	p.Notices = append(p.Notices, toolFlagNotices(row, q.ChatSet)...)
 
 	if !inScope {
 		p.Empty = "This tool has no calls or advertisements in the selected chat."
@@ -54,15 +65,22 @@ func findToolRow(snap statistics.ToolSnapshot, name string) (statistics.ToolRowV
 	return statistics.ToolRowView{}, false
 }
 
-func toolFlagNotices(r statistics.ToolRowView) []string {
+// toolFlagNotices explains a row's flags. Under a chat selection they
+// describe that selection only, so they say so.
+func toolFlagNotices(r statistics.ToolRowView, scoped bool) []string {
 	var notes []string
 
+	where := "in the observation period"
+	if scoped {
+		where = "in this selection"
+	}
+
 	if r.NeverAdvertised {
-		notes = append(notes, "This tool was never advertised in the observation period (for example, a decision tool without System One).")
+		notes = append(notes, "This tool was never advertised "+where+" (for example, a decision tool without System One).")
 	}
 
 	if r.AdvertisedUnused {
-		notes = append(notes, "This tool was advertised but never called in the observation period.")
+		notes = append(notes, "This tool was advertised but never called "+where+".")
 	}
 
 	if !r.Registered {

@@ -273,3 +273,55 @@ func TestAllowlistRejectsUnknownActions(t *testing.T) {
 		t.Errorf("unknown action = %d, want 400", rec.Code)
 	}
 }
+
+func TestConfirmedPolicyAlreadyActiveIsANoOp(t *testing.T) {
+	t.Parallel()
+
+	env := newChatEnv(t)
+
+	const earlier = int64(77)
+
+	if err := env.service.SetAccessPolicy(context.Background(), adminconfig.AccessPolicyAllowlist, earlier); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := env.store.GetGlobalSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := env.postForm("/access/policy", url.Values{"policy": {"allowlist"}, "confirm": {"1"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/access" {
+		t.Fatalf("confirmed POST of the active policy = %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	after, err := env.store.GetGlobalSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if after.UpdatedBy != earlier || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("audit fields rewritten: by %d at %v, was by %d at %v", after.UpdatedBy, after.UpdatedAt, earlier, before.UpdatedAt)
+	}
+
+	body := env.getPage("/access").Body.String()
+	if !strings.Contains(body, "already active") || strings.Contains(body, "switched") {
+		t.Errorf("flash must say the policy is already active, not that it was switched")
+	}
+}
+
+func TestConfirmedRemovalOfAChatNotOnTheAllowlistSaysSo(t *testing.T) {
+	t.Parallel()
+
+	env := newChatEnv(t)
+
+	rec := env.postForm("/access/allowlist", url.Values{"chat": {"-1001000000001"}, "action": {"remove"}, "confirm": {"1"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/access" {
+		t.Fatalf("removal = %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	body := env.getPage("/access").Body.String()
+	if !strings.Contains(body, "not on the allowlist") || strings.Contains(body, "Removed from the allowlist") {
+		t.Errorf("removing a chat that is not listed must not report success")
+	}
+}

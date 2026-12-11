@@ -25,13 +25,34 @@ type fakeAuth struct {
 	err    error
 	starts int
 	finish int
+	// startErr, when set, is what Start refuses with.
+	startErr error
+	// origin is what RedirectOrigin reports.
+	origin string
 }
 
-func (f *fakeAuth) Start(w http.ResponseWriter, r *http.Request) {
+func (f *fakeAuth) Start(w http.ResponseWriter, r *http.Request) error {
 	f.mu.Lock()
 	f.starts++
+	err := f.startErr
 	f.mu.Unlock()
+
+	if err != nil {
+		return err
+	}
+
 	http.Redirect(w, r, "https://oauth.example.test/auth", http.StatusSeeOther)
+
+	return nil
+}
+
+func (f *fakeAuth) RedirectOrigin() string { return f.origin }
+
+func (f *fakeAuth) startCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.starts
 }
 
 func (f *fakeAuth) Finish(*http.Request) (int64, error) {
@@ -78,7 +99,12 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 
-	auth := &fakeAuth{userID: testAdminID}
+	return newHarnessAuth(t, &fakeAuth{userID: testAdminID})
+}
+
+func newHarnessAuth(t *testing.T, auth *fakeAuth) *harness {
+	t.Helper()
+
 	clock := &testClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 
 	srv, err := newServer(Deps{
@@ -198,3 +224,22 @@ func (h *harness) csrfFor(session *http.Cookie) string {
 type httpRecorder = httptest.ResponseRecorder
 
 var errTest = errors.New("test failure")
+
+// newOIDCHarness serves the real OIDC authenticator over a fake provider
+// client; the harness's fakeAuth is unused.
+func newOIDCHarness(t *testing.T, client OIDCClient) *harness {
+	t.Helper()
+
+	clock := &testClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+
+	srv, err := newServer(Deps{
+		AdminIDs:  []int64{testAdminID},
+		BuildInfo: BuildInfo{AppName: "test-bot", Version: "v1.2.3"},
+		Now:       clock.now,
+	}, Options{PublicURL: testPublicURL, Auth: NewOIDCAuthenticator(client, clock.now)})
+	if err != nil {
+		t.Fatalf("newServer: %v", err)
+	}
+
+	return &harness{t: t, srv: srv, auth: &fakeAuth{}, clock: clock}
+}

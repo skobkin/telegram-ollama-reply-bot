@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -51,10 +50,8 @@ func globalPromptScope(*http.Request) (promptScope, bool) { return promptScope{}
 // chatPromptScope reads the chat from the URL. The id must be the canonical
 // text of a non-zero int64; a chat the bot has not seen is fine.
 func chatPromptScope(r *http.Request) (promptScope, bool) {
-	raw := r.PathValue("id")
-
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id == 0 || strconv.FormatInt(id, 10) != raw {
+	id, ok := parseChatID(r.PathValue("id"))
+	if !ok {
 		return promptScope{}, false
 	}
 
@@ -568,6 +565,7 @@ func (p *promptPages) save(w http.ResponseWriter, r *http.Request, sc promptScop
 		notice = "Instructions saved."
 	}
 
+	p.srv.logger.Info("web prompt saved", "feature", string(feature), "chat_id", sc.chatID)
 	p.srv.flash(r, Flash{Kind: "ok", Text: notice})
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
@@ -627,6 +625,7 @@ func (p *promptPages) reset(w http.ResponseWriter, r *http.Request, sc promptSco
 		return
 	}
 
+	p.srv.logger.Info("web prompt reset", "feature", string(feature), "chat_id", sc.chatID)
 	p.srv.flash(r, Flash{Kind: "ok", Text: notice})
 	http.Redirect(w, r, sc.path("/"+string(feature)), http.StatusSeeOther)
 }

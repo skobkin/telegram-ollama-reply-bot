@@ -629,7 +629,10 @@ func TestStatsCompareTruncatesLongLabelsWithATooltip(t *testing.T) {
 	}
 }
 
-func TestStatsResetLogNamesTheActingAdmin(t *testing.T) {
+// Like every other web write (settings, access, chat resets), a statistics
+// reset logs what changed but never who did it: admin IDs stay out of the
+// Info log (docs/specs/web_admin.md).
+func TestStatsResetLogDoesNotNameTheActingAdmin(t *testing.T) {
 	var buf bytes.Buffer
 
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
@@ -639,7 +642,11 @@ func TestStatsResetLogNamesTheActingAdmin(t *testing.T) {
 	h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
 
 	out := buf.String()
-	if !strings.Contains(out, "statistics reset") || !strings.Contains(out, "dataset=interaction") || !strings.Contains(out, "admin=1001") {
-		t.Errorf("reset log = %q, want the dataset and the acting admin", out)
+	if !strings.Contains(out, "statistics reset") || !strings.Contains(out, "dataset=interaction") {
+		t.Errorf("reset log = %q, want the dataset", out)
+	}
+
+	if strings.Contains(out, "admin=") || strings.Contains(out, "1001") {
+		t.Errorf("reset log = %q names the acting admin", out)
 	}
 }

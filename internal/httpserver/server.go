@@ -70,7 +70,7 @@ func (s *Server) Mount(h http.Handler) { s.mounted.Store(&h) }
 func (s *Server) serveMounted(w http.ResponseWriter, r *http.Request) {
 	mounted := s.mounted.Load()
 	if mounted == nil || *mounted == nil {
-		http.NotFound(w, r)
+		refuse(w, http.StatusNotFound)
 
 		return
 	}
@@ -78,12 +78,21 @@ func (s *Server) serveMounted(w http.ResponseWriter, r *http.Request) {
 	// A declared oversize body is refused up front; an undeclared one
 	// (chunked) is cut off by the reader, whose error the handler sees.
 	if r.ContentLength > MaxBodyBytes {
-		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+		refuse(w, http.StatusRequestEntityTooLarge)
 
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 	(*mounted).ServeHTTP(w, r)
+}
+
+// refuse answers with the listener's own refusal. Like /healthz it is never
+// cached, and nosniff keeps the plain text from being read as anything else
+// (http.Error sets it too; stated here so that it does not depend on that).
+func refuse(w http.ResponseWriter, status int) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.Error(w, http.StatusText(status), status)
 }
 
 // Listen binds the address, so that a bind failure (address in use, bad

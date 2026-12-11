@@ -2,10 +2,15 @@ package web
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/web/auth/telegramoidc"
@@ -14,8 +19,6 @@ import (
 const (
 	loginCookieName = "__Host-login"
 	loginLifetime   = 10 * time.Minute
-	// maxPendingLogins bounds the sign-ins in flight; the oldest is dropped.
-	maxPendingLogins = 256
 )
 
 var errLoginFailed = errors.New("web: sign-in callback rejected")
@@ -26,53 +29,77 @@ type OIDCClient interface {
 	Exchange(ctx context.Context, code string, r telegramoidc.Request) (telegramoidc.Identity, error)
 }
 
+// pendingLogin is what the login cookie carries: the per-sign-in secrets and
+// when they stop being good.
 type pendingLogin struct {
-	req     telegramoidc.Request
-	created time.Time
+	State    string `json:"s"`
+	Verifier string `json:"v"`
+	Nonce    string `json:"n"`
+	Expires  int64  `json:"e"`
 }
 
 // OIDCAuthenticator signs administrators in through Telegram's OpenID
-// Connect flow. The per-sign-in secrets (state, nonce, PKCE verifier) stay on
-// the server, in memory, under a random ID carried by the __Host-login
-// cookie: single use, ten minutes, bounded in number.
+// Connect flow. A pending sign-in is stateless on the server: its secrets
+// (state, nonce, PKCE verifier) and expiry travel in the __Host-login cookie,
+// sealed with AES-256-GCM under a random key made at construction. Nothing is
+// stored per start, so no number of starts can crowd out another browser's
+// sign-in. A restart changes the key and ends the sign-ins in flight.
 type OIDCAuthenticator struct {
 	client OIDCClient
 	now    func() time.Time
-
-	mu sync.Mutex
-	m  map[string]pendingLogin
+	aead   cipher.AEAD
 }
 
-// NewOIDCAuthenticator wraps an OIDC client. A nil now means time.Now.
+// NewOIDCAuthenticator wraps an OIDC client. A nil now means time.Now. It
+// panics only if the system cannot supply random bytes.
 func NewOIDCAuthenticator(client OIDCClient, now func() time.Time) *OIDCAuthenticator {
 	if now == nil {
 		now = time.Now
 	}
 
-	return &OIDCAuthenticator{client: client, now: now, m: map[string]pendingLogin{}}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic(fmt.Sprintf("web: read random bytes for the sign-in key: %v", err))
+	}
+
+	block, err := aes.NewCipher(key)
+	if err != nil { // unreachable: the key is 32 bytes
+		panic(fmt.Sprintf("web: sign-in cipher: %v", err))
+	}
+
+	aead, err := cipher.NewGCM(block)
+	if err != nil { // unreachable: AES has a 16-byte block
+		panic(fmt.Sprintf("web: sign-in cipher: %v", err))
+	}
+
+	return &OIDCAuthenticator{client: client, now: now, aead: aead}
 }
 
-// Start records a login and sends the browser to Telegram.
-func (a *OIDCAuthenticator) Start(w http.ResponseWriter, r *http.Request) {
+// RedirectOrigin is the origin of the authorization endpoint the browser is
+// sent to, derived from the client's own configured URL.
+func (a *OIDCAuthenticator) RedirectOrigin() string {
+	return originOf(a.client.AuthCodeURL(telegramoidc.Request{}))
+}
+
+// Start seals the sign-in's secrets into the login cookie and sends the
+// browser to Telegram. It fails only when random bytes are unavailable.
+func (a *OIDCAuthenticator) Start(w http.ResponseWriter, r *http.Request) error {
 	req, err := telegramoidc.NewRequest()
 	if err != nil {
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-
-		return
+		return fmt.Errorf("sign-in request: %w", err)
 	}
 
-	id, err := randomToken()
+	value, err := a.seal(pendingLogin{
+		State: req.State, Verifier: req.Verifier, Nonce: req.Nonce,
+		Expires: a.now().Add(loginLifetime).Unix(),
+	})
 	if err != nil {
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-
-		return
+		return err
 	}
-
-	a.store(id, req)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     loginCookieName,
-		Value:    id,
+		Value:    value,
 		Path:     "/",
 		MaxAge:   int(loginLifetime.Seconds()),
 		HttpOnly: true,
@@ -81,18 +108,23 @@ func (a *OIDCAuthenticator) Start(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, a.client.AuthCodeURL(req), http.StatusSeeOther)
+
+	return nil
 }
 
-// Finish checks the callback against the login record and redeems the code.
+// Finish checks the callback against the login cookie and redeems the code.
+// A cookie that is missing, malformed, altered, sealed under another key or
+// expired is "no pending sign-in". The caller expires the cookie once Finish
+// has run, whatever the outcome. The cookie itself can be replayed within its lifetime, but the
+// authorization code it must accompany is single use at the provider.
 func (a *OIDCAuthenticator) Finish(r *http.Request) (int64, error) {
 	c, err := r.Cookie(loginCookieName)
 	if err != nil {
 		return 0, ErrNoPendingSignIn
 	}
 
-	// Taken first: whatever follows, the record cannot be used again.
-	req, ok := a.take(c.Value)
-	if !ok {
+	p, ok := a.open(c.Value)
+	if !ok || a.now().Unix() > p.Expires {
 		return 0, ErrNoPendingSignIn
 	}
 
@@ -100,9 +132,11 @@ func (a *OIDCAuthenticator) Finish(r *http.Request) (int64, error) {
 	state, code := q.Get("state"), q.Get("code")
 
 	if q.Get("error") != "" || code == "" || state == "" ||
-		subtle.ConstantTimeCompare([]byte(state), []byte(req.State)) != 1 {
+		subtle.ConstantTimeCompare([]byte(state), []byte(p.State)) != 1 {
 		return 0, errLoginFailed
 	}
+
+	req := telegramoidc.Request{State: p.State, Verifier: p.Verifier, Nonce: p.Nonce}
 
 	identity, err := a.client.Exchange(r.Context(), code, req)
 	if err != nil {
@@ -116,61 +150,43 @@ func (a *OIDCAuthenticator) Finish(r *http.Request) (int64, error) {
 	return identity.UserID, nil
 }
 
-func (a *OIDCAuthenticator) store(id string, req telegramoidc.Request) {
-	now := a.now()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	for k, p := range a.m {
-		if now.Sub(p.created) > loginLifetime {
-			delete(a.m, k)
-		}
+// seal encrypts and authenticates p: a random nonce, then the ciphertext, as
+// unpadded base64url. The cookie's name is bound in as associated data.
+func (a *OIDCAuthenticator) seal(p pendingLogin) (string, error) {
+	plain, err := json.Marshal(p)
+	if err != nil {
+		return "", fmt.Errorf("encode sign-in cookie: %w", err)
 	}
 
-	for len(a.m) >= maxPendingLogins {
-		var (
-			oldestID string
-			oldest   time.Time
-			found    bool
-		)
-
-		for k, p := range a.m {
-			if !found || p.created.Before(oldest) {
-				oldestID, oldest, found = k, p.created, true
-			}
-		}
-
-		delete(a.m, oldestID)
+	nonce := make([]byte, a.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", fmt.Errorf("sign-in cookie nonce: %w", err)
 	}
 
-	a.m[id] = pendingLogin{req: req, created: now}
+	sealed := a.aead.Seal(nonce, nonce, plain, []byte(loginCookieName))
+
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-// take removes and returns a live login record.
-func (a *OIDCAuthenticator) take(id string) (telegramoidc.Request, bool) {
-	now := a.now()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	p, ok := a.m[id]
-	if !ok {
-		return telegramoidc.Request{}, false
+// open reverses seal; false for anything that is not a cookie this
+// authenticator sealed.
+func (a *OIDCAuthenticator) open(value string) (pendingLogin, bool) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil || len(raw) < a.aead.NonceSize()+a.aead.Overhead() {
+		return pendingLogin{}, false
 	}
 
-	delete(a.m, id)
+	nonce, sealed := raw[:a.aead.NonceSize()], raw[a.aead.NonceSize():]
 
-	if now.Sub(p.created) > loginLifetime {
-		return telegramoidc.Request{}, false
+	plain, err := a.aead.Open(nil, nonce, sealed, []byte(loginCookieName))
+	if err != nil {
+		return pendingLogin{}, false
 	}
 
-	return p.req, true
-}
+	var p pendingLogin
+	if err := json.Unmarshal(plain, &p); err != nil || p.State == "" {
+		return pendingLogin{}, false
+	}
 
-func (a *OIDCAuthenticator) pending() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	return len(a.m)
+	return p, true
 }

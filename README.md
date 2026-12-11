@@ -707,8 +707,8 @@ Behind a reverse proxy:
   variables for it like for its other outbound requests.
 - Serve the UI at the root of its own host name, and make sure the proxy passes the `Origin` header through unchanged:
   state-changing requests must name `WEB__PUBLIC_URL` as their origin.
-- Sessions are kept in memory and end when the bot restarts. Failed sign-ins are rate limited per connecting address,
-  which behind a proxy is the proxy's address, so the limit is shared by all clients.
+- Sessions are kept in memory and end when the bot restarts, and so do sign-ins in progress. Failed sign-ins are rate
+  limited per connecting address, which behind a proxy is the proxy's address, so the limit is shared by all clients.
 
 ### Model capabilities
 

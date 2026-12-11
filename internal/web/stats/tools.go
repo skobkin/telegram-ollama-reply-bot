@@ -98,15 +98,22 @@ func toolRowLabel(r statistics.ToolRowView) string {
 	}
 }
 
-func toolFlags(r statistics.ToolRowView) string {
+// toolFlags is the flags cell of a row. Under a chat selection the first two
+// describe that selection only, and say so.
+func toolFlags(r statistics.ToolRowView, scoped bool) string {
 	var flags []string
 
+	suffix := ""
+	if scoped {
+		suffix = " in this selection"
+	}
+
 	if r.NeverAdvertised {
-		flags = append(flags, "never advertised")
+		flags = append(flags, "never advertised"+suffix)
 	}
 
 	if r.AdvertisedUnused {
-		flags = append(flags, "advertised, unused")
+		flags = append(flags, "advertised, unused"+suffix)
 	}
 
 	if r.Tool != nil && !r.Registered {
@@ -154,7 +161,7 @@ func toolsFigure(snap statistics.ToolSnapshot, q ToolQuery) Figure {
 
 	for _, r := range rows {
 		cells := append([]string{toolRowLabel(r)}, toolStatCells(r.ToolStats)...)
-		table.Rows = append(table.Rows, append(cells, toolFlags(r)))
+		table.Rows = append(table.Rows, append(cells, toolFlags(r, q.ChatSet)))
 
 		link := ""
 		if r.Tool != nil {

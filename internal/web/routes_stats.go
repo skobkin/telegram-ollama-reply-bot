@@ -227,7 +227,7 @@ func (s *Server) resetApply(w http.ResponseWriter, r *http.Request) {
 		f = s.resetFlash(r.Context(), ds, generation)
 	}
 
-	s.logger.Info("statistics reset", "dataset", name, "admin", adminID(r), "outcome", f.Kind)
+	s.logger.Info("statistics reset", "dataset", name, "outcome", f.Kind)
 	s.flash(r, f)
 	http.Redirect(w, r, statsPath, http.StatusSeeOther)
 }

@@ -447,6 +447,9 @@ func (c *Collector) ToolSnapshot(scope InteractionScope) ToolSnapshot {
 // ToolChats lists the chats the tool dataset tracks, in ID order: the choices
 // of a per-chat view. Chats beyond the tracking bound live in the overflow
 // rows and cannot be selected.
+//
+// The result includes private chats, whose IDs are user IDs. It is raw: a
+// caller that displays or links the choices must filter those out first.
 func (c *Collector) ToolChats() []int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
