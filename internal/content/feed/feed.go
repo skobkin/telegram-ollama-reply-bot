@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/rss"
 )
 
 // ErrNotAFeed is returned when a document parses as neither RSS, Atom nor
@@ -65,7 +66,9 @@ type Options struct {
 // charset of opts.ContentType) and returns its entries newest first.
 func Parse(body []byte, opts Options) (*Feed, error) {
 	body = decodeDeclaredCharset(body, opts.ContentType)
-	parsed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
+	parser := gofeed.NewParser()
+	parser.RSSTranslator = permalinkGUIDTranslator{}
+	parsed, err := parser.Parse(bytes.NewReader(body))
 	if err != nil || parsed == nil {
 		return nil, ErrNotAFeed
 	}
@@ -124,21 +127,40 @@ func Parse(body []byte, opts Options) (*Feed, error) {
 	return result, nil
 }
 
-// entryLink picks the entry's permalink: its link, else a URL-shaped GUID.
-// Relative links resolve against base; anything that is not http(s) is
-// dropped, so a feed cannot hand the model a javascript: or file: URL.
-func entryLink(entry *gofeed.Item, base *url.URL) string {
-	for _, raw := range []string{entry.Link, entry.GUID} {
-		if link := absoluteHTTPURL(raw, base); link != "" {
-			return link
+// permalinkGUIDTranslator is gofeed's RSS translator, except that a GUID the
+// feed marks isPermaLink="false" is dropped first. The generic gofeed.Item
+// keeps the GUID value but not that flag, and entryLink must not treat an
+// explicitly non-permalink identifier as the entry's address.
+type permalinkGUIDTranslator struct{}
+
+func (permalinkGUIDTranslator) Translate(feed interface{}) (*gofeed.Feed, error) {
+	if parsed, ok := feed.(*rss.Feed); ok {
+		for _, item := range parsed.Items {
+			if item != nil && item.GUID != nil && strings.EqualFold(strings.TrimSpace(item.GUID.IsPermalink), "false") {
+				item.GUID = nil
+			}
 		}
 	}
 
-	return ""
+	return (&gofeed.DefaultRSSTranslator{}).Translate(feed)
 }
 
-// absoluteHTTPURL resolves raw against base and returns it when the result is
-// an http(s) URL with a host and no credentials; otherwise "".
+// entryLink picks the entry's permalink: its link, else a GUID that is
+// itself an absolute URL. Only the link resolves against base: a GUID is an
+// identifier, and resolving an opaque one such as "article-12345" would
+// invent a URL the feed never published. Anything that is not http(s) is
+// dropped, so a feed cannot hand the model a javascript: or file: URL.
+func entryLink(entry *gofeed.Item, base *url.URL) string {
+	if link := absoluteHTTPURL(entry.Link, base); link != "" {
+		return link
+	}
+
+	return absoluteHTTPURL(entry.GUID, nil)
+}
+
+// absoluteHTTPURL resolves raw against base (when base is non-nil) and
+// returns it when the result is an http(s) URL with a host and no
+// credentials; otherwise "".
 func absoluteHTTPURL(raw string, base *url.URL) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

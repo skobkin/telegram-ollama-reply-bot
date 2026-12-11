@@ -61,6 +61,74 @@ func TestParseRSS2OrdersNewestFirstAndCleansItems(t *testing.T) {
 	}
 }
 
+func TestParseUsesOnlyAbsoluteURLGUIDsAsLinks(t *testing.T) {
+	t.Parallel()
+
+	const doc = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>GUIDs</title>
+<item><title>opaque</title><guid isPermaLink="false">article-12345</guid></item>
+<item><title>opaque default permalink</title><guid>article-67890</guid></item>
+<item><title>relative path guid</title><guid>/posts/1</guid></item>
+<item><title>not permalink</title><guid isPermaLink="false">https://example.com/not-a-permalink</guid></item>
+<item><title>not permalink lowercase</title><guid isPermalink="FALSE">https://example.com/lowercase</guid></item>
+<item><title>absolute</title><guid isPermaLink="true">https://example.com/posts/2#c</guid></item>
+<item><title>absolute default</title><guid>http://example.com/posts/3</guid></item>
+<item><title>credentials</title><guid>https://user@example.com/posts/4</guid></item>
+<item><title>urn</title><guid>urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6a</guid></item>
+<item><title>relative link</title><link>posts/5</link><guid isPermaLink="false">article-5</guid></item>
+<item><title>link wins</title><link>/posts/6</link><guid>https://example.com/guid-6</guid></item>
+</channel></rss>`
+
+	got, err := Parse([]byte(doc), Options{BaseURL: "https://example.com/blog/feed.xml"})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	want := map[string]string{
+		"opaque":                   "",
+		"opaque default permalink": "",
+		"relative path guid":       "",
+		"not permalink":            "",
+		"not permalink lowercase":  "",
+		"absolute":                 "https://example.com/posts/2",
+		"absolute default":         "http://example.com/posts/3",
+		"credentials":              "",
+		"urn":                      "",
+		"relative link":            "https://example.com/blog/posts/5",
+		"link wins":                "https://example.com/posts/6",
+	}
+	if len(got.Items) != len(want) {
+		t.Fatalf("items = %d, want %d", len(got.Items), len(want))
+	}
+	for _, item := range got.Items {
+		if link, ok := want[item.Title]; !ok || item.Link != link {
+			t.Errorf("%q: link = %q, want %q", item.Title, item.Link, link)
+		}
+	}
+}
+
+func TestParseAtomIDIsALinkOnlyWhenAbsolute(t *testing.T) {
+	t.Parallel()
+
+	const doc = `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom IDs</title>
+<entry><title>tag id</title><id>tag:example.com,2024:entry-1</id></entry>
+<entry><title>opaque id</title><id>entry-2</id></entry>
+<entry><title>url id</title><id>https://example.com/entries/3</id></entry>
+</feed>`
+
+	got, err := Parse([]byte(doc), Options{BaseURL: "https://example.com/atom.xml"})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := map[string]string{"tag id": "", "opaque id": "", "url id": "https://example.com/entries/3"}
+	for _, item := range got.Items {
+		if link, ok := want[item.Title]; !ok || item.Link != link {
+			t.Errorf("%q: link = %q, want %q", item.Title, item.Link, link)
+		}
+	}
+}
+
 func TestParseRSS1RDF(t *testing.T) {
 	t.Parallel()
 
