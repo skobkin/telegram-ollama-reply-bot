@@ -173,8 +173,8 @@ changes are needed.
 
 No database change is needed. This is a breaking change to how the binary starts.
 
-- **Breaking**: the binary now requires a subcommand, `bot` or `historyd`. Without one it prints usage and exits with
-  code 2. `bot` is the Telegram bot as before; `historyd` is the optional history daemon.
+- **Breaking**: the binary now requires a subcommand. Without one it prints usage and exits with code 2. `bot` is the
+  Telegram bot as before.
 - **No action needed** if you run the image with `docker run image` or a compose service without `command:`: the image
   now has `ENTRYPOINT ["/app/app"]` and `CMD ["bot"]`, so the default is unchanged.
 - **Action needed** if you set a custom `command:` or `entrypoint:`, or pass `/app/app` after the image name: the
