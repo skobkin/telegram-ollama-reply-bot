@@ -1,8 +1,11 @@
 package extractor
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,5 +105,44 @@ func TestPipelineAllBackendsAbstainingIsNotReported(t *testing.T) {
 	}
 	if got := counter.events.Load(); got != 0 {
 		t.Fatalf("sentry events = %d, want 0 for an all-abstain page", got)
+	}
+}
+
+// Logs at INFO and above identify a page by host only: the path and query of
+// a user-supplied URL can carry tokens or private values (#229).
+func TestPipelineLogsDoNotCarryFullURL(t *testing.T) {
+	const rawURL = "https://example.com/private/path?token=hunter2"
+
+	tests := []struct {
+		name     string
+		fetcher  Fetcher
+		backends []Backend
+	}{
+		{"fetch failure", stubFetcher{err: errors.New("fetch failed: connection reset")}, []Backend{stubBackend{}}},
+		{"backend error", stubFetcher{}, []Backend{stubBackend{err: ErrExtractFailed}}},
+		{"all backends empty", stubFetcher{}, []Backend{stubBackend{content: Content{Empty: true}}}},
+		{"success", stubFetcher{}, []Backend{stubBackend{content: cleanContent()}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bindEventCounter(t)
+
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+			pipeline := NewPipeline(tt.fetcher, tt.backends, logger)
+
+			_, _ = pipeline.GetArticleFromURL(context.Background(), rawURL, Options{})
+
+			out := logs.String()
+			if !strings.Contains(out, "url_host=example.com") {
+				t.Fatalf("expected url_host in the log, got: %s", out)
+			}
+			for _, leaked := range []string{"hunter2", "private/path", "token="} {
+				if strings.Contains(out, leaked) {
+					t.Fatalf("log leaked %q: %s", leaked, out)
+				}
+			}
+		})
 	}
 }

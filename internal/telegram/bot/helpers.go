@@ -21,7 +21,6 @@ import (
 	"telegram-ollama-reply-bot/internal/vision"
 	"time"
 
-	"github.com/getsentry/sentry-go"
 	t "github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
 	tu "github.com/mymmrac/telego/telegoutil"
@@ -325,8 +324,8 @@ func (b *Bot) isPrivateWithMe(message t.Message) bool {
 func isValidAndAllowedURL(text string) bool {
 	u, err := url.Parse(text)
 	if err != nil {
-		sentry.CaptureException(err)
-
+		// A malformed argument is user input, not a defect: the parse error
+		// quotes the whole text, so it is neither captured nor logged.
 		return false
 	}
 

@@ -40,6 +40,19 @@ func Redact(s string) string {
 	return urlPattern.ReplaceAllStringFunc(s, redactOneURL)
 }
 
+// Host returns the hostname of a bare URL, or "" when the URL cannot be
+// parsed or carries no host. It is the log-safe identifier of a link: no
+// path, query, userinfo or fragment, which can all hold tokens or private
+// values.
+func Host(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+
+	return u.Hostname()
+}
+
 // RedactOne reduces a single endpoint URL to scheme://host/path, regardless
 // of scheme: userinfo, query string, and fragment are always dropped. When
 // the URL cannot be parsed (invalid escapes, control characters), userinfo

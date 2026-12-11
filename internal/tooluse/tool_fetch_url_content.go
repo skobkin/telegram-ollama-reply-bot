@@ -10,6 +10,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/content/extractor"
+	"telegram-ollama-reply-bot/internal/support/urlredact"
 )
 
 // knownOnlyFetchRule is the one wording of the known_only restriction, shared
@@ -67,7 +68,7 @@ func (r *Runtime) fetchURLContent(ctx context.Context, callCtx CallContext, args
 		},
 	}
 	logToolResult(callCtx, result,
-		"url", article.URL,
+		"url_host", urlredact.Host(article.URL),
 		"text_length", len(content),
 	)
 

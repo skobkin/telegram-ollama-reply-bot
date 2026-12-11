@@ -7,6 +7,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/logging"
+	"telegram-ollama-reply-bot/internal/support/urlredact"
 
 	"github.com/getsentry/sentry-go"
 	readability "github.com/markusmobius/go-readabilityV2"
@@ -35,7 +36,7 @@ func (e *ReadabilityExtractor) Extract(ctx context.Context, page *fetch.Page) (C
 
 	article, err := readability.FromReader(bytes.NewReader(page.Body), parsePageURL(page))
 	if err != nil {
-		logger.Warn("extraction failed", "url", page.URL, "error", err)
+		logger.Warn("extraction failed", "url_host", urlredact.Host(page.URL), "error", err)
 		sentry.CaptureException(err)
 
 		return Content{}, ErrExtractFailed
@@ -52,7 +53,7 @@ func (e *ReadabilityExtractor) Extract(ctx context.Context, page *fetch.Page) (C
 
 	var text bytes.Buffer
 	if err := article.RenderText(&text); err != nil {
-		logger.Warn("extracted article text rendering failed", "url", page.URL, "error", err)
+		logger.Warn("extracted article text rendering failed", "url_host", urlredact.Host(page.URL), "error", err)
 		sentry.CaptureException(err)
 
 		return Content{}, ErrExtractFailed

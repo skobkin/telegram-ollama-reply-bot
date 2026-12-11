@@ -71,7 +71,7 @@ func (b *Bot) summarizeHandler(ctx *th.Context, message t.Message) error {
 	}
 
 	if content == "" {
-		logger.Warn("article text is empty", "url", url)
+		logger.Warn("article text is empty", "url_host", autoSummaryURLHost(url))
 		sentry.CaptureMessage("Article text is empty")
 		_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(chatID, "No text extracted from the article. This resource is not supported at the moment.")))
 

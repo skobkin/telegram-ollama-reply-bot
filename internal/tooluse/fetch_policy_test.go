@@ -530,3 +530,28 @@ func TestListRecentLinksSkipsBotLinksInKnownOnly(t *testing.T) {
 		}
 	}
 }
+
+// The INFO "tool result" record identifies the page by host only: the path
+// and query of a model- or user-supplied URL can carry tokens (#229).
+func TestFetchURLContentLogsHostOnly(t *testing.T) {
+	t.Parallel()
+
+	f := newFetchFixture(nil)
+	f.extractor.article = extractor.Article{URL: "https://example.com/private/path?token=hunter2", Text: "body"}
+
+	var logs bytes.Buffer
+	call := CallContext{Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	if err := f.fetch(call, adminconfig.URLFetchUnrestricted, "https://example.com/private/path?token=hunter2"); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+
+	out := logs.String()
+	if !strings.Contains(out, "url_host=example.com") {
+		t.Fatalf("expected url_host in the log, got: %s", out)
+	}
+	for _, leaked := range []string{"hunter2", "private/path", "token="} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("log leaked %q: %s", leaked, out)
+		}
+	}
+}

@@ -167,3 +167,20 @@ func TestRedactOne(t *testing.T) {
 		})
 	}
 }
+
+func TestHost(t *testing.T) {
+	tests := map[string]string{
+		"https://example.com/a/b?token=secret#frag": "example.com",
+		"https://user:pass@example.com:8443/path":   "example.com",
+		"http://[2001:db8::1]:80/x":                 "2001:db8::1",
+		"http://[private-text":                      "",
+		"not a url":                                 "",
+		"":                                          "",
+	}
+
+	for in, want := range tests {
+		if got := Host(in); got != want {
+			t.Errorf("Host(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

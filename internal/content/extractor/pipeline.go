@@ -10,6 +10,7 @@ import (
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/support/errreport"
+	"telegram-ollama-reply-bot/internal/support/urlredact"
 
 	"github.com/getsentry/sentry-go"
 )
@@ -105,7 +106,7 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string, opts Optio
 		logger = logging.FromContext(ctx, p.logger).With("backend", "pipeline")
 	}
 
-	logger.Info("extracting article", "url", url)
+	logger.Info("extracting article", "url_host", urlredact.Host(url))
 
 	backends := p.requested(opts.Backends)
 	if len(backends) == 0 {
@@ -114,7 +115,7 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string, opts Optio
 
 	page, err := p.fetcher.Fetch(ctx, url, opts.Fetch)
 	if err != nil {
-		logger.Warn("page fetch failed", "url", url, "error", err)
+		logger.Warn("page fetch failed", "url_host", urlredact.Host(url), "error", err)
 		// A fetch failure is reported once, here, where its cause is known;
 		// backends report their own parse errors, and callers log
 		// ErrExtractFailed without capturing it again. Routine outcomes stay
@@ -144,7 +145,7 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string, opts Optio
 		// Cancellation surfaces between CPU stages; backends themselves do
 		// not spawn goroutines, so there is nothing to leak.
 		if err := ctx.Err(); err != nil {
-			logger.Warn("extraction canceled", "url", url, "error", err)
+			logger.Warn("extraction canceled", "url_host", urlredact.Host(url), "error", err)
 
 			return Article{}, err
 		}
@@ -155,7 +156,7 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string, opts Optio
 			// The backend already logged and reported the underlying cause;
 			// the sentinel error carries no context, so capturing it here
 			// would only duplicate the event.
-			logger.Warn("backend extraction failed", "backend", name, "url", url, "error", err)
+			logger.Warn("backend extraction failed", "backend", name, "url_host", urlredact.Host(url), "error", err)
 
 			continue
 		}
@@ -193,7 +194,7 @@ func (p *Pipeline) GetArticleFromURL(ctx context.Context, url string, opts Optio
 	// Every backend failed or abstained. A failure with a cause was already
 	// reported by its backend; an abstention is routine for unextractable
 	// pages, so this outcome is logged but deliberately not captured.
-	logger.Error("all extractors failed", "url", url)
+	logger.Error("all extractors failed", "url_host", urlredact.Host(url))
 
 	return Article{}, ErrExtractFailed
 }
@@ -209,7 +210,7 @@ func (p *Pipeline) buildArticle(
 ) (Article, error) {
 	markdown, err := renderMarkdown(content.HTML, finalURL)
 	if err != nil {
-		logger.Warn("markdown rendering failed", "backend", backendName, "url", finalURL, "error", err)
+		logger.Warn("markdown rendering failed", "backend", backendName, "url_host", urlredact.Host(finalURL), "error", err)
 		sentry.CaptureException(err)
 	}
 

@@ -7,6 +7,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/logging"
+	"telegram-ollama-reply-bot/internal/support/urlredact"
 
 	"github.com/getsentry/sentry-go"
 	domdistiller "github.com/markusmobius/go-domdistiller"
@@ -43,7 +44,7 @@ func (e *DomDistillerExtractor) Extract(ctx context.Context, page *fetch.Page) (
 		SkipPagination: true,
 	})
 	if err != nil {
-		logger.Warn("extraction failed", "url", page.URL, "error", err)
+		logger.Warn("extraction failed", "url_host", urlredact.Host(page.URL), "error", err)
 		sentry.CaptureException(err)
 
 		return Content{}, ErrExtractFailed
