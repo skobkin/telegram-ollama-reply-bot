@@ -16,6 +16,7 @@ import (
 	"telegram-ollama-reply-bot/internal/content/fetch"
 	"telegram-ollama-reply-bot/internal/content/search"
 	"telegram-ollama-reply-bot/internal/execution"
+	"telegram-ollama-reply-bot/internal/httpserver"
 	"telegram-ollama-reply-bot/internal/imagegen"
 	"telegram-ollama-reply-bot/internal/interactivity"
 	"telegram-ollama-reply-bot/internal/llm"
@@ -307,6 +308,36 @@ func Run(ctx context.Context) (runErr error) {
 		}
 	} else {
 		logger.Info("sentry disabled")
+	}
+
+	// The HTTP listener serves /healthz and, once something is mounted, the
+	// web UI. It is off without HTTP__LISTEN_ADDR. It starts as early as the
+	// logger and Sentry exist, so that a bot stuck in startup answers
+	// `starting` instead of nothing and a bind failure is the first startup
+	// error, not the last. The stop is deferred: every return below stops
+	// it. The server can be mounted on at any later point.
+	//
+	// REBASE(#231): the history daemon's `paused` state is reported through
+	// httpHealth once #231 lands.
+	var (
+		httpServer *httpserver.Server
+		httpHealth *httpserver.Health
+		stopHTTP   = func() {}
+	)
+	if cfg.HTTP.ListenAddr != "" {
+		httpHealth = &httpserver.Health{}
+		httpServer = httpserver.New(cfg.HTTP.ListenAddr, httpHealth, logManager.Logger("http"))
+		stopHTTP, err = serveHTTP(ctx, httpServer, logManager.Logger("http"))
+		if err != nil {
+			logger.Error("failed to start http listener", "error", err)
+			sentry.CaptureException(err)
+
+			return err
+		}
+		// stopHTTP is also called on the normal path, right after the bot
+		// returns, so that nothing the listener serves touches a
+		// half-drained bot; it is idempotent.
+		defer func() { stopHTTP() }()
 	}
 
 	transport.LogNetworkRouting(logger, cfg)
@@ -784,7 +815,12 @@ func Run(ctx context.Context) (runErr error) {
 
 	go pollingHealth.Monitor(ctx, pollingMonitorInterval)
 
+	if httpHealth != nil {
+		httpHealth.SetReady()
+	}
+
 	runErr = botService.Run()
+	stopHTTP()
 	// Proactive participation drains first: its tasks run full generation
 	// turns that register preview runs, publish events, and record history,
 	// so they must be joined while previews, the dispatcher, the tool

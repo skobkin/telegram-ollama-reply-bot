@@ -17,6 +17,10 @@ func TestUnreadEnvVarsNamesOnlyWhatTheConfigDoesNotRead(t *testing.T) {
 		"MCP__SERVERS__PROD__HEADERS__X__API__KEY=secret-header",
 		"LLM__IMAGE_RECOGNITION__MINIMAX_VLM__API_KEY=secret-key",
 		"IMAGE_GENERATION__BACKEND=openai_compat",
+		"HTTP__LISTEN_ADDR=:8080",
+		"WEB__ENABLED=true",
+		"WEB__PUBLIC_URL=https://bot.example.com",
+		"WEB__OIDC__CLIENT_SECRET=secret-oidc",
 		// Retired or mistyped under our prefixes: reported.
 		"LLM__FEATURES__CHAT__MODEL=gemma",
 		"BOT__PROCESSING_TIMEOUT=30s",
@@ -24,6 +28,8 @@ func TestUnreadEnvVarsNamesOnlyWhatTheConfigDoesNotRead(t *testing.T) {
 		"IMAGE_GENERATION__TIMEOUT=60s",
 		"LLM__BACKENDS__OPENAI_COMPAT__BASEURL=http://typo",
 		"MCP__SERVERS__PROD__URL__EXTRA=x",
+		"HTTP__LISTEN=:8080",
+		"WEB__PUBLIC_ORIGIN=https://x",
 		// Blank counts as unset, like the loader: not reported.
 		"CONTENT__FETCH__TIMEOUT=",
 		"CONTENT__FETCH__USER_AGENT=   ",
@@ -39,11 +45,13 @@ func TestUnreadEnvVarsNamesOnlyWhatTheConfigDoesNotRead(t *testing.T) {
 	got := UnreadEnvVars(environ)
 	want := []string{
 		"BOT__PROCESSING_TIMEOUT",
+		"HTTP__LISTEN",
 		"IMAGE_GENERATION__TIMEOUT",
 		"LLM__BACKENDS__OPENAI_COMPAT__BASEURL",
 		"LLM__FEATURES__CHAT__MODEL",
 		"MCP__SERVERS__PROD__URL__EXTRA",
 		"SEARCH__BACKEND",
+		"WEB__PUBLIC_ORIGIN",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("unread = %v, want %v", got, want)

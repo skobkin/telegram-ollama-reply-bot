@@ -66,6 +66,10 @@ under its prefixes that it does not read.
 | `IMAGE_GENERATION__OPENAI_COMPAT__OMIT_RESPONSE_FORMAT` | Do not send `response_format` (required for OpenAI gpt-image models). | No | `false` |
 | `IMAGE_GENERATION__MAX_IMAGE_BYTES`                 | Largest accepted generated image (decimal bytes; Telegram photos are limited to 10 MB).                            | No       | `10000000`               |
 | `SENTRY__DSN`                                       | Sentry DSN for error tracking                                                                                     | No       | empty                    |
+| `HTTP__LISTEN_ADDR`                                 | Address of the bot's HTTP listener, e.g. `:8080` or `0.0.0.0:8080`. It serves `GET /healthz` and, with `WEB__ENABLED`, the web admin UI. Empty means no listener. See "Health check". | No | empty |
+| `WEB__ENABLED`                                      | Serve the web admin UI on the HTTP listener. Needs `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL` and `WEB__OIDC__CLIENT_SECRET`; the bot refuses to start without them. | No | `false` |
+| `WEB__PUBLIC_URL`                                   | Origin the admin's browser opens the UI at, e.g. `https://bot.example.com`: `https://`, no path (the UI is served at the root of its own host name). `http://localhost` and `http://127.0.0.1` are accepted for local testing. Required with `WEB__ENABLED`. | Cond. | empty |
+| `WEB__OIDC__CLIENT_SECRET`                          | Client Secret of the bot's Telegram Login (OpenID Connect) setup, used to sign admins in to the web UI. Required with `WEB__ENABLED`; scrubbed from logs and errors. | Cond. | empty |
 | `PERSISTENT__STORE_PATH`                            | Path to the SQLite database used for durable bot data                                                             | No       | `/data/db.sqlite`        |
 | `BOT__ADMIN_IDS`                                    | Comma-separated list of admin user IDs                                                                            | No       | empty                    |
 | `BOT__DM_ADMINS_ONLY`                               | When `true`, private-chat messages from non-admin users are silently dropped before any processing (history, catalog, stats, commands, LLM). Group chats are unaffected. With an empty `BOT__ADMIN_IDS` this drops **all** private messages. | No       | `false`                  |
@@ -731,6 +735,25 @@ with an error naming the fix. Setting `user: "0:0"` keeps running as root, with 
 
 The image has `ENTRYPOINT ["/app/app"]` and `CMD ["bot"]`, so the command above starts the bot. A compose `command:`
 or a `docker run` argument replaces `bot`; keep a subcommand in it.
+
+#### Health check
+
+With `HTTP__LISTEN_ADDR` set, `GET /healthz` answers without authentication with one word: `ok` (status 200) or
+`starting` (status 503). `app health bot` asks the listener over loopback, prints that word and exits `0` when the bot
+is healthy and `1` when it is not (still starting, not answering, or no listener configured), which is what a Docker
+health check needs. It reads only `HTTP__LISTEN_ADDR`, so a wildcard address (`:8080`, `0.0.0.0:8080`, `[::]:8080`)
+works as is.
+
+The image has no `HEALTHCHECK` of its own, because the listener is off by default and the check would always fail.
+With `HTTP__LISTEN_ADDR` set, add one to the compose service:
+
+```yaml
+healthcheck:
+  test: ["CMD", "/app/app", "health", "bot"]
+  interval: 30s
+  timeout: 5s
+  start_period: 60s
+```
 
 The conversational LLM uses only the OpenAI-compatible API. For Ollama deployments, use Ollama's `/v1` OpenAI-compatible endpoint rather than the native Ollama API.
 

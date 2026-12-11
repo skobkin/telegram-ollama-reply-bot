@@ -183,6 +183,33 @@ No database change is needed. This is a breaking change to how the binary starts
 - **Action needed** if you start a release-archive binary (or `go run ./cmd/bot`) yourself, for example from systemd:
   append `bot` to the command line, such as `telegram-llm-bot bot`.
 
+### Web admin UI and health check (#240)
+
+No database change is needed. Nothing changes until you set one of the new variables.
+
+- **HTTP listener (off by default)**: `HTTP__LISTEN_ADDR` (for example `:8080`) makes the bot listen for HTTP. With only
+  that set, it serves `GET /healthz`: one word, `ok` or `starting`, without authentication. The bot refuses to start
+  when it cannot bind the address, or when the value is not a `host:port` address. Publish the port only to the
+  networks that need it.
+- **`app health bot`**: a new subcommand for Docker health checks. It reads only `HTTP__LISTEN_ADDR`, asks the listener
+  over loopback, prints the state and exits `0` (healthy) or `1` (starting, no answer, or no listener configured). The
+  image gets no default `HEALTHCHECK`, because the listener is off by default; add one to your compose service, which
+  needs `HTTP__LISTEN_ADDR`:
+
+  ```yaml
+  healthcheck:
+    test: ["CMD", "/app/app", "health", "bot"]
+    interval: 30s
+    timeout: 5s
+    start_period: 60s
+  ```
+
+- **Web admin UI variables**: `WEB__ENABLED` (default `false`), `WEB__PUBLIC_URL` (an `https://` origin without a
+  path; `http://localhost` and `http://127.0.0.1` are accepted for testing) and `WEB__OIDC__CLIENT_SECRET`. With
+  `WEB__ENABLED=true` the bot refuses to start unless `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL` and the client secret are
+  all set. The secret is scrubbed from logs and error reports.
+- **Subcommands**: `bot` still takes no arguments; `health` takes exactly one, `bot`.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

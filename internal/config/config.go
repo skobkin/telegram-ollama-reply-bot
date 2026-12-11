@@ -37,6 +37,8 @@ type Config struct {
 	Content     ContentConfig     `koanf:"content"`
 	MCP         MCPConfig         `koanf:"mcp"`
 	SystemOne   SystemOneConfig   `koanf:"systemone"`
+	HTTP        HTTPConfig        `koanf:"http"`
+	Web         WebConfig         `koanf:"web"`
 
 	ImageGeneration ImageGenerationConfig `koanf:"image_generation"`
 }
@@ -564,6 +566,17 @@ func Load() (*Config, error) {
 	}
 
 	if err := cfg.ImageGeneration.Validate(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	cfg.HTTP.ListenAddr = strings.TrimSpace(cfg.HTTP.ListenAddr)
+	cfg.Web.PublicURL = strings.TrimSuffix(strings.TrimSpace(cfg.Web.PublicURL), "/")
+
+	if err := cfg.HTTP.Validate(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	if err := cfg.Web.Validate(cfg.HTTP); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 

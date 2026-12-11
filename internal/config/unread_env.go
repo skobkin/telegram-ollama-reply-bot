@@ -13,7 +13,7 @@ import (
 // retired setting (now in the admin menu) or a typo.
 var envPrefixes = []string{
 	"LLM", "BOT", "STATE", "LOG", "PERSISTENT", "PROVIDERS", "SEARCH",
-	"CONTENT", "MCP", "SYSTEMONE", "IMAGE_GENERATION", "SENTRY",
+	"CONTENT", "MCP", "SYSTEMONE", "IMAGE_GENERATION", "SENTRY", "HTTP", "WEB",
 }
 
 // unreadEnvExempt are variables under our prefixes that the bot does not

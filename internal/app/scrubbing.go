@@ -38,6 +38,7 @@ var scalarSecretSpecs = []scalarSecretSpec{
 	{name: "search-kagi-api-key", envName: "PROVIDERS__KAGI__API_KEY", fromCfg: func(cfg *config.Config) string { return cfg.Providers.Kagi.APIKey }},
 	{name: "systemone-api-key", envName: "SYSTEMONE__API_KEY", fromCfg: func(cfg *config.Config) string { return cfg.SystemOne.APIKey }},
 	{name: "sentry-dsn", envName: "SENTRY__DSN", fromCfg: func(cfg *config.Config) string { return cfg.Sentry.DSN }},
+	{name: "web-oidc-client-secret", envName: "WEB__OIDC__CLIENT_SECRET", fromCfg: func(cfg *config.Config) string { return cfg.Web.OIDC.ClientSecret }},
 }
 
 // endpointSecretSpec pairs one credential-bearing endpoint URL with its

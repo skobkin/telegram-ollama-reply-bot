@@ -33,6 +33,7 @@ func scrubTestConfig() *config.Config {
 	cfg.SystemOne.APIKey = "SYSTEMONEFIXTURE"
 	cfg.ImageGeneration.OpenAICompat.APIToken = "IMAGEGENFIXTURE"
 	cfg.Sentry.DSN = "SENTRYDSNFIXTURE"
+	cfg.Web.OIDC.ClientSecret = "WEBOIDCFIXTURE"
 
 	cfg.MCP.Servers = map[string]config.MCPServerConfig{
 		"docs": { //nolint:gosec // fake fixture, not a credential
@@ -62,6 +63,7 @@ func TestNewSecretScrubberRegistersAllSecrets(t *testing.T) {
 		"SYSTEMONEFIXTURE",
 		"IMAGEGENFIXTURE",
 		"SENTRYDSNFIXTURE",
+		"WEBOIDCFIXTURE",
 		"DOCSURLPASSWORD",
 		"DOCSHEADERFIXTURE",
 	} {
@@ -1130,6 +1132,7 @@ func TestSentryBeforeSendDoesNotMutateSharedUserData(t *testing.T) {
 // Not parallel: t.Setenv.
 func TestBootstrapEnvSecretsRegistersEnvValues(t *testing.T) {
 	t.Setenv("BOT__TELEGRAM__TOKEN", "BOOTFIXTURE")
+	t.Setenv("WEB__OIDC__CLIENT_SECRET", "BOOTOIDCFIXTURE")
 	t.Setenv("MCP__SERVERS__DOCS__HEADERS__AUTH", "BOOTHEADERFIXTURE")
 	t.Setenv("SYSTEMONE__BASE_URL", "https://user:BOOTURLPASSWORD@so.internal:8090") //nolint:gosec // fake fixture, not a credential
 	t.Setenv("https_proxy", "http://operator:BOOTPROXYFIXTURE@proxy.internal:8080")  //nolint:gosec // fake fixture, not a credential
@@ -1139,6 +1142,7 @@ func TestBootstrapEnvSecretsRegistersEnvValues(t *testing.T) {
 
 	for _, fixture := range []string{
 		"BOOTFIXTURE",
+		"BOOTOIDCFIXTURE",
 		"BOOTHEADERFIXTURE",
 		"BOOTURLPASSWORD",
 		"BOOTPROXYFIXTURE",
