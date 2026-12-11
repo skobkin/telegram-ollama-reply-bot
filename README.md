@@ -215,7 +215,7 @@ Ordinary chat replies always use the tool-capable chat workflow. The generation 
 - `send_poll` for explicit vote/poll requests
 - `send_quiz` for explicit quiz and trivia requests
 - `send_dice` for explicit dice-roll and mini-game requests
-- `list_chat_schedule`, `add_schedule_item`, `remove_schedule_item` for durable chat reminders
+- `list_chat_schedule`, `add_schedule_item`, `update_schedule_item`, `remove_schedule_item` for durable chat reminders
 
 ### Sticker catalog
 
@@ -294,9 +294,12 @@ Reminder behavior in the first implementation slice:
 - calendar-based reminders require an IANA timezone such as `Europe/Moscow`
 - reminders survive restarts and are delivered back into the original chat topic when `topic_id` is present
 - after downtime, recurring reminders emit only the latest missed occurrence and then continue on schedule
-- a reminder can be removed by its creator or a bot admin, only from the chat it belongs to and only when asked
-  directly: proactive replies cannot remove reminders
-- messages sent anonymously or on behalf of a channel identify no user, so they can neither create nor remove
+- a reminder can be updated (its text and/or schedule) or removed by its creator or a bot admin, only from the chat it
+  belongs to and only when asked directly: proactive replies cannot update or remove reminders
+- changing a schedule takes the full new schedule, including `schedule_type`; an update is a single write, so a
+  rejected or failed change leaves the reminder as it was, and the topic stays as stored
+- an update or removal that lands while the reminder is being delivered is not overwritten by that delivery
+- messages sent anonymously or on behalf of a channel identify no user, so they can neither create, update nor remove
   reminders
 
 `/summarize` still uses the direct extractor-plus-summary workflow and does not depend on the tool loop.

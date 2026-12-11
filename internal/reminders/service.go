@@ -57,6 +57,24 @@ type Service struct {
 	canDeliver CanDeliverFunc
 	now        func() time.Time
 
+	// writeMu serialises everything that changes a stored reminder's schedule
+	// or state: the whole deliver-and-record of one due reminder, update and
+	// removal. It is taken before mu and never while holding it.
+	//
+	// REBASE(#231): this mutex exists because processDue delivers from a copy
+	// of the reminder taken earlier and recordDelivery writes its advanced
+	// schedule back, which would overwrite an update (or revive a removed
+	// recurring reminder) that landed in between; recordDelivery therefore
+	// re-reads the stored reminder and must never overwrite a newer schedule.
+	// Keep this serialisation when #231 changes how reminder sends are recorded
+	// (outbox). Remove this note after the rebase.
+	//
+	// Holding it across the Telegram send is deliberate: deliveries are already
+	// sequential in processDue, so the only extra waiters are update and remove
+	// calls, which wait at most one send (bounded by the sender's own timeout)
+	// instead of racing it.
+	writeMu sync.Mutex
+
 	mu          sync.Mutex
 	reminders   map[string]Reminder
 	nextAttempt map[string]time.Time
@@ -206,15 +224,12 @@ func (s *Service) AddReminder(ctx context.Context, scope state.ConversationScope
 // bot admin. A reminder of another chat is reported as not found, so the
 // answer does not reveal that it exists. Topics of one chat share reminders.
 func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
-	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID)
 	if err != nil {
 		return Reminder{}, err
-	}
-	if !ok || !reminder.Active || reminder.Scope.ChatID != scope.ChatID {
-		return Reminder{}, ErrReminderNotFound
-	}
-	if !s.CanManage(reminder, requesterUserID) {
-		return Reminder{}, ErrReminderForbidden
 	}
 	if err := s.store.CancelReminder(ctx, reminderID); err != nil {
 		return Reminder{}, err
@@ -229,6 +244,102 @@ func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationSc
 	reminder.Active = false
 
 	return reminder, nil
+}
+
+// manageableReminder loads an active reminder of the request's chat that the
+// requester may change. A reminder of another chat is reported as not found.
+// The caller holds writeMu.
+func (s *Service) manageableReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
+	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
+	if err != nil {
+		return Reminder{}, err
+	}
+	if !ok || !reminder.Active || reminder.Scope.ChatID != scope.ChatID {
+		return Reminder{}, ErrReminderNotFound
+	}
+	if !s.CanManage(reminder, requesterUserID) {
+		return Reminder{}, ErrReminderForbidden
+	}
+
+	return reminder, nil
+}
+
+// UpdateReminder changes the text and/or the schedule of a reminder of the
+// request's chat for its creator or a bot admin, with the same checks as
+// RemoveReminder. The topic stays as stored. A new schedule is built from
+// scratch and the next due time is recomputed; without one the schedule and
+// the due time are kept. All validation runs before the single store write, so
+// a rejected or failed update leaves the reminder exactly as it was.
+func (s *Service) UpdateReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string, req UpdateRequest) (Reminder, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID)
+	if err != nil {
+		return Reminder{}, err
+	}
+
+	now := s.now()
+	updated := reminder
+	updated.UpdatedAt = now
+
+	if req.Text != nil {
+		text := strings.TrimSpace(*req.Text)
+		if text == "" {
+			return Reminder{}, &ValidationError{Message: "text must not be empty"}
+		}
+		updated.Text = text
+	}
+
+	switch {
+	case strings.TrimSpace(req.ScheduleType) != "":
+		schedule, nextDueAt, err := buildSchedule(now, CreateRequest{
+			ScheduleType:  req.ScheduleType,
+			RunAt:         req.RunAt,
+			Timezone:      req.Timezone,
+			IntervalValue: req.IntervalValue,
+			Weekdays:      req.Weekdays,
+			DayOfMonth:    req.DayOfMonth,
+			TimeOfDay:     req.TimeOfDay,
+		})
+		if err != nil {
+			var validation *ValidationError
+			if errors.As(err, &validation) {
+				return Reminder{}, validation
+			}
+
+			return Reminder{}, &ValidationError{Message: scheduleValidationHint(req.ScheduleType)}
+		}
+		updated.Schedule = schedule
+		updated.NextDueAt = wholeSeconds(nextDueAt)
+	case req.hasScheduleFields():
+		return Reminder{}, &ValidationError{Message: "schedule_type is required when changing the schedule: pass the full new schedule including schedule_type, or omit the schedule fields to keep the current one."}
+	case req.Text == nil:
+		return Reminder{}, &ValidationError{Message: "nothing to update: provide text and/or a new schedule starting with schedule_type."}
+	}
+
+	if err := s.store.UpdateReminder(ctx, updated); err != nil {
+		return Reminder{}, err
+	}
+
+	s.mu.Lock()
+	s.reminders[reminderID] = updated
+	delete(s.nextAttempt, reminderID)
+	s.mu.Unlock()
+	s.signalWake()
+
+	return updated, nil
+}
+
+// hasScheduleFields reports whether any schedule field besides schedule_type
+// is set.
+func (r UpdateRequest) hasScheduleFields() bool {
+	return strings.TrimSpace(r.RunAt) != "" ||
+		strings.TrimSpace(r.Timezone) != "" ||
+		r.IntervalValue != 0 ||
+		len(r.Weekdays) > 0 ||
+		r.DayOfMonth != 0 ||
+		strings.TrimSpace(r.TimeOfDay) != ""
 }
 
 func (s *Service) nextWait() time.Duration {
@@ -286,10 +397,30 @@ func (s *Service) processDue(ctx context.Context) {
 	})
 
 	for _, reminder := range due {
-		if err := s.deliverReminder(ctx, reminder); err != nil {
+		if err := s.deliverDue(ctx, reminder.ID); err != nil {
 			s.logger.Error("failed to deliver reminder", "reminder_id", reminder.ID, "chat_id", reminder.Scope.ChatID, "topic_id", reminder.Scope.TopicID, "error", err)
 		}
 	}
+}
+
+// deliverDue delivers one due reminder under writeMu. The reminder is looked
+// up again once the lock is held: the copy processDue took may predate an
+// update or removal, and a reminder that is gone, no longer due or backing off
+// is left alone.
+func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	now := s.now()
+	s.mu.Lock()
+	reminder, ok := s.reminders[reminderID]
+	backoff := s.nextAttempt[reminderID]
+	s.mu.Unlock()
+	if !ok || !reminder.Active || reminder.NextDueAt.After(now) || backoff.After(now) {
+		return nil
+	}
+
+	return s.deliverReminder(ctx, reminder)
 }
 
 func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error {
@@ -337,8 +468,23 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 
 // recordDelivery advances the reminder state after an occurrence was handled
 // (sent or skipped by policy): recurring schedules move to nextDue and
-// one-shots complete.
+// one-shots complete. The caller holds writeMu.
+//
+// The reminder passed in is the copy that was delivered. The stored reminder is
+// read again first: if it was cancelled or changed since (text, schedule or due
+// time), only the delivery time is recorded, the newer schedule and state stay,
+// and the in-memory entry is refreshed from the stored reminder.
 func (s *Service) recordDelivery(ctx context.Context, reminder Reminder, deliveredAt, nextDue time.Time, active bool) error {
+	stored, found, err := s.store.GetReminder(ctx, reminder.ID)
+	if err != nil {
+		return err
+	}
+	// Rows are never deleted, so a missing one is not a change to protect;
+	// the plain write below matches nothing then.
+	if found && (!stored.Active || changedSince(stored, reminder)) {
+		return s.recordDeliveryOnly(ctx, reminder.ID, stored, deliveredAt)
+	}
+
 	if err := s.store.UpdateReminderDelivery(ctx, reminder.ID, deliveredAt, nextDue, active); err != nil {
 		return err
 	}
@@ -358,6 +504,40 @@ func (s *Service) recordDelivery(ctx context.Context, reminder Reminder, deliver
 	s.signalWake()
 
 	return nil
+}
+
+// recordDeliveryOnly handles a delivery whose reminder changed or was
+// cancelled while it was being sent: the delivery time is kept, nothing else.
+func (s *Service) recordDeliveryOnly(ctx context.Context, reminderID string, stored Reminder, deliveredAt time.Time) error {
+	if err := s.store.UpdateReminderLastDelivered(ctx, reminderID, deliveredAt); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	delete(s.nextAttempt, reminderID)
+	if stored.Active {
+		stored.LastDeliveredAt = deliveredAt
+		s.reminders[reminderID] = stored
+	} else {
+		delete(s.reminders, reminderID)
+	}
+	s.mu.Unlock()
+	s.signalWake()
+
+	return nil
+}
+
+// changedSince reports whether the stored reminder differs from the copy that
+// was delivered in what the delivery decided on. It compares content rather
+// than UpdatedAt: the store keeps whole seconds, so the in-memory stamp of a
+// reminder created or delivered in this process never equals the stored one.
+// Due times are compared at the store's precision for the same reason: a
+// sub-second difference must never read as a change, or every delivery would
+// be treated as raced and the schedule would never advance.
+func changedSince(stored, delivered Reminder) bool {
+	return stored.Text != delivered.Text ||
+		stored.Schedule != delivered.Schedule ||
+		!wholeSeconds(stored.NextDueAt).Equal(wholeSeconds(delivered.NextDueAt))
 }
 
 func (s *Service) deferAccessRetry(reminderID string) {
@@ -406,9 +586,9 @@ func computeDeliveryWindow(reminder Reminder, now time.Time) (time.Time, time.Ti
 func nextIntervalDue(reminder Reminder, from time.Time) time.Time {
 	switch reminder.Schedule.Type {
 	case ScheduleTypeIntervalDays:
-		return from.Add(time.Duration(reminder.Schedule.IntervalValue) * 24 * time.Hour)
+		return wholeSeconds(from.Add(time.Duration(reminder.Schedule.IntervalValue) * 24 * time.Hour))
 	case ScheduleTypeIntervalWeeks:
-		return from.Add(time.Duration(reminder.Schedule.IntervalValue) * 7 * 24 * time.Hour)
+		return wholeSeconds(from.Add(time.Duration(reminder.Schedule.IntervalValue) * 7 * 24 * time.Hour))
 	default:
 		return time.Time{}
 	}
@@ -442,7 +622,7 @@ func (s *Service) buildReminder(scope state.ConversationScope, creatorUserID int
 		CreatorUserID: creatorUserID,
 		Text:          req.Text,
 		Schedule:      schedule,
-		NextDueAt:     nextDueAt.UTC(),
+		NextDueAt:     wholeSeconds(nextDueAt),
 		Active:        true,
 		CreatedAt:     now,
 		UpdatedAt:     now,
@@ -462,7 +642,7 @@ func buildSchedule(now time.Time, req CreateRequest) (Schedule, time.Time, error
 			return Schedule{}, time.Time{}, &ValidationError{Message: "run_at must be in the future"}
 		}
 
-		return schedule, runAt.UTC(), nil
+		return schedule, wholeSeconds(runAt), nil
 	case ScheduleTypeIntervalDays, ScheduleTypeIntervalWeeks:
 		if req.IntervalValue <= 0 {
 			return Schedule{}, time.Time{}, &ValidationError{Message: "interval_value must be positive"}
@@ -477,7 +657,7 @@ func buildSchedule(now time.Time, req CreateRequest) (Schedule, time.Time, error
 			return Schedule{}, time.Time{}, &ValidationError{Message: "run_at must be in the future"}
 		}
 
-		return schedule, runAt.UTC(), nil
+		return schedule, wholeSeconds(runAt), nil
 	case ScheduleTypeWeekdays:
 		mask, location, minutes, err := parseCalendarFields(req)
 		if err != nil {
@@ -492,7 +672,7 @@ func buildSchedule(now time.Time, req CreateRequest) (Schedule, time.Time, error
 			return Schedule{}, time.Time{}, err
 		}
 
-		return schedule, next.UTC(), nil
+		return schedule, wholeSeconds(next), nil
 	case ScheduleTypeMonthly:
 		if req.DayOfMonth < 1 || req.DayOfMonth > 31 {
 			return Schedule{}, time.Time{}, &ValidationError{Message: "day_of_month must be between 1 and 31"}
@@ -510,7 +690,7 @@ func buildSchedule(now time.Time, req CreateRequest) (Schedule, time.Time, error
 			return Schedule{}, time.Time{}, err
 		}
 
-		return schedule, next.UTC(), nil
+		return schedule, wholeSeconds(next), nil
 	default:
 		return Schedule{}, time.Time{}, fmt.Errorf("unsupported schedule_type %q", req.ScheduleType)
 	}
@@ -581,14 +761,27 @@ func nextCalendarDue(schedule Schedule, from time.Time) (time.Time, error) {
 	}
 
 	base := from.In(location).Add(time.Minute)
+	var next time.Time
 	switch schedule.Type {
 	case ScheduleTypeWeekdays:
-		return firstWeekdayDue(base, location, schedule.WeekdayMask, schedule.TimeOfDayMinutes)
+		next, err = firstWeekdayDue(base, location, schedule.WeekdayMask, schedule.TimeOfDayMinutes)
 	case ScheduleTypeMonthly:
-		return firstMonthlyDue(base, location, schedule.DayOfMonth, schedule.TimeOfDayMinutes)
+		next, err = firstMonthlyDue(base, location, schedule.DayOfMonth, schedule.TimeOfDayMinutes)
 	default:
 		return time.Time{}, fmt.Errorf("unsupported calendar schedule type %q", schedule.Type)
 	}
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	return wholeSeconds(next), nil
+}
+
+// wholeSeconds is the form a due time takes everywhere: UTC with no
+// sub-second part, because the store keeps whole seconds. A due time that kept
+// a fraction in memory would never equal its stored copy.
+func wholeSeconds(ts time.Time) time.Time {
+	return ts.UTC().Truncate(time.Second)
 }
 
 func monthlyOccurrence(year int, month time.Month, location *time.Location, dayOfMonth, minutes int) time.Time {

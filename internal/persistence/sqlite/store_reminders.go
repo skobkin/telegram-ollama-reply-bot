@@ -122,6 +122,56 @@ WHERE id = ?
 	return nil
 }
 
+// UpdateReminder rewrites the editable fields of an active reminder. A
+// reminder that is missing or already cancelled matches no row and is reported
+// as reminders.ErrReminderNotFound, so a change can never revive or recreate it.
+func (s *Store) UpdateReminder(ctx context.Context, reminder reminders.Reminder) error {
+	result, err := s.db.ExecContext(ctx, `
+UPDATE reminders
+SET text = ?, schedule_type = ?, timezone = ?, next_due_at = ?, interval_value = ?, weekday_mask = ?,
+    day_of_month = ?, time_of_day_minutes = ?, updated_at = ?
+WHERE id = ? AND is_active = 1
+`,
+		reminder.Text,
+		string(reminder.Schedule.Type),
+		reminder.Schedule.Timezone,
+		formatSQLiteTime(reminder.NextDueAt),
+		reminder.Schedule.IntervalValue,
+		int(reminder.Schedule.WeekdayMask),
+		reminder.Schedule.DayOfMonth,
+		reminder.Schedule.TimeOfDayMinutes,
+		formatSQLiteTime(reminder.UpdatedAt),
+		reminder.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("update reminder: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update reminder: rows affected: %w", err)
+	}
+	if affected == 0 {
+		return reminders.ErrReminderNotFound
+	}
+
+	return nil
+}
+
+// UpdateReminderLastDelivered records only the delivery time: the schedule,
+// the active state and updated_at stay as the latest change left them.
+func (s *Store) UpdateReminderLastDelivered(ctx context.Context, reminderID string, deliveredAt time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+UPDATE reminders
+SET last_delivered_at = ?
+WHERE id = ?
+`, formatSQLiteTime(deliveredAt), reminderID)
+	if err != nil {
+		return fmt.Errorf("update reminder last delivered: %w", err)
+	}
+
+	return nil
+}
+
 func scanReminders(rows *sql.Rows) ([]reminders.Reminder, error) {
 	result := make([]reminders.Reminder, 0)
 	for rows.Next() {

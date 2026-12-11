@@ -78,7 +78,7 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 	case errors.Is(err, errDecisionResultTooLarge):
 		return NewToolError("result_too_large", ErrorArguments, "The decision result exceeds its budget.", true, "Use fewer options or questions.")
 	case errors.Is(err, reminders.ErrReminderNotFound):
-		return NewToolError("reminder_not_found", ErrorNotFound, "The reminder no longer exists.", true, "Use list_chat_schedule to obtain a current reminder ID.")
+		return NewToolError("reminder_not_found", ErrorNotFound, "The reminder no longer exists.", true, "Use list_chat_schedule to obtain a current reminder ID before updating or removing a reminder.")
 	case errors.Is(err, reminders.ErrReminderForbidden):
 		return NewToolError("reminder_forbidden", ErrorPermanent, "The requester cannot manage this reminder.", false, "")
 	case errors.Is(err, reminders.ErrReminderNoIdentity):

@@ -54,6 +54,21 @@ type CreateRequest struct {
 	TimeOfDay     string   `json:"time_of_day"`
 }
 
+// UpdateRequest changes an existing reminder. Text is optional. The schedule
+// fields form one optional group: ScheduleType selects the new schedule and
+// the other fields describe it exactly as in CreateRequest, so any of them
+// without ScheduleType is rejected.
+type UpdateRequest struct {
+	Text          *string  `json:"text"`
+	ScheduleType  string   `json:"schedule_type"`
+	RunAt         string   `json:"run_at"`
+	Timezone      string   `json:"timezone"`
+	IntervalValue int      `json:"interval_value"`
+	Weekdays      []string `json:"weekdays"`
+	DayOfMonth    int      `json:"day_of_month"`
+	TimeOfDay     string   `json:"time_of_day"`
+}
+
 type Store interface {
 	CreateReminder(ctx context.Context, reminder Reminder) error
 	ListActiveReminders(ctx context.Context, chatID int64) ([]Reminder, error)
@@ -61,6 +76,13 @@ type Store interface {
 	LoadActiveReminders(ctx context.Context) ([]Reminder, error)
 	UpdateReminderDelivery(ctx context.Context, reminderID string, deliveredAt time.Time, nextDueAt time.Time, active bool) error
 	CancelReminder(ctx context.Context, reminderID string) error
+	// UpdateReminder replaces the text, schedule, next due time and update time
+	// of an active reminder and reports ErrReminderNotFound when no active
+	// reminder has the ID. Creator, chat, topic and delivery history are kept.
+	UpdateReminder(ctx context.Context, reminder Reminder) error
+	// UpdateReminderLastDelivered records a delivery without touching the
+	// schedule or the active state, for a reminder changed during its delivery.
+	UpdateReminderLastDelivered(ctx context.Context, reminderID string, deliveredAt time.Time) error
 }
 
 func (m WeekdayMask) Has(day time.Weekday) bool {

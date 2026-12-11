@@ -75,6 +75,28 @@ func (s *storeStub) CancelReminder(_ context.Context, reminderID string) error {
 	return nil
 }
 
+func (s *storeStub) UpdateReminder(_ context.Context, reminder Reminder) error {
+	stored, ok := s.items[reminder.ID]
+	if !ok || !stored.Active {
+		return ErrReminderNotFound
+	}
+	stored.Text = reminder.Text
+	stored.Schedule = reminder.Schedule
+	stored.NextDueAt = reminder.NextDueAt
+	stored.UpdatedAt = reminder.UpdatedAt
+	s.items[reminder.ID] = stored
+
+	return nil
+}
+
+func (s *storeStub) UpdateReminderLastDelivered(_ context.Context, reminderID string, deliveredAt time.Time) error {
+	reminder := s.items[reminderID]
+	reminder.LastDeliveredAt = deliveredAt
+	s.items[reminderID] = reminder
+
+	return nil
+}
+
 type senderStub struct {
 	sent []*string
 }

@@ -121,6 +121,52 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 	return result, nil
 }
 
+func (r *Runtime) updateScheduleItem(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
+	if r.reminders == nil {
+		return toolResult{}, NewToolError("tool_unavailable", ErrorUnavailable, "The reminder service is unavailable.", false, "")
+	}
+	// On a proactive turn nobody asked for anything, yet the call would carry
+	// the identity of whoever wrote the triggering message.
+	if callCtx.run != nil && callCtx.run.proactive {
+		return toolResult{}, NewToolError("explicit_request_required", ErrorPermanent,
+			"Reminders can only be updated when a user asks the bot directly.", false,
+			// Not "reply": under mentions_only a reply is not an explicit turn.
+			"Tell the user to mention the bot to update it.")
+	}
+
+	var payload struct {
+		ReminderID string `json:"reminder_id"`
+		reminders.UpdateRequest
+	}
+	if err := json.Unmarshal(args, &payload); err != nil {
+		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
+	}
+	if payload.ReminderID == "" {
+		return toolResult{}, invalidArguments("reminder_id is required")
+	}
+
+	reminder, err := r.reminders.UpdateReminder(ctx, callCtx.Scope, requesterUserID(callCtx), payload.ReminderID, payload.UpdateRequest)
+	if err != nil {
+		return toolResult{}, err
+	}
+
+	result := toolResult{
+		Status:  "ok",
+		Summary: "Reminder updated",
+		Data: map[string]any{
+			"id":          reminder.ID,
+			"text":        reminder.Text,
+			"summary":     reminders.ScheduleSummary(reminder),
+			"next_due_at": reminder.NextDueAt.Format(time.RFC3339),
+			"chat_id":     reminder.Scope.ChatID,
+			"topic_id":    reminder.Scope.TopicID,
+		},
+	}
+	logToolResult(callCtx, result, "reminder_id", reminder.ID, "next_due_at", reminder.NextDueAt.Format(time.RFC3339))
+
+	return result, nil
+}
+
 // requesterUserID is the user a reminder call acts for, zero when the
 // triggering message identifies no particular user.
 func requesterUserID(callCtx CallContext) int64 {

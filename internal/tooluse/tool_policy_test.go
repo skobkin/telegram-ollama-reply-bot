@@ -92,7 +92,7 @@ func TestBuiltinToolsRequiringExplicitRequest(t *testing.T) {
 		}
 	}
 
-	want := []string{"send_poll", "send_quiz", "send_dice", "add_schedule_item", "remove_schedule_item"}
+	want := []string{"send_poll", "send_quiz", "send_dice", "add_schedule_item", "remove_schedule_item", "update_schedule_item"}
 	if !slices.Equal(explicit, want) {
 		t.Fatalf("non-discretionary builtins = %v, want %v", explicit, want)
 	}

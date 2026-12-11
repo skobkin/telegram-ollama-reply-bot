@@ -58,6 +58,24 @@ func (s *scheduleStoreStub) CancelReminder(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *scheduleStoreStub) UpdateReminder(_ context.Context, reminder reminders.Reminder) error {
+	stored, ok := s.items[reminder.ID]
+	if !ok || !stored.Active {
+		return reminders.ErrReminderNotFound
+	}
+	stored.Text = reminder.Text
+	stored.Schedule = reminder.Schedule
+	stored.NextDueAt = reminder.NextDueAt
+	stored.UpdatedAt = reminder.UpdatedAt
+	s.items[reminder.ID] = stored
+
+	return nil
+}
+
+func (s *scheduleStoreStub) UpdateReminderLastDelivered(context.Context, string, time.Time) error {
+	return nil
+}
+
 // scheduleRuntime holds one active reminder of user 7 in chat 1.
 func scheduleRuntime() (*Runtime, *scheduleStoreStub) {
 	store := &scheduleStoreStub{items: map[string]reminders.Reminder{

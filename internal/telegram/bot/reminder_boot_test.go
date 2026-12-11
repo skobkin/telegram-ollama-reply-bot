@@ -68,6 +68,14 @@ func (s *overdueReminderStore) UpdateReminderDelivery(context.Context, string, t
 
 func (s *overdueReminderStore) CancelReminder(context.Context, string) error { return nil }
 
+func (s *overdueReminderStore) UpdateReminder(context.Context, reminders.Reminder) error {
+	return nil
+}
+
+func (s *overdueReminderStore) UpdateReminderLastDelivered(context.Context, string, time.Time) error {
+	return nil
+}
+
 // apiReminderSender is the reminder sender without the event publication.
 type apiReminderSender struct{ api *tg.Bot }
 
