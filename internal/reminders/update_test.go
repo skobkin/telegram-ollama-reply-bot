@@ -326,9 +326,11 @@ func startDelivery(t *testing.T, svc *Service, sender *blockingSender) (finish f
 		svc.processDue(context.Background())
 	}()
 	<-sender.started
-	if svc.writeMu.TryLock() {
-		svc.writeMu.Unlock()
-		t.Fatal("a delivery in flight must hold the write mutex")
+	select {
+	case svc.writeSem <- struct{}{}:
+		svc.unlockWrite()
+		t.Fatal("a delivery in flight must hold the write lock")
+	default:
 	}
 
 	return func() {

@@ -127,3 +127,65 @@ func TestStoreUpdateReminderLastDeliveredKeepsScheduleAndState(t *testing.T) {
 		t.Fatalf("schedule or state changed: %+v", got)
 	}
 }
+
+// A delivery decides from an in-memory copy and then compares it with the
+// stored reminder; if the round trip through SQLite altered the text, the
+// schedule or the due time of an unchanged reminder, every delivery would be
+// treated as raced and the schedule would never advance. Reminders are built by
+// the service so the schedules are the real ones, for every schedule type.
+func TestStoredReminderRoundTripMatchesInMemoryCopy(t *testing.T) {
+	cases := []struct {
+		name string
+		req  reminders.CreateRequest
+	}{
+		{"one_shot", reminders.CreateRequest{Text: "once", ScheduleType: "one_shot", RunAt: "2099-01-02T03:04:05.75+03:00"}},
+		{"interval_days", reminders.CreateRequest{Text: "daily-ish", ScheduleType: "interval_days", IntervalValue: 3, RunAt: "2099-01-02T03:04:05.5Z"}},
+		{"interval_weeks", reminders.CreateRequest{Text: "weekly-ish", ScheduleType: "interval_weeks", IntervalValue: 2, RunAt: "2099-01-02T03:04:05Z"}},
+		{"weekdays", reminders.CreateRequest{Text: "standup", ScheduleType: "weekdays", Weekdays: []string{"monday", "friday"}, Timezone: "Europe/Moscow", TimeOfDay: "09:30"}},
+		{"monthly", reminders.CreateRequest{Text: "rent", ScheduleType: "monthly", DayOfMonth: 31, Timezone: "America/New_York", TimeOfDay: "23:59"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := openTestStore(t)
+			svc := reminders.NewService(store, nil, nil, nil, nil)
+
+			created, err := svc.AddReminder(ctx, state.ConversationScope{ChatID: 100, TopicID: 7}, 42, tc.req)
+			if err != nil {
+				t.Fatalf("AddReminder() error = %v", err)
+			}
+			if string(created.Schedule.Type) != tc.name {
+				t.Fatalf("schedule type = %q, want %q", created.Schedule.Type, tc.name)
+			}
+
+			got, ok, err := store.GetReminder(ctx, created.ID)
+			if err != nil || !ok {
+				t.Fatalf("GetReminder() = %v, %v", ok, err)
+			}
+			if !reminders.SameDeliveryState(got, created) || !reminders.SameDeliveryState(created, got) {
+				t.Fatalf("stored reminder differs from the in-memory one:\nstored %+v\nmemory %+v", got, created)
+			}
+
+			loaded, err := store.LoadActiveReminders(ctx)
+			if err != nil || len(loaded) != 1 {
+				t.Fatalf("LoadActiveReminders() = %v, %v", loaded, err)
+			}
+			if !reminders.SameDeliveryState(loaded[0], created) {
+				t.Fatalf("loaded reminder differs from the in-memory one:\nloaded %+v\nmemory %+v", loaded[0], created)
+			}
+
+			// The comparison must still notice a real change.
+			edited := created
+			edited.Text += " changed"
+			if reminders.SameDeliveryState(got, edited) {
+				t.Fatal("a text change was not detected")
+			}
+			edited = created
+			edited.NextDueAt = created.NextDueAt.Add(time.Second)
+			if reminders.SameDeliveryState(got, edited) {
+				t.Fatal("a due time change was not detected")
+			}
+		})
+	}
+}

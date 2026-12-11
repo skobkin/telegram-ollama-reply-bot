@@ -23,6 +23,10 @@ var (
 	ErrReminderForbidden = errors.New("reminder access forbidden")
 	// ErrReminderNoIdentity rejects a requester who is not one particular user.
 	ErrReminderNoIdentity = errors.New("reminder requester has no personal identity")
+	// ErrReminderBusy reports that update or removal gave up waiting for an
+	// in-flight reminder delivery (or another change) because its context ended.
+	// Nothing was changed. The returned error also wraps the context's error.
+	ErrReminderBusy = errors.New("reminder is busy being delivered")
 )
 
 type Sender interface {
@@ -49,6 +53,12 @@ type CanDeliverFunc func(ctx context.Context, chatID int64) (bool, error)
 // transiently, so a flaky lookup cannot busy-loop the scheduler.
 const accessRetryBackoff = 5 * time.Minute
 
+// reminderDeliveryTimeout bounds the access check, the Telegram send and the
+// history recording of one reminder delivery. Telegram sends carry no deadline
+// of their own, and the delivery holds the write lock, so a stalled send must
+// end here instead of blocking update and remove calls indefinitely.
+const reminderDeliveryTimeout = 30 * time.Second
+
 type Service struct {
 	store      Store
 	sender     Sender
@@ -57,11 +67,13 @@ type Service struct {
 	canDeliver CanDeliverFunc
 	now        func() time.Time
 
-	// writeMu serialises everything that changes a stored reminder's schedule
+	// writeSem serialises everything that changes a stored reminder's schedule
 	// or state: the whole deliver-and-record of one due reminder, update and
-	// removal. It is taken before mu and never while holding it.
+	// removal. It is a one-slot semaphore rather than a mutex so that waiting
+	// for it honours the caller's context (see lockWrite). It is taken before
+	// mu and never while holding it.
 	//
-	// REBASE(#231): this mutex exists because processDue delivers from a copy
+	// REBASE(#231): this lock exists because processDue delivers from a copy
 	// of the reminder taken earlier and recordDelivery writes its advanced
 	// schedule back, which would overwrite an update (or revive a removed
 	// recurring reminder) that landed in between; recordDelivery therefore
@@ -71,9 +83,12 @@ type Service struct {
 	//
 	// Holding it across the Telegram send is deliberate: deliveries are already
 	// sequential in processDue, so the only extra waiters are update and remove
-	// calls, which wait at most one send (bounded by the sender's own timeout)
-	// instead of racing it.
-	writeMu sync.Mutex
+	// calls, which wait at most one delivery instead of racing it. That wait is
+	// bounded by deliveryTimeout (the send itself has no deadline) and by the
+	// waiter's own context, whichever ends first.
+	writeSem chan struct{}
+	// deliveryTimeout bounds one delivery; reminderDeliveryTimeout by default.
+	deliveryTimeout time.Duration
 
 	mu          sync.Mutex
 	reminders   map[string]Reminder
@@ -132,8 +147,24 @@ func NewService(store Store, sender Sender, adminIDs []int64, canDeliver CanDeli
 		reminders:   make(map[string]Reminder),
 		nextAttempt: make(map[string]time.Time),
 		wake:        make(chan struct{}, 1),
+
+		writeSem:        make(chan struct{}, 1),
+		deliveryTimeout: reminderDeliveryTimeout,
 	}
 }
+
+// lockWrite takes the write lock, giving up when ctx ends first. The returned
+// error wraps ErrReminderBusy and the context's error; nothing was changed.
+func (s *Service) lockWrite(ctx context.Context) error {
+	select {
+	case s.writeSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ErrReminderBusy, ctx.Err())
+	}
+}
+
+func (s *Service) unlockWrite() { <-s.writeSem }
 
 func (s *Service) Run(ctx context.Context) error {
 	loaded, err := s.store.LoadActiveReminders(ctx)
@@ -224,8 +255,10 @@ func (s *Service) AddReminder(ctx context.Context, scope state.ConversationScope
 // bot admin. A reminder of another chat is reported as not found, so the
 // answer does not reveal that it exists. Topics of one chat share reminders.
 func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.lockWrite(ctx); err != nil {
+		return Reminder{}, err
+	}
+	defer s.unlockWrite()
 
 	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID)
 	if err != nil {
@@ -271,8 +304,10 @@ func (s *Service) manageableReminder(ctx context.Context, scope state.Conversati
 // the due time are kept. All validation runs before the single store write, so
 // a rejected or failed update leaves the reminder exactly as it was.
 func (s *Service) UpdateReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string, req UpdateRequest) (Reminder, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.lockWrite(ctx); err != nil {
+		return Reminder{}, err
+	}
+	defer s.unlockWrite()
 
 	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID)
 	if err != nil {
@@ -357,7 +392,7 @@ func (s *Service) nextWait() time.Duration {
 			delta = 0
 		}
 		if attempt := s.nextAttempt[reminder.ID]; attempt.After(now) {
-			// A transient access-check failure backs the reminder off: sleep
+			// A failed access check or send backs the reminder off: sleep
 			// until its retry time so the loop does not spin on a due
 			// reminder whose delivery keeps failing.
 			if backoff := attempt.Sub(now); backoff > delta {
@@ -397,6 +432,9 @@ func (s *Service) processDue(ctx context.Context) {
 	})
 
 	for _, reminder := range due {
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.deliverDue(ctx, reminder.ID); err != nil {
 			s.logger.Error("failed to deliver reminder", "reminder_id", reminder.ID, "chat_id", reminder.Scope.ChatID, "topic_id", reminder.Scope.TopicID, "error", err)
 		}
@@ -408,8 +446,10 @@ func (s *Service) processDue(ctx context.Context) {
 // update or removal, and a reminder that is gone, no longer due or backing off
 // is left alone.
 func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.lockWrite(ctx); err != nil {
+		return err
+	}
+	defer s.unlockWrite()
 
 	now := s.now()
 	s.mu.Lock()
@@ -423,18 +463,27 @@ func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
 	return s.deliverReminder(ctx, reminder)
 }
 
+// deliverReminder delivers one due reminder. The access check, the send and the
+// history recording share one deadline (deliveryTimeout) because the caller
+// holds the write lock. The store write that advances the schedule runs on the
+// caller's context instead: it is local and must not fail merely because a slow
+// send used up the delivery budget, which would redeliver an occurrence that
+// was already sent.
 func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error {
 	_, nextDue, active, err := computeDeliveryWindow(reminder, s.now())
 	if err != nil {
 		return err
 	}
 
+	deliveryCtx, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
+	defer cancel()
+
 	if s.canDeliver != nil {
-		allowed, err := s.canDeliver(ctx, reminder.Scope.ChatID)
+		allowed, err := s.canDeliver(deliveryCtx, reminder.Scope.ChatID)
 		if err != nil {
 			// Transient failure: fail closed on sending, keep the occurrence
 			// pending, retry after the backoff.
-			s.deferAccessRetry(reminder.ID)
+			s.deferRetry(reminder.ID)
 
 			return fmt.Errorf("access check: %w", err)
 		}
@@ -457,11 +506,27 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 	if reminder.Scope.TopicID != 0 {
 		params.MessageThreadID = reminder.Scope.TopicID
 	}
-	sent, err := s.sender.SendMessage(ctx, params)
+	sent, err := s.sender.SendMessage(deliveryCtx, params)
 	if err != nil {
+		if ctx.Err() != nil {
+			// Shutdown cancelled the send: no backoff, the next run retries.
+			return err
+		}
+		// Keep the occurrence pending and retry after the backoff instead of
+		// advancing the schedule. Without the backoff a due reminder whose
+		// send keeps failing (a chat that rejects the bot, a Telegram outage)
+		// would be retried in a tight loop, since nextWait returns zero for
+		// it.
+		s.deferRetry(reminder.ID)
+		if errors.Is(deliveryCtx.Err(), context.DeadlineExceeded) {
+			// If Telegram did deliver it after all, the retry is a duplicate,
+			// which is preferred to losing the reminder.
+			return fmt.Errorf("send timed out after %s: %w", s.deliveryTimeout, err)
+		}
+
 		return err
 	}
-	s.recordDelivered(ctx, reminder, sent, params.Text)
+	s.recordDelivered(deliveryCtx, reminder, sent, params.Text)
 
 	return s.recordDelivery(ctx, reminder, s.now(), nextDue, active)
 }
@@ -528,19 +593,29 @@ func (s *Service) recordDeliveryOnly(ctx context.Context, reminderID string, sto
 }
 
 // changedSince reports whether the stored reminder differs from the copy that
-// was delivered in what the delivery decided on. It compares content rather
+// was delivered in what the delivery decided on. See SameDeliveryState.
+func changedSince(stored, delivered Reminder) bool {
+	return !SameDeliveryState(stored, delivered)
+}
+
+// SameDeliveryState reports whether two copies of a reminder agree on what a
+// delivery decides on: text, schedule and due time. It compares content rather
 // than UpdatedAt: the store keeps whole seconds, so the in-memory stamp of a
 // reminder created or delivered in this process never equals the stored one.
 // Due times are compared at the store's precision for the same reason: a
 // sub-second difference must never read as a change, or every delivery would
-// be treated as raced and the schedule would never advance.
-func changedSince(stored, delivered Reminder) bool {
-	return stored.Text != delivered.Text ||
-		stored.Schedule != delivered.Schedule ||
-		!wholeSeconds(stored.NextDueAt).Equal(wholeSeconds(delivered.NextDueAt))
+// be treated as raced and the schedule would never advance. It is exported so
+// the store's tests can prove that a stored-and-reloaded reminder of every
+// schedule type still compares equal to the in-memory one.
+func SameDeliveryState(a, b Reminder) bool {
+	return a.Text == b.Text &&
+		a.Schedule == b.Schedule &&
+		wholeSeconds(a.NextDueAt).Equal(wholeSeconds(b.NextDueAt))
 }
 
-func (s *Service) deferAccessRetry(reminderID string) {
+// deferRetry backs a reminder off after a transient delivery failure (access
+// check error or failed send) so the scheduler does not spin on it.
+func (s *Service) deferRetry(reminderID string) {
 	s.mu.Lock()
 	s.nextAttempt[reminderID] = s.now().Add(accessRetryBackoff)
 	s.mu.Unlock()

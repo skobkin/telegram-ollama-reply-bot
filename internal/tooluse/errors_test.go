@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"telegram-ollama-reply-bot/internal/llm"
+	"telegram-ollama-reply-bot/internal/reminders"
 
 	"github.com/mymmrac/telego/telegoapi"
 )
@@ -25,6 +27,9 @@ func TestSafeErrorClassification(t *testing.T) {
 		{secret, false, ErrorPermanent, false},
 		{context.Canceled, false, ErrorCancelled, false},
 		{context.Canceled, true, ErrorAmbiguous, false},
+		// Nothing was changed when a reminder call gave up waiting, so even a
+		// side-effecting call is a plain transient failure, not an unknown outcome.
+		{fmt.Errorf("%w: %w", reminders.ErrReminderBusy, context.DeadlineExceeded), true, ErrorTransient, true},
 		{&telegoapi.Error{ErrorCode: 429}, true, ErrorRateLimited, true},
 		{&telegoapi.Error{ErrorCode: 403}, true, ErrorPermanent, false},
 	}
