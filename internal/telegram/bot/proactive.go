@@ -32,7 +32,7 @@ type interactionDecider interface {
 // submission epoch and key snapshot so its instrumented client attributes
 // every inference attempt to the operation.
 type proactiveDecisions struct {
-	engineFor func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys) interactionDecider
+	engineFor func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys, recognition *recognitionBudget) interactionDecider
 	// persona renders decision personas and captures the operation's
 	// template body at snapshot time.
 	persona interactivity.PersonaSource
@@ -56,7 +56,7 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 
 	runner := newParticipationRunner(b.ctx, b.logger)
 	decisions := &proactiveDecisions{persona: persona}
-	decisions.engineFor = func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys) interactionDecider {
+	decisions.engineFor = func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys, recognition *recognitionBudget) interactionDecider {
 		engine, err := interactivity.NewEngine(interactivity.EngineDeps{
 			Client: &instrumentedDecisionClient{
 				inner: client,
@@ -73,9 +73,16 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 				window:  llmcontext.WindowFor(resolved.Runtime.HistoryWindow, resolved.Runtime.HistorySummaryThreshold),
 				limit:   resolved.Runtime.DecisionHistoryLimit,
 				images:  decisionImageRecognitionOf(resolved),
+				// Recognition before the decision runs under the
+				// operation's shared recognition deadline.
+				recognition: recognition,
 			},
 			InputBudgetBytes: resolved.Runtime.DecisionInputBudgetBytes,
-			Timeout:          resolved.Runtime.DecisionTimeout,
+			// The decision phase runs on its own budgets, not on the
+			// processing timeout: reads are bounded like the preflight,
+			// the request by the decision timeout.
+			Timeout:     resolved.Runtime.DecisionTimeout,
+			ReadTimeout: participationPreflightTimeout,
 		}, b.logger)
 		if err != nil {
 			// Wiring misconfiguration: treated as feature-off for this task.
@@ -218,7 +225,6 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// engine cannot evaluate one model pair while the action executes with
 	// another.
 	resolved, ok := b.resolveChatConfig(preflightCtx, message)
-	cancelPreflight()
 	if !ok {
 		// Content-free class only: no chat identifier — proactive failure
 		// diagnostics must not link decisions to conversations.
@@ -239,16 +245,26 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 		return
 	}
 
-	// The processing deadline starts now, from the snapshot: the slot wait
-	// and the preflight reads above never consume the inference budget.
-	ctx, cancel := b.withProcessingDeadline(ctx, resolved.Runtime.ProcessingTimeout)
-	defer cancel()
+	// The operation runs on sequential budgets, none of which wraps the
+	// others (#232): the preflight reads (the one deadline above, which also
+	// covers the persona capture below), the image recognition before the
+	// decision (recognition, started at its first use), the decision itself
+	// (the engine's decision timeout), and — on a react or reply — a fresh
+	// processing deadline for the action turn. The slot wait and the
+	// preflight reads never consume an inference budget.
+	//
+	// REBASE(#231): the per-chat slot is held for all of them, so the worst
+	// case grows to recognition + decision + action. Bound stale queued
+	// decisions with #231's "skip replies to messages older than" setting,
+	// not with a cap here. Remove this note after the rebase.
+	recognition := b.newRecognitionBudget(ctx, resolved.Runtime.ProcessingTimeout)
+	defer recognition.release()
 
 	// The operation's bucket identity: fixed from the snapshot for every
 	// observation of this operation.
 	keys := interactionKeysOf(message.Chat.ID, resolved)
 
-	engine := b.decisionEngineFor(resolved, epoch, keys)
+	engine := b.decisionEngineFor(resolved, epoch, keys, recognition)
 	if engine == nil {
 		b.stats.RecordPreflight(statistics.PreflightObservation{Epoch: epoch, ChatID: message.Chat.ID, Kind: statistics.PreflightEngineWiringFailed})
 
@@ -262,7 +278,8 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// between the decision and the action. A capture failure fails the
 	// operation silently: proceeding with a live-resolved body would risk
 	// exactly the drift the capture exists to prevent.
-	templateBody, err := b.decisions.persona.CapturePersonaTemplate(ctx, message.Chat.ID)
+	templateBody, err := b.decisions.persona.CapturePersonaTemplate(preflightCtx, message.Chat.ID)
+	cancelPreflight()
 	if err != nil {
 		logger.Warn("proactive participation skipped", "reason", "persona template capture failed")
 		b.stats.RecordPreflight(statistics.PreflightObservation{Epoch: epoch, ChatID: message.Chat.ID, Kind: statistics.PreflightPersonaCaptureFailed})
@@ -295,7 +312,12 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 			// REBASE(#231): cache-only unless the "Describe images before
 			// deciding" switch is on; the action turn describes whatever
 			// is still undescribed. Remove this note after the rebase.
-			b.ensureMessageImageDescription(taskCtx, &prepared, decisionImageRecognitionOf(resolved))
+			//
+			// Recognition runs under the operation's shared recognition
+			// deadline, never under the engine's context: the decision
+			// timeout is about the decision backend only.
+			images := decisionImageRecognitionOf(resolved)
+			b.ensureMessageImageDescription(recognition.contextFor(taskCtx, images), &prepared, images)
 			target = prepared
 		})
 
@@ -379,6 +401,12 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// engine consumed. Dispatch is recorded BEFORE the turn starts and the
 	// completion observation AFTER it returns — the two ledger entries bound
 	// every in-flight execution, and the duration spans exactly that range.
+	//
+	// REBASE(#231): the action starts a fresh processing deadline of its
+	// own; neither the recognition nor the decision spent any of it.
+	// Remove this note after the rebase.
+	actionCtx, cancelAction := b.withProcessingDeadline(ctx, resolved.Runtime.ProcessingTimeout)
+	defer cancelAction()
 	generationModel := resolved.ChatModel
 	switch decision.Action {
 	case interactivity.ActionReact:
@@ -386,14 +414,14 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 			Epoch: epoch, Keys: keys, GenerationModel: generationModel, Action: statistics.ActionReact,
 		})
 		dispatchedAt := time.Now()
-		effects := b.runProactiveReaction(ctx, message, target, resolved, &capturedPersona)
+		effects := b.runProactiveReaction(actionCtx, message, target, resolved, &capturedPersona)
 		b.stats.RecordExecution(executionObservationOf(epoch, keys, generationModel, statistics.ActionReact, effects, time.Since(dispatchedAt)))
 	case interactivity.ActionReply:
 		b.stats.RecordExecutionDispatch(statistics.ExecutionDispatch{
 			Epoch: epoch, Keys: keys, GenerationModel: generationModel, Action: statistics.ActionReply,
 		})
 		dispatchedAt := time.Now()
-		effects := b.runProactiveReply(ctx, message, target, resolved, &capturedPersona)
+		effects := b.runProactiveReply(actionCtx, message, target, resolved, &capturedPersona)
 		b.stats.RecordExecution(executionObservationOf(epoch, keys, generationModel, statistics.ActionReply, effects, time.Since(dispatchedAt)))
 	case interactivity.ActionIgnore:
 	}
@@ -421,12 +449,12 @@ func executionObservationOf(epoch uint64, keys statistics.InteractionKeys, gener
 // decision and action see the same model pair without a second settings
 // read inside the engine. The epoch and bucket keys thread the operation's
 // submission identity into the instrumented decision client.
-func (b *Bot) decisionEngineFor(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys) interactionDecider {
+func (b *Bot) decisionEngineFor(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys, recognition *recognitionBudget) interactionDecider {
 	if b.decisions == nil {
 		return nil
 	}
 
-	return b.decisions.engineFor(resolved, epoch, keys)
+	return b.decisions.engineFor(resolved, epoch, keys, recognition)
 }
 
 // runProactiveReaction runs the restricted reaction-only turn: previews
@@ -491,10 +519,20 @@ type botDecisionHistory struct {
 	window  llmcontext.Window
 	limit   int
 	images  llmcontext.ImageRecognition
+	// recognition is the operation's shared deadline for the image
+	// recognition this read may run; nil uses the engine's read context.
+	recognition *recognitionBudget
 }
 
+// DecisionHistory hydrates under the shared recognition deadline: the
+// engine's read context bounds the read itself, not the recognizer calls.
+//
+// REBASE(#231): once the store read takes a context, give it ctx (the
+// engine's short read bound) and keep the hydration on the recognition
+// context. Remove this note after the rebase.
 func (h botDecisionHistory) DecisionHistory(ctx context.Context, scope state.ConversationScope) (interactivity.HistorySnapshot, error) {
-	messages, earlierSummary := h.builder.DecisionHistory(ctx, scope, h.window, h.limit, h.images)
+	hydrationCtx := h.recognition.contextFor(ctx, h.images)
+	messages, earlierSummary := h.builder.DecisionHistory(hydrationCtx, scope, h.window, h.limit, h.images)
 
 	return interactivity.HistorySnapshot{Messages: messages, EarlierSummary: earlierSummary}, nil
 }

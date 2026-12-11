@@ -56,6 +56,10 @@ type turnStubLLM struct {
 	// gate blocks Generate until closed, so tests can observe a turn in
 	// flight (dispatch counted, completion not yet).
 	gate chan struct{}
+	// deadlines records the context deadline of each Generate call (the
+	// zero time when it had none) and calledAt when each one started.
+	deadlines []time.Time
+	calledAt  []time.Time
 }
 
 func (s *turnStubLLM) BuildChatToolRequest(_ context.Context, _ llm.PromptScope, requestContext llm.ChatReplyContext, generationModel string, tools []llm.ToolDefinition, _ string, extraMessages []llm.Message, _ bool) (llm.Request, error) {
@@ -78,8 +82,11 @@ func (s *turnStubLLM) BuildChatToolRequest(_ context.Context, _ llm.PromptScope,
 	return llm.Request{Feature: llm.FeatureChat, Model: generationModel, Tools: tools, Messages: extraMessages}, nil
 }
 
-func (s *turnStubLLM) Generate(_ context.Context, _ llm.Request) (llm.Response, error) {
+func (s *turnStubLLM) Generate(ctx context.Context, _ llm.Request) (llm.Response, error) {
 	s.mu.Lock()
+	deadline, _ := ctx.Deadline()
+	s.deadlines = append(s.deadlines, deadline)
+	s.calledAt = append(s.calledAt, time.Now())
 	gate := s.gate
 	err := s.err
 	responses := s.responses
@@ -149,6 +156,9 @@ type fakePersonaSource struct {
 	body         string
 	captureErr   error
 	captureCalls atomic.Int32
+	// captureDeadline is the deadline the last capture ran under (zero
+	// when it had none).
+	captureDeadline atomic.Pointer[time.Time]
 }
 
 func (f *fakePersonaSource) DecisionPersona(_ context.Context, _ int64, _ string, _ interactivity.PersonaSettings) (string, error) {
@@ -157,8 +167,10 @@ func (f *fakePersonaSource) DecisionPersona(_ context.Context, _ int64, _ string
 	return "You are the character under evaluation.", nil
 }
 
-func (f *fakePersonaSource) CapturePersonaTemplate(context.Context, int64) (string, error) {
+func (f *fakePersonaSource) CapturePersonaTemplate(ctx context.Context, _ int64) (string, error) {
 	f.captureCalls.Add(1)
+	deadline, _ := ctx.Deadline()
+	f.captureDeadline.Store(&deadline)
 
 	return f.body, f.captureErr
 }
@@ -352,7 +364,7 @@ func (p *proactiveTestBot) wireFakeEngine(t *testing.T) *fakeDecisionEngine {
 
 	engine := &fakeDecisionEngine{}
 	p.bot.decisions = &proactiveDecisions{
-		engineFor: func(_ adminconfig.ResolvedChatConfig, _ uint64, _ statistics.InteractionKeys) interactionDecider {
+		engineFor: func(_ adminconfig.ResolvedChatConfig, _ uint64, _ statistics.InteractionKeys, _ *recognitionBudget) interactionDecider {
 			return engine
 		},
 		persona: &fakePersonaSource{},
@@ -719,8 +731,8 @@ func TestProactiveNoOpIsFree(t *testing.T) {
 	// itself is invoked and answers the NoOp.
 	var decideCalls atomic.Int32
 	original := p.bot.decisions.engineFor
-	p.bot.decisions.engineFor = func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys) interactionDecider {
-		return &countedDecider{inner: original(resolved, epoch, keys), calls: &decideCalls}
+	p.bot.decisions.engineFor = func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys, recognition *recognitionBudget) interactionDecider {
+		return &countedDecider{inner: original(resolved, epoch, keys, recognition), calls: &decideCalls}
 	}
 
 	p.deliver(t, proactiveGroupUpdate("idle chatter"))

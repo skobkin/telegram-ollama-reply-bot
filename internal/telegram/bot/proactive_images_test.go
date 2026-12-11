@@ -72,12 +72,14 @@ type recognitionObservingClient struct {
 	inner     *fakeDecisionClient
 	describer *echoDescriber
 	atRequest []int
+	at        []time.Time
 	mu        sync.Mutex
 }
 
 func (c *recognitionObservingClient) Evaluate(ctx context.Context, req systemone.Request) (map[string]systemone.Answer, error) {
 	c.mu.Lock()
 	c.atRequest = append(c.atRequest, len(c.describer.described()))
+	c.at = append(c.at, time.Now())
 	c.mu.Unlock()
 
 	return c.inner.Evaluate(ctx, req)

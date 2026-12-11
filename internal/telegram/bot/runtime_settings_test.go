@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	"telegram-ollama-reply-bot/internal/interactivity"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/systemone"
@@ -99,8 +98,6 @@ func TestDecisionRequestFollowsTheSnapshotLimits(t *testing.T) {
 			r.DecisionInputBudgetBytes = 8 << 10
 			r.DecisionHistoryLimit = 40
 			r.DecisionTimeout = 2 * time.Minute
-			// The processing timeout bounds the whole operation; it must
-			// be longer for the decision timeout to be the binding one.
 			r.ProcessingTimeout = 5 * time.Minute
 		})
 	})
@@ -145,38 +142,5 @@ func TestProcessingTimeoutComesFromTheSettingsSnapshot(t *testing.T) {
 	err := b.withinProcessingDeadline(ctx, func(context.Context) error { return context.DeadlineExceeded }, nil)
 	if !errors.Is(err, ErrRequestTimeout) {
 		t.Fatalf("a deadline error maps to ErrRequestTimeout, got %v", err)
-	}
-}
-
-// The participation deadline starts after the operation snapshot is taken,
-// from that snapshot's processing timeout.
-func TestParticipationDeadlineUsesTheSnapshotTimeout(t *testing.T) {
-	p := newProactiveTestBot(t, func(s *adminStoreStub) {
-		s.DefaultInteractivityMode = adminconfig.InteractivityMentionsReplies
-		s.DefaultInteractionProfile = adminconfig.ProfileTalkLow
-		s.SystemOneModel = "decision-model"
-		s.Runtime = runtimeWith(func(r *adminconfig.RuntimeSettings) { r.ProcessingTimeout = 3 * time.Minute })
-	})
-	engine := p.wireFakeEngine(t)
-	remaining := make(chan time.Duration, 1)
-	engine.script = func(ctx context.Context, _ interactivity.DecisionInput) (interactivity.ActionDecision, error) {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			remaining <- 0
-		} else {
-			remaining <- time.Until(deadline)
-		}
-
-		return interactivity.ActionDecision{Action: interactivity.ActionIgnore, Reason: interactivity.ReasonBelowThresholds}, nil
-	}
-
-	p.deliver(t, proactiveGroupUpdate("chatter"))
-	select {
-	case left := <-remaining:
-		if left < 2*time.Minute || left > 3*time.Minute {
-			t.Fatalf("the decision must run under the snapshot timeout, %v left", left)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the decision never ran")
 	}
 }

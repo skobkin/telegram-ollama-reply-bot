@@ -73,6 +73,14 @@ Notes:
   Decisions used to receive the whole reply window, and long histories made the
   decision backend fail. With a limit below the retained tail, messages between
   the earlier summary and the last N are not shown to the decision model.
+- **Decision timeout** and **Processing timeout** are independent budgets of a
+  proactive operation (#232): the decision is bounded by the decision timeout
+  alone, and a reaction or reply that follows gets a fresh processing timeout.
+  With *Describe images before deciding* on, the recognition before the decision
+  is bounded by the processing timeout, once per message. Explicit turns use the
+  processing timeout for the whole turn, as before. A chat's messages are
+  handled one at a time, so the worst-case hold per chat is recognition +
+  decision + action.
 - **Decision request size** applies to proactive decisions; the decision tools
   keep their own fixed budget.
 - **Search providers** lists only providers whose API key is set

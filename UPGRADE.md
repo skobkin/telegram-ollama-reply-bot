@@ -144,6 +144,27 @@ applies only where image recognition is on, the interaction profile is enabled a
 
 The schema is migrated automatically (v19); no action is needed.
 
+### Separate time budgets for proactive decisions and actions (#232)
+
+A proactive operation used to run on one deadline, the processing timeout (default 30 s), which covered the decision
+and the reaction or reply together; the decision timeout (default 60 s) only applied inside it, so with the defaults it
+never took effect and raising it alone changed nothing. The budgets are now sequential:
+
+- the decision is bounded by the decision timeout alone (🧠 Interactivity ▸ Decision timeout), no longer by the
+  processing timeout, so raising it now lets a slow decision backend finish;
+- when the decision is to react or reply, the action starts a fresh processing timeout (💬 Replies & history ▸
+  Processing timeout);
+- with *Describe images before deciding* on, the image recognition before the decision is bounded by the processing
+  timeout, once per message;
+- the preflight (access check, settings, persona capture) has a short fixed deadline of 10 s.
+
+Explicit mentions, replies and private chats are unchanged: one processing timeout covers the whole turn.
+
+A chat's proactive messages are still handled one at a time and none is dropped, so the worst-case time a message can
+hold its chat's queue is now recognition + decision + action instead of the processing timeout alone. If you raised the
+decision timeout for a slow backend, expect messages in a busy chat to wait longer behind one another. No setting
+changes are needed.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

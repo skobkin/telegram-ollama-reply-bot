@@ -218,9 +218,22 @@ type EngineDeps struct {
 	// composition limit, not a fit guarantee for the backend's context
 	// window; overflow errors there fail silent to Ignore as well.
 	InputBudgetBytes int64
-	// Timeout bounds the decision request, on top of the caller's context.
-	// Zero leaves the caller's context alone.
+	// Timeout bounds the decision phase proper: composing the request and
+	// the System One request, on top of the caller's context. It does not
+	// count target preparation or the history read (which may run image
+	// recognition under the caller's own deadline) nor the persona and
+	// history reads (ReadTimeout). The caller's context carries no
+	// processing deadline: the decision runs on this budget alone. Zero
+	// leaves the caller's context alone.
 	Timeout time.Duration
+	// ReadTimeout bounds each local read of the decision context: the
+	// persona rendering and the history read. Zero leaves the caller's
+	// context alone.
+	//
+	// REBASE(#231): the history read gains a context and typed errors; it
+	// must run under this bound while any image recognition inside it keeps
+	// the caller's recognition deadline. Remove this note after the rebase.
+	ReadTimeout time.Duration
 }
 
 // Engine is the production InteractionDecisionEngine.
@@ -280,12 +293,22 @@ func (e *Engine) Decide(ctx context.Context, input DecisionInput) (ActionDecisio
 		return ignoreDecision(ReasonEvidenceInvalid, DecisionScores{}), err
 	}
 
-	request, err := e.buildRequest(ctx, input, target, generationModel, decisionModel)
+	persona, history, err := e.readDecisionContext(ctx, input, generationModel)
 	if err != nil {
 		return ignoreDecision(ReasonEvidenceInvalid, DecisionScores{}), err
 	}
 
-	answers, err := e.evaluate(ctx, request)
+	// The decision budget starts here and covers composing the request and
+	// the backend call, whatever the caller's context allows.
+	decisionCtx, cancel := withOptionalTimeout(ctx, e.deps.Timeout)
+	defer cancel()
+
+	request, err := e.composeRequest(input, target, persona, history, decisionModel)
+	if err != nil {
+		return ignoreDecision(ReasonEvidenceInvalid, DecisionScores{}), err
+	}
+
+	answers, err := e.deps.Client.Evaluate(decisionCtx, request)
 	if err != nil {
 		// The client returns sanitized, content-free errors already; keep
 		// the transport class distinct from protocol anomalies.
@@ -304,15 +327,14 @@ func (e *Engine) Decide(ctx context.Context, input DecisionInput) (ActionDecisio
 	return EvaluatePolicy(profile, scores), nil
 }
 
-// evaluate sends the decision request under the engine's timeout.
-func (e *Engine) evaluate(ctx context.Context, request systemone.Request) (map[string]systemone.Answer, error) {
-	if e.deps.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, e.deps.Timeout)
-		defer cancel()
+// withOptionalTimeout derives a child context bounded by timeout; a
+// non-positive timeout only makes it cancellable.
+func withOptionalTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout > 0 {
+		return context.WithTimeout(ctx, timeout)
 	}
 
-	return e.deps.Client.Evaluate(ctx, request)
+	return context.WithCancel(ctx)
 }
 
 // hydrateTarget invokes the input's lazy provider. A nil provider is an
@@ -332,25 +354,36 @@ func (e *Engine) hydrateTarget(ctx context.Context, input DecisionInput) (state.
 	return target, nil
 }
 
-// buildRequest composes the System One request within the input budget:
-// mandatory sections first, then the summary, then history dropped oldest
-// first at message boundaries. Instructions and the target are never
-// truncated; if the mandatory input alone cannot fit, the request fails
-// closed.
-func (e *Engine) buildRequest(ctx context.Context, input DecisionInput, target state.Message, generationModel, decisionModel string) (systemone.Request, error) {
-	persona, err := e.deps.Persona.DecisionPersona(ctx, input.ChatID, generationModel, input.Persona)
+// readDecisionContext reads the persona and the bounded history of one
+// decision, each under its own ReadTimeout. A reader that runs image
+// recognition keeps its own deadline for that work.
+func (e *Engine) readDecisionContext(ctx context.Context, input DecisionInput, generationModel string) (string, HistorySnapshot, error) {
+	personaCtx, cancelPersona := withOptionalTimeout(ctx, e.deps.ReadTimeout)
+	defer cancelPersona()
+	persona, err := e.deps.Persona.DecisionPersona(personaCtx, input.ChatID, generationModel, input.Persona)
 	if err != nil {
 		// Content-free class only: the renderer's error can quote template
 		// source (parse/exec failures) and store internals, none of which
 		// may reach diagnostics (see the package error contract above).
-		return systemone.Request{}, fmt.Errorf("%w: persona rendering failed", ErrModelResolution)
+		return "", HistorySnapshot{}, fmt.Errorf("%w: persona rendering failed", ErrModelResolution)
 	}
 
-	history, err := e.deps.History.DecisionHistory(ctx, state.ConversationScope{ChatID: input.ChatID, TopicID: input.TopicID})
+	historyCtx, cancelHistory := withOptionalTimeout(ctx, e.deps.ReadTimeout)
+	defer cancelHistory()
+	history, err := e.deps.History.DecisionHistory(historyCtx, state.ConversationScope{ChatID: input.ChatID, TopicID: input.TopicID})
 	if err != nil {
-		return systemone.Request{}, fmt.Errorf("%w: %w", ErrHistoryUnavailable, err)
+		return "", HistorySnapshot{}, fmt.Errorf("%w: %w", ErrHistoryUnavailable, err)
 	}
 
+	return persona, history, nil
+}
+
+// composeRequest composes the System One request within the input budget:
+// mandatory sections first, then the summary, then history dropped oldest
+// first at message boundaries. Instructions and the target are never
+// truncated; if the mandatory input alone cannot fit, the request fails
+// closed.
+func (e *Engine) composeRequest(input DecisionInput, target state.Message, persona string, history HistorySnapshot, decisionModel string) (systemone.Request, error) {
 	composer := requestComposer{
 		budget:    e.deps.InputBudgetBytes,
 		persona:   persona,

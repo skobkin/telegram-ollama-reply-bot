@@ -159,10 +159,12 @@ func (b *Bot) withinProcessingDeadline(ctx context.Context, work func(ctx contex
 // extends an operation already running; a non-positive timeout means no
 // deadline.
 //
-// REBASE(#231): one snapshot timeout covers the whole turn, and the
-// participation deadline starts after the operation's settings resolve.
-// Keep passing the snapshot value through. Remove this note after the
-// rebase.
+// REBASE(#231): one snapshot timeout covers the whole explicit turn. A
+// proactive operation uses it for each of its own budgets instead: the
+// image recognition before the decision and the action turn each get a
+// deadline of this length (the decision has its own timeout, and the
+// preflight a fixed one). Keep passing the snapshot value through. Remove
+// this note after the rebase.
 func (b *Bot) withProcessingDeadline(baseCtx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if baseCtx == nil {
 		baseCtx = b.ctx
