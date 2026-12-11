@@ -283,6 +283,33 @@ func TestFetchPageOrFeed(t *testing.T) {
 		}
 	})
 
+	t.Run("mislabeled html is read as a page", func(t *testing.T) {
+		t.Parallel()
+
+		for name, contentType := range map[string]string{
+			"text/plain":   "text/plain; charset=windows-1251",
+			"octet-stream": "application/octet-stream",
+			"untyped":      "",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				body, err := charmap.Windows1251.NewEncoder().String(
+					`<!DOCTYPE html><html><head><meta charset="windows-1251"></head><body>Привет</body></html>`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				server := serveBody(t, contentType, []byte(body), nil)
+				f := newTestFetcher(t, nil)
+
+				page, err := f.FetchPageOrFeed(context.Background(), server.URL, Limits{})
+				if err != nil || page.IsFeed || !strings.Contains(string(page.Body), "Привет") {
+					t.Fatalf("page = %+v, err = %v", page, err)
+				}
+			})
+		}
+	})
+
 	t.Run("mislabeled non-feed text fails", func(t *testing.T) {
 		t.Parallel()
 

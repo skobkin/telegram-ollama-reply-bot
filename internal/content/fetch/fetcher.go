@@ -270,7 +270,9 @@ func (f *Fetcher) FetchFeed(ctx context.Context, rawURL string, limits Limits) (
 
 // FetchPageOrFeed is FetchFeed's counterpart for feed discovery: an HTML
 // page comes back decoded to UTF-8 (IsFeed false) and a feed document as
-// received (IsFeed true). Other responses fail with ErrUnsupported.
+// received (IsFeed true). A mislabeled or untyped body is sniffed: one that
+// starts like an HTML page is read as a page, one that starts like XML or JSON
+// as a feed. Other responses fail with ErrUnsupported.
 func (f *Fetcher) FetchPageOrFeed(ctx context.Context, rawURL string, limits Limits) (*Page, error) {
 	return f.fetch(ctx, rawURL, limits, kindPageOrFeed)
 }
@@ -337,7 +339,21 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, limits Limits, kind 
 	var body []byte
 	if asFeed {
 		body, err = readLimited(resp.Body, limits.MaxBodyBytes)
-		if err == nil && class == classAmbiguous && !looksLikeFeed(body) {
+		switch {
+		case err != nil || class != classAmbiguous || looksLikeFeed(body):
+		case kind == kindPageOrFeed && looksLikeHTML(body):
+			// An HTML page served as text/plain, octet-stream or without a
+			// type: discovery still reads it as a page, decoded like one.
+			asFeed = false
+			var decoded io.Reader
+			decoded, err = charset.NewReader(bytes.NewReader(body), contentType)
+			if err != nil {
+				f.logger.Debug("charset detection failed", "host", host, "error", err)
+
+				return nil, fmt.Errorf("fetch failed: charset decoding error")
+			}
+			body, err = readLimited(decoded, limits.MaxBodyBytes)
+		default:
 			f.logger.Debug("untyped body is not a feed", "host", host, "content_type", contentType)
 
 			err = rejectResponse(kind)
@@ -628,17 +644,32 @@ func classifyContentType(contentType string) contentClass {
 // document and not like an HTML page. It gates only the mislabeled-type
 // case; the feed parser makes the real decision.
 func looksLikeFeed(body []byte) bool {
-	head := bytes.TrimLeft(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), " \t\r\n")
+	head := bodyHead(body)
 	if len(head) == 0 || (head[0] != '<' && head[0] != '{') {
 		return false
 	}
 
+	return !startsLikeHTML(head)
+}
+
+// looksLikeHTML reports whether an untyped body starts like an HTML page.
+func looksLikeHTML(body []byte) bool {
+	return startsLikeHTML(bodyHead(body))
+}
+
+// bodyHead is the start of a body without a UTF-8 byte order mark and
+// leading whitespace.
+func bodyHead(body []byte) []byte {
+	return bytes.TrimLeft(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), " \t\r\n")
+}
+
+func startsLikeHTML(head []byte) bool {
 	if len(head) > 15 {
 		head = head[:15]
 	}
 	lower := bytes.ToLower(head)
 
-	return !bytes.HasPrefix(lower, []byte("<!doctype html")) && !bytes.HasPrefix(lower, []byte("<html"))
+	return bytes.HasPrefix(lower, []byte("<!doctype html")) || bytes.HasPrefix(lower, []byte("<html"))
 }
 
 // normalizeHostPort renders a proxy URL as the host:port the transport will
