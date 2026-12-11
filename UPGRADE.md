@@ -204,10 +204,22 @@ No database change is needed. Nothing changes until you set one of the new varia
     start_period: 60s
   ```
 
+- **Web admin UI (new, off by default)**: the bot can serve a web admin UI next to the Telegram `/admin` menu, which is
+  unchanged. It offers the settings of the menu on one page with a review step before saving, prompts with a diff,
+  chats and an overrides overview, access, a status page and statistics views for the browser. Both UIs read the same
+  settings catalogue, so a setting changed in one shows in the other. Administrators sign in with Telegram and are the
+  users in `BOT__ADMIN_IDS`; sessions are kept in memory and end when the bot restarts. There is no database change
+  and no new stored data. See `docs/specs/web_admin.md`.
 - **Web admin UI variables**: `WEB__ENABLED` (default `false`), `WEB__PUBLIC_URL` (an `https://` origin without a
   path; `http://localhost` and `http://127.0.0.1` are accepted for testing) and `WEB__OIDC__CLIENT_SECRET`. With
   `WEB__ENABLED=true` the bot refuses to start unless `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL` and the client secret are
   all set. The secret is scrubbed from logs and error reports.
+- **To enable the web UI**: set the three variables above together with `HTTP__LISTEN_ADDR`, then, in @BotFather, open
+  the bot's Login Widget settings and add two Allowed URLs: your `WEB__PUBLIC_URL` origin and
+  `<WEB__PUBLIC_URL>/auth/callback`. The Client Secret shown in the same Login Widget settings is the value of
+  `WEB__OIDC__CLIENT_SECRET`. Put a reverse proxy in front for TLS; the UI must be served at the root of its own host
+  name, and both the admin's browser and the bot must reach `oauth.telegram.org`. No forward-auth exception is needed.
+  The README ("Web admin UI") has the details.
 - **Subcommands**: `bot` still takes no arguments; `health` takes exactly one, `bot`.
 
 ## 0.34.0 — changes since 0.33.3

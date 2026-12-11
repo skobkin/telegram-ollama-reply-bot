@@ -25,6 +25,7 @@
 - Opt-in interactive participation: when a chat's interaction profile enables it, a System One decision engine evaluates ordinary group messages that did not explicitly trigger the bot and reacts or replies when the profile finds them suitable (private chats are never evaluated proactively)
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
+- Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status and statistics views in the browser, with Telegram sign-in
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 
 ## Configuration
@@ -674,6 +675,40 @@ denied chats are skipped (schedules advance), while reminders to admin DMs alway
 
 The legacy IRC-style admin commands were removed; typing one is silently ignored. Unknown `/commands` are dropped in
 all chats and never reach the model.
+
+### Web admin UI
+
+The bot can also serve a web admin UI from the same binary: the settings of the Telegram menu on one page with a
+review step before saving, prompts with a diff, chats and an overrides overview, access, a status page and statistics
+views. It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
+Telegram and are the users listed in `BOT__ADMIN_IDS`. The full contract (routes, sign-in, sessions, headers,
+statistics rules, limits) is in [`docs/specs/web_admin.md`](docs/specs/web_admin.md).
+
+To enable it:
+
+1. Set `HTTP__LISTEN_ADDR` (for example `:8080`), `WEB__ENABLED=true` and `WEB__PUBLIC_URL`, the `https://` origin the
+   admin's browser opens (for example `https://bot.example.com`; no path, the UI is served at the root of its own
+   host name).
+2. Set up the Telegram login for the bot: in @BotFather, open the bot's Login Widget settings and add two Allowed URLs:
+   the site origin (`WEB__PUBLIC_URL`) and `<public URL>/auth/callback`, for example `https://bot.example.com` and
+   `https://bot.example.com/auth/callback`. Copy the Client Secret from the same Login Widget settings into
+   `WEB__OIDC__CLIENT_SECRET`. The client ID is the bot's own numeric ID; the bot reads it from Telegram itself.
+3. Restart the bot and open `WEB__PUBLIC_URL`. Sign in with Telegram; an account that is not in `BOT__ADMIN_IDS` is
+   refused.
+
+Behind a reverse proxy:
+
+- The proxy terminates TLS and forwards to `HTTP__LISTEN_ADDR`; the bot serves plain HTTP and sets no HSTS header.
+  Publish the listener's port only to the proxy.
+- No forward-auth exception is needed. The sign-in callback is opened by the admin's own browser and the bot makes only
+  outbound requests, so Telegram never calls the bot. Putting forward authentication (for example Authelia) in front is
+  extra protection, not a requirement: the UI has its own sign-in, sessions, CSRF and Origin checks.
+- Both the admin's browser and the bot must be able to reach `oauth.telegram.org`. The bot honours the standard proxy
+  variables for it like for its other outbound requests.
+- Serve the UI at the root of its own host name, and make sure the proxy passes the `Origin` header through unchanged:
+  state-changing requests must name `WEB__PUBLIC_URL` as their origin.
+- Sessions are kept in memory and end when the bot restarts. Failed sign-ins are rate limited per connecting address,
+  which behind a proxy is the proxy's address, so the limit is shared by all clients.
 
 ### Model capabilities
 
