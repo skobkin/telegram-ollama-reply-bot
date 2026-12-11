@@ -72,7 +72,7 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 				builder: b.replyCtx,
 				window:  llmcontext.WindowFor(resolved.Runtime.HistoryWindow, resolved.Runtime.HistorySummaryThreshold),
 				limit:   resolved.Runtime.DecisionHistoryLimit,
-				images:  imageRecognitionOf(resolved),
+				images:  decisionImageRecognitionOf(resolved),
 			},
 			InputBudgetBytes: resolved.Runtime.DecisionInputBudgetBytes,
 			Timeout:          resolved.Runtime.DecisionTimeout,
@@ -292,7 +292,10 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 			// engine excludes it from the history snapshot by chat and
 			// message ID.
 			prepared := b.tgUserMessageToMessageData(message, true)
-			b.ensureMessageImageDescription(taskCtx, &prepared, imageRecognitionOf(resolved))
+			// REBASE(#231): cache-only unless the "Describe images before
+			// deciding" switch is on; the action turn describes whatever
+			// is still undescribed. Remove this note after the rebase.
+			b.ensureMessageImageDescription(taskCtx, &prepared, decisionImageRecognitionOf(resolved))
 			target = prepared
 		})
 

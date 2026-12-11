@@ -49,6 +49,7 @@ never affects a request that is already running.
 | Decision history | int | 1–100 | 10 | — (new) | Interactivity |
 | Decision timeout | duration | 5s–5m | 60s | `SYSTEMONE__TIMEOUT` | Interactivity |
 | Decision request size | bytes | 8 KiB–1 MiB | 96 KiB | `SYSTEMONE__INPUT_BUDGET_BYTES` | Interactivity |
+| Describe images before deciding | bool + chat override | — | off | — (new, #232) | Interactivity |
 | Minimum article length | int (characters) | 100–100000 | 2000 | `BOT__AUTO_SUMMARY__MIN_TEXT_LENGTH` | Link summaries |
 | Repost cooldown | duration | 1m–720h | 12h | `BOT__AUTO_SUMMARY__URL_COOLDOWN` | Link summaries |
 | Links per message | int | 1–10 | 3 | `BOT__AUTO_SUMMARY__MAX_LINKS_PER_MESSAGE` | Link summaries |

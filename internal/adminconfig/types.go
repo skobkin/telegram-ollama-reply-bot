@@ -272,6 +272,10 @@ type GlobalSettings struct {
 	// ImageRecognitionEnabled is the global default for describing images.
 	// It only matters while a recognizer is available in this deployment.
 	ImageRecognitionEnabled bool
+	// DescribeImagesBeforeDeciding is the global default for whether the
+	// proactive decision may call the image recognizer. Off (the default)
+	// leaves undescribed images out of the decision context.
+	DescribeImagesBeforeDeciding bool
 	// Runtime holds the operational limits and choices. nil (test stores that
 	// never set it) means DefaultRuntimeSettings; the SQLite store always
 	// fills it.
@@ -319,6 +323,9 @@ type ChatSettings struct {
 	// ImageRecognitionEnabled overrides the global image recognition switch.
 	// nil means inherit the global default.
 	ImageRecognitionEnabled *bool
+	// DescribeImagesBeforeDeciding overrides the global switch for recognizing
+	// images before the proactive decision. nil means inherit.
+	DescribeImagesBeforeDeciding *bool
 	// ChatModel overrides the generation model. "" means inherit the global
 	// default (which may itself be unset: then the chat gets no replies).
 	ChatModel string
@@ -410,6 +417,11 @@ type ResolvedChatConfig struct {
 	// recognizer (Runtime.ImageRecognizer) is unavailable in this
 	// deployment.
 	ImageRecognitionEnabled bool
+	// DescribeImagesBeforeDeciding is the effective switch for recognizing
+	// images while preparing a proactive decision: the chat override, else
+	// the global default. Whether the decision runs at all, and whether
+	// recognition is enabled, are decided elsewhere.
+	DescribeImagesBeforeDeciding bool
 	// Runtime is the global operational settings snapshot of this
 	// resolution; every chat sees the same values.
 	Runtime RuntimeSettings

@@ -128,6 +128,22 @@ The `URL fetching` setting now covers all three tools:
 The article path is unchanged and still accepts HTML only. The change adds the Go dependency `github.com/mmcdole/gofeed`
 (with `github.com/mmcdole/goxpp/v2`) and raises `golang.org/x/net` and `golang.org/x/text` to the versions it requires.
 
+### Images are described after the proactive decision (#232)
+
+New setting 🧠 Interactivity ▸ Describe images before deciding (global, with a per-chat override), **off by default**.
+This is a behaviour change. With proactive participation enabled, the bot used to call the vision model for a picture
+while preparing the decision, before it knew whether it would react or reply, so every ignored picture cost a vision
+request. Now the decision model sees a picture's description only when one is already cached, and otherwise just that a
+picture is attached; the reaction or reply turn describes the pictures it answers. That saves a vision request per
+image in busy chats, at the price that the decision model no longer knows what is in an undescribed picture. History
+summaries still describe images either way.
+
+To restore the previous behaviour, turn the setting on, globally or for the chats that need it. It then also puts the
+description of the replied-to picture into the decision context, which the decision model did not see before. It
+applies only where image recognition is on, the interaction profile is enabled and a decision model is set.
+
+The schema is migrated automatically (v19); no action is needed.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

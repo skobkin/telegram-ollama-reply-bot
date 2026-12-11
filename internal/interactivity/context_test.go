@@ -477,3 +477,39 @@ func TestRequestComposerFailClosed(t *testing.T) {
 		t.Fatalf("fail-closed error must stay content-free, got %q", err.Error())
 	}
 }
+
+// TestHistoryEntryRendersTheRepliedToPicture pins that the description of the
+// replied-to picture reaches the decision model once it exists, shows a
+// placeholder while it does not, stays within its cap, and is absent for a
+// reply to a text message.
+func TestHistoryEntryRendersTheRepliedToPicture(t *testing.T) {
+	reply := func(replied state.Message) state.Message {
+		return state.Message{Name: "Dana", Text: "nice", ReplyTo: &replied}
+	}
+	meta := &state.ImageMeta{FileID: "f"}
+
+	described := historyEntryFor(reply(state.Message{Name: "Ivan", HasImage: true, ImageMeta: meta, Image: "a red bicycle"}), 999)
+	if described.ReplyingToImage != "a red bicycle" {
+		t.Fatalf("described picture: %q", described.ReplyingToImage)
+	}
+
+	pending := historyEntryFor(reply(state.Message{Name: "Ivan", HasImage: true, ImageMeta: meta}), 999)
+	if pending.ReplyingToImage != "[image attached]" {
+		t.Fatalf("undescribed picture: %q", pending.ReplyingToImage)
+	}
+
+	text := historyEntryFor(reply(state.Message{Name: "Ivan", Text: "words"}), 999)
+	if text.ReplyingToImage != "" {
+		t.Fatalf("a text-only reply target has no picture: %q", text.ReplyingToImage)
+	}
+
+	long := historyEntryFor(reply(state.Message{Name: "Ivan", HasImage: true, ImageMeta: meta, Image: strings.Repeat("é", replyToImageLimit+500)}), 999)
+	if got := len([]rune(long.ReplyingToImage)); got != replyToImageLimit+1 || !strings.HasSuffix(long.ReplyingToImage, "…") {
+		t.Fatalf("a long description is cut to %d runes plus an ellipsis, got %d runes", replyToImageLimit, got)
+	}
+
+	encoded, err := json.Marshal(described)
+	if err != nil || !strings.Contains(string(encoded), `"replying_to_image_description":"a red bicycle"`) {
+		t.Fatalf("encoded entry: %s (%v)", encoded, err)
+	}
+}

@@ -111,6 +111,8 @@ func globalSettingsValue(settings adminconfig.GlobalSettings, spec adminconfig.F
 		return settings.DecisionInstructions
 	case "image_recognition_enabled":
 		return strconv.FormatBool(settings.ImageRecognitionEnabled)
+	case "describe_images_before_deciding":
+		return strconv.FormatBool(settings.DescribeImagesBeforeDeciding)
 	default:
 		value, _ := settings.RuntimeOrDefault().FieldValue(spec.Name)
 

@@ -7,10 +7,13 @@ import (
 	"log/slog"
 )
 
-// REBASE(#231): this branch took v18 for the runtime settings. The historyd
-// branch's add_stale_message_age migration becomes v19 (file, step, target
-// and its tests). Remove this note after the rebase.
-const targetSchemaVersion = 18
+// REBASE(#231): this branch took v18 for the runtime settings and v19 for the
+// describe-images-before-deciding switch. The historyd branch's
+// add_stale_message_age migration becomes v20 (file, step, target and its
+// tests), and its global column joins every site that lists
+// describe_images_before_deciding (store_helpers.go, store_operations.go).
+// Remove this note after the rebase.
+const targetSchemaVersion = 19
 
 // migrationStep is one schema version. Exactly one of apply and applyEnv is
 // set; applyEnv also receives the environment snapshot, for steps that move
@@ -41,6 +44,7 @@ var schemaMigrations = []migrationStep{
 	{version: 16, name: "add_image_generation_settings", apply: migrateV16AddImageGenerationSettings},
 	{version: 17, name: "add_url_fetch_policy", apply: migrateV17AddURLFetchPolicy},
 	{version: 18, name: "move_runtime_settings_to_database", applyEnv: migrateV18MoveRuntimeSettingsToDatabase},
+	{version: 19, name: "add_describe_images_before_deciding", apply: migrateV19AddDescribeImagesBeforeDeciding},
 }
 
 func Apply(ctx context.Context, db *sql.DB, log *slog.Logger, opts ...Option) error {

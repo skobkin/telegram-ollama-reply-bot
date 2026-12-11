@@ -78,3 +78,38 @@ func TestResolvedFeatureModelsFallBackToTheGlobalChatModel(t *testing.T) {
 		t.Fatalf("no chat model leaves both unset: %q, %q, %v", resolved.SummarizeModel, resolved.ImageRecognitionModel, err)
 	}
 }
+
+// The decision-time recognition switch resolves like every other tri-state
+// setting: the chat override, else the global default, off by default.
+func TestResolvedDescribeImagesBeforeDeciding(t *testing.T) {
+	t.Parallel()
+
+	on, off := true, false
+	store := &stubStore{}
+	svc := NewService(store, nil, nil)
+
+	resolve := func(global bool, chat *bool) bool {
+		t.Helper()
+		store.global = GlobalSettings{DescribeImagesBeforeDeciding: global}
+		store.chat, store.chatFound = ChatSettings{DescribeImagesBeforeDeciding: chat}, chat != nil
+		resolved, err := svc.ResolveChatConfig(context.Background(), 42)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		return resolved.DescribeImagesBeforeDeciding
+	}
+
+	if resolve(false, nil) {
+		t.Fatal("the switch must be off by default")
+	}
+	if !resolve(true, nil) {
+		t.Fatal("a chat without an override inherits the global switch")
+	}
+	if !resolve(false, &on) {
+		t.Fatal("the chat override turns the switch on")
+	}
+	if resolve(true, &off) {
+		t.Fatal("the chat override turns the switch off")
+	}
+}

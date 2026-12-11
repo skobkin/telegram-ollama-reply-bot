@@ -290,3 +290,27 @@ func TestRuntimeCallbacksFitTelegramLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestDescribeImagesBeforeDecidingToggles(t *testing.T) {
+	c, store := newTestController(t)
+	session := mustOpen(t, c)
+
+	tap(t, c, session, VerbGlobalSet)
+	if !slices.Contains(sectionFields(t, c, session, true), "describe_images_before_deciding") {
+		t.Fatal("the global Interactivity section must offer the switch")
+	}
+	tap(t, c, session, VerbField, "dd")
+	tap(t, c, session, VerbValue, "dd", "on")
+	if got := lastWrite(store); !strings.HasSuffix(got, ":describe_images_before_deciding=true") {
+		t.Fatalf("global write: %q", got)
+	}
+
+	tap(t, c, session, VerbHome)
+	openChatHub(t, c, session)
+	tap(t, c, session, VerbSection, "ia")
+	tap(t, c, session, VerbField, "dd")
+	tap(t, c, session, VerbValue, "dd", "off")
+	if got := lastWrite(store); !strings.HasSuffix(got, ":describe_images_before_deciding=false") {
+		t.Fatalf("chat override write: %q", got)
+	}
+}

@@ -28,10 +28,18 @@ type HydrateFunc func(context.Context, []state.Message, ImageRecognition) []stat
 //
 // REBASE(#231): the hydrate closure gets the image recognition setting of
 // the operation's snapshot. Keep passing it when history reads gain a
-// context and typed errors. Remove this note after the rebase.
+// context and typed errors. The proactive decision hydrates with CachedOnly
+// set while the "Describe images before deciding" switch is off: keep that
+// variant on the decision-history read (#232). Remove this note after the
+// rebase.
 type ImageRecognition struct {
 	Enabled    bool
 	Recognizer string
+	// CachedOnly limits description to what the image cache already holds:
+	// the recognizer is never called, and an image without a cached
+	// description is left as it is (an empty Image), so a later turn still
+	// describes it. It has no effect while Enabled is false.
+	CachedOnly bool
 }
 
 type ReplyInput struct {

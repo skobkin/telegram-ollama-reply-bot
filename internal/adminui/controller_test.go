@@ -146,6 +146,8 @@ func (s *recordingStore) SetGlobalField(_ context.Context, field, value string, 
 		s.global.DecisionInstructions = value
 	case "image_recognition_enabled":
 		s.global.ImageRecognitionEnabled = value == "true"
+	case "describe_images_before_deciding":
+		s.global.DescribeImagesBeforeDeciding = value == "true"
 	default:
 		if adminconfig.IsRuntimeField(field) {
 			runtime := s.global.RuntimeOrDefault()
@@ -199,6 +201,9 @@ func (s *recordingStore) GetChatSettings(_ context.Context, chatID int64) (admin
 	}
 	if value, ok := fields["image_recognition_enabled"]; ok {
 		settings.ImageRecognitionEnabled = adminconfig.BoolPointer(value == "true")
+	}
+	if value, ok := fields["describe_images_before_deciding"]; ok {
+		settings.DescribeImagesBeforeDeciding = adminconfig.BoolPointer(value == "true")
 	}
 
 	return settings, true, nil

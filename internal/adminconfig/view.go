@@ -124,6 +124,11 @@ func effectiveChatField(spec FieldSpec, global GlobalSettings, chat ChatSettings
 		if found && chat.ImageRecognitionEnabled != nil {
 			field.Effective, field.Source, field.Overridden = strconv.FormatBool(*chat.ImageRecognitionEnabled), SourceChatOverride, true
 		}
+	case "describe_images_before_deciding":
+		field.GlobalValue = strconv.FormatBool(global.DescribeImagesBeforeDeciding)
+		if found && chat.DescribeImagesBeforeDeciding != nil {
+			field.Effective, field.Source, field.Overridden = strconv.FormatBool(*chat.DescribeImagesBeforeDeciding), SourceChatOverride, true
+		}
 	case "chat_model":
 		field.GlobalValue = global.ChatModel
 		if found && chat.ChatModel != "" {

@@ -64,7 +64,7 @@ func (s *Service) GlobalFields() []string {
 		"character_name", "language", "gender", "default_interactivity_mode",
 		"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode",
 		"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled",
-		"image_recognition_enabled", "chat_model", "summarize_model",
+		"image_recognition_enabled", "describe_images_before_deciding", "chat_model", "summarize_model",
 		"image_recognition_model", "image_generation_model",
 		"systemone_model", "default_interaction_profile", "decision_instructions",
 	}
@@ -79,7 +79,8 @@ func (s *Service) ChatFields() []string {
 	return []string{
 		"character_name", "language", "gender", "interactivity_mode",
 		"auto_summary_enabled", "preview_mode", "keep_tool_history", "web_search_enabled", "url_fetch_policy",
-		"image_generation_enabled", "image_recognition_enabled", "chat_model", "systemone_model", "interaction_profile",
+		"image_generation_enabled", "image_recognition_enabled", "describe_images_before_deciding",
+		"chat_model", "systemone_model", "interaction_profile",
 		"decision_instructions",
 	}
 }
@@ -158,25 +159,26 @@ func (s *Service) resolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	}
 
 	resolved := ResolvedChatConfig{
-		CharacterName:           global.CharacterName,
-		Language:                global.Language,
-		Gender:                  global.Gender,
-		InteractivityMode:       global.DefaultInteractivityMode,
-		AutoSummaryEnabled:      global.DefaultAutoSummaryEnabled,
-		PreviewMode:             previewMode,
-		KeepToolHistory:         global.KeepToolHistory,
-		WebSearchEnabled:        global.WebSearchEnabled,
-		URLFetchPolicy:          fetchPolicy,
-		ImageGenerationEnabled:  global.ImageGenerationEnabled,
-		ChatModel:               global.ChatModel,
-		SummarizeModel:          cmp.Or(global.SummarizeModel, global.ChatModel),
-		ImageRecognitionModel:   cmp.Or(global.ImageRecognitionModel, global.ChatModel),
-		ImageGenerationModel:    global.ImageGenerationModel,
-		SystemOneModel:          global.SystemOneModel,
-		InteractionProfile:      profile,
-		DecisionInstructions:    global.DecisionInstructions,
-		ImageRecognitionEnabled: global.ImageRecognitionEnabled,
-		Runtime:                 global.RuntimeOrDefault(),
+		CharacterName:                global.CharacterName,
+		Language:                     global.Language,
+		Gender:                       global.Gender,
+		InteractivityMode:            global.DefaultInteractivityMode,
+		AutoSummaryEnabled:           global.DefaultAutoSummaryEnabled,
+		PreviewMode:                  previewMode,
+		KeepToolHistory:              global.KeepToolHistory,
+		WebSearchEnabled:             global.WebSearchEnabled,
+		URLFetchPolicy:               fetchPolicy,
+		ImageGenerationEnabled:       global.ImageGenerationEnabled,
+		ChatModel:                    global.ChatModel,
+		SummarizeModel:               cmp.Or(global.SummarizeModel, global.ChatModel),
+		ImageRecognitionModel:        cmp.Or(global.ImageRecognitionModel, global.ChatModel),
+		ImageGenerationModel:         global.ImageGenerationModel,
+		SystemOneModel:               global.SystemOneModel,
+		InteractionProfile:           profile,
+		DecisionInstructions:         global.DecisionInstructions,
+		ImageRecognitionEnabled:      global.ImageRecognitionEnabled,
+		DescribeImagesBeforeDeciding: global.DescribeImagesBeforeDeciding,
+		Runtime:                      global.RuntimeOrDefault(),
 	}
 
 	if chatID == 0 {
@@ -226,6 +228,9 @@ func (s *Service) resolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	}
 	if chat.ImageRecognitionEnabled != nil {
 		resolved.ImageRecognitionEnabled = *chat.ImageRecognitionEnabled
+	}
+	if chat.DescribeImagesBeforeDeciding != nil {
+		resolved.DescribeImagesBeforeDeciding = *chat.DescribeImagesBeforeDeciding
 	}
 	if chat.ChatModel != "" {
 		resolved.ChatModel = chat.ChatModel

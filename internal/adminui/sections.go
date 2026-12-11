@@ -53,8 +53,9 @@ var settingsSections = []settingsSection{
 		global: []string{
 			"default_interactivity_mode", "default_interaction_profile", systemOneModelField,
 			"decision_history_limit", "decision_timeout", "decision_input_budget_bytes",
+			"describe_images_before_deciding",
 		},
-		chat: []string{"interactivity_mode", "interaction_profile", systemOneModelField},
+		chat: []string{"interactivity_mode", "interaction_profile", systemOneModelField, "describe_images_before_deciding"},
 	},
 	{
 		code:  "rs",

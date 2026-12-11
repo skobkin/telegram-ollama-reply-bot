@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,10 @@ type fakeAPIServer struct {
 	requests      []fakeAPIRequest
 	nextMessageID atomic.Int64
 	failures      map[string]int
+	// serveFiles makes getFile resolve every file ID and the file download
+	// return the ID as the file body, so image recognition tests can run
+	// the real download path. Off by default: getFile then answers empty.
+	serveFiles bool
 }
 
 // failNext schedules the next `times` calls of a method to fail with an API
@@ -56,6 +61,14 @@ func newFakeAPIServer(t *testing.T) *fakeAPIServer {
 	fake.nextMessageID.Store(100)
 	fake.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if fake.serveFiles && strings.HasPrefix(r.URL.Path, "/file/bot") {
+			fake.mu.Lock()
+			fake.requests = append(fake.requests, fakeAPIRequest{Method: "downloadFile", Body: r.URL.Path})
+			fake.mu.Unlock()
+			_, _ = w.Write([]byte(strings.TrimSuffix(path.Base(r.URL.Path), ".jpg"))) //nolint:gosec // G705: a test fake serving plain bytes to a test client.
+
+			return
+		}
 		method := strings.TrimPrefix(r.URL.Path, "/bot1:"+strings.Repeat("A", 35)+"/")
 		fake.mu.Lock()
 		fake.requests = append(fake.requests, fakeAPIRequest{Method: method, Body: string(body)})
@@ -76,6 +89,17 @@ func newFakeAPIServer(t *testing.T) *fakeAPIServer {
 		fake.mu.Unlock()
 
 		switch method {
+		case "getFile":
+			if !fake.serveFiles {
+				_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+
+				break
+			}
+			var params struct {
+				FileID string `json:"file_id"`
+			}
+			_ = json.Unmarshal(body, &params)
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"file_id":"` + params.FileID + `","file_unique_id":"u","file_path":"photos/` + params.FileID + `.jpg"}}`))
 		case "sendMessage", "sendRichMessage", "editMessageText", "sendSticker":
 			// Real message IDs so admin UI correlation flows work.
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":` +

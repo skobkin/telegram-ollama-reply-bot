@@ -143,8 +143,8 @@ func TestV18SeedsDefaultsWithoutEnvironment(t *testing.T) {
 	}
 
 	var version int
-	if err := db.QueryRowContext(context.Background(), `PRAGMA user_version`).Scan(&version); err != nil || version != 18 {
-		t.Fatalf("schema version %d (%v), want 18", version, err)
+	if err := db.QueryRowContext(context.Background(), `PRAGMA user_version`).Scan(&version); err != nil || version != targetSchemaVersion {
+		t.Fatalf("schema version %d (%v), want %d", version, err, targetSchemaVersion)
 	}
 }
 

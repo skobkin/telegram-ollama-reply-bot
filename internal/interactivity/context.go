@@ -38,12 +38,15 @@ type decisionState struct {
 // identity, text, hydrated image description, reply attribution, and the
 // reactions the message carries with actor attribution.
 type historyEntry struct {
-	Sender     string            `json:"sender"`
-	FromBot    bool              `json:"from_bot,omitempty"`
-	Text       string            `json:"text,omitempty"`
-	Image      string            `json:"image_description,omitempty"`
-	ReplyingTo string            `json:"replying_to,omitempty"`
-	Reactions  []historyReaction `json:"reactions,omitempty"`
+	Sender     string `json:"sender"`
+	FromBot    bool   `json:"from_bot,omitempty"`
+	Text       string `json:"text,omitempty"`
+	Image      string `json:"image_description,omitempty"`
+	ReplyingTo string `json:"replying_to,omitempty"`
+	// ReplyingToImage is the description of the replied-to message's picture,
+	// capped to replyToImageLimit runes.
+	ReplyingToImage string            `json:"replying_to_image_description,omitempty"`
+	Reactions       []historyReaction `json:"reactions,omitempty"`
 }
 
 // historyReaction is one actor's reaction on a message. ByBot marks
@@ -248,6 +251,7 @@ func historyEntryFor(message state.Message, botUserID int64) historyEntry {
 	}
 	if message.ReplyTo != nil {
 		entry.ReplyingTo = fmt.Sprintf("%s: %s", senderName(*message.ReplyTo), textWithAttachment(*message.ReplyTo))
+		entry.ReplyingToImage = replyToImageFor(*message.ReplyTo)
 	}
 	for _, reaction := range message.Reactions {
 		byBot := botUserID != 0 && reaction.UserID == botUserID
@@ -259,6 +263,30 @@ func historyEntryFor(message state.Message, botUserID int64) historyEntry {
 	}
 
 	return entry
+}
+
+// replyToImageLimit caps the replied-to picture's description in a decision
+// entry: the target's own description is mandatory request content, and a
+// second unbounded description would crowd the history out of the input
+// budget.
+const replyToImageLimit = 1000
+
+// replyToImageFor renders the picture of a replied-to message: its
+// description once hydrated, a placeholder while it has none.
+func replyToImageFor(replied state.Message) string {
+	switch {
+	case replied.Image != "":
+		runes := []rune(replied.Image)
+		if len(runes) > replyToImageLimit {
+			return string(runes[:replyToImageLimit]) + "…"
+		}
+
+		return replied.Image
+	case replied.HasImage:
+		return "[image attached]"
+	default:
+		return ""
+	}
 }
 
 // textWithAttachment returns the message text prefixed with its non-text

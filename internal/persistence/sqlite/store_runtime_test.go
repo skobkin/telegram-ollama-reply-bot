@@ -136,3 +136,50 @@ func TestImageRecognitionSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("the settings reset must clear the image recognition override")
 	}
 }
+
+func TestDescribeImagesBeforeDecidingRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	global, err := store.GetGlobalSettings(ctx)
+	if err != nil || global.DescribeImagesBeforeDeciding {
+		t.Fatalf("the global switch must default to off: %v err %v", global.DescribeImagesBeforeDeciding, err)
+	}
+	if err := store.SetGlobalField(ctx, "describe_images_before_deciding", "true", 42); err != nil {
+		t.Fatalf("set global: %v", err)
+	}
+	global, err = store.GetGlobalSettings(ctx)
+	if err != nil || !global.DescribeImagesBeforeDeciding {
+		t.Fatalf("global switch not stored: %v err %v", global.DescribeImagesBeforeDeciding, err)
+	}
+	if err := store.SetGlobalField(ctx, "describe_images_before_deciding", "maybe", 42); err == nil {
+		t.Fatal("a non-boolean value must be rejected")
+	}
+
+	if err := store.SetChatField(ctx, 123, "describe_images_before_deciding", "false", 42); err != nil {
+		t.Fatalf("set chat: %v", err)
+	}
+	chat, _, err := store.GetChatSettings(ctx, 123)
+	if err != nil || chat.DescribeImagesBeforeDeciding == nil || *chat.DescribeImagesBeforeDeciding {
+		t.Fatalf("chat override not stored: %v err %v", chat.DescribeImagesBeforeDeciding, err)
+	}
+
+	if err := store.ClearChatField(ctx, 123, "describe_images_before_deciding", 42); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	chat, _, _ = store.GetChatSettings(ctx, 123)
+	if chat.DescribeImagesBeforeDeciding != nil {
+		t.Fatalf("cleared override must inherit, got %v", *chat.DescribeImagesBeforeDeciding)
+	}
+
+	if err := store.SetChatField(ctx, 123, "describe_images_before_deciding", "true", 42); err != nil {
+		t.Fatalf("set chat again: %v", err)
+	}
+	if err := store.ClearChatField(ctx, 123, adminconfig.ClearAllExceptInstructions, 42); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	chat, _, _ = store.GetChatSettings(ctx, 123)
+	if chat.DescribeImagesBeforeDeciding != nil {
+		t.Fatal("the settings reset must clear the override")
+	}
+}

@@ -69,6 +69,10 @@ func globalFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "image_recognition_enabled", boolToSQLite(parsed), err
+	case "describe_images_before_deciding":
+		parsed, err := parseBoolValue(value)
+
+		return "describe_images_before_deciding", boolToSQLite(parsed), err
 	default:
 		column, stored, ok, err := runtimeAssignment(field, value)
 		if ok {
@@ -123,6 +127,10 @@ func chatFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "image_recognition_enabled", boolToSQLite(parsed), err
+	case "describe_images_before_deciding":
+		parsed, err := parseBoolValue(value)
+
+		return "describe_images_before_deciding", boolToSQLite(parsed), err
 	case "chat_model", "systemone_model", "decision_instructions":
 		return field, value, nil
 	case "interaction_profile":
@@ -161,6 +169,8 @@ func chatFieldClearValue(field string) (string, any, error) {
 		return "image_generation_enabled", nil, nil
 	case "image_recognition_enabled":
 		return "image_recognition_enabled", nil, nil
+	case "describe_images_before_deciding":
+		return "describe_images_before_deciding", nil, nil
 	case "chat_model", "systemone_model", "interaction_profile", "decision_instructions":
 		return field, "", nil
 	default:
@@ -292,6 +302,8 @@ func globalFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE global_settings SET decision_instructions = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "image_recognition_enabled":
 		return `UPDATE global_settings SET image_recognition_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
+	case "describe_images_before_deciding":
+		return `UPDATE global_settings SET describe_images_before_deciding = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	default:
 		// Runtime columns come from the fixed spec table (isRuntimeColumn is
 		// the whitelist), so the name is safe to place in the statement.
@@ -327,6 +339,8 @@ func chatFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE chat_settings SET image_generation_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "image_recognition_enabled":
 		return `UPDATE chat_settings SET image_recognition_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
+	case "describe_images_before_deciding":
+		return `UPDATE chat_settings SET describe_images_before_deciding = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "chat_model":
 		return `UPDATE chat_settings SET chat_model = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "systemone_model":

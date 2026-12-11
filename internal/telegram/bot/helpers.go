@@ -195,9 +195,27 @@ func (b *Bot) hydrateMessagesWithImageDescriptions(ctx context.Context, messages
 	return result
 }
 
+// decisionImageRecognitionOf is the image setting of the proactive decision
+// context. While the operation's "Describe images before deciding" switch is
+// off, the decision only reads descriptions the cache already holds: the
+// recognizer runs after the decision, in the reaction or reply turn, for the
+// images that turn answers.
+//
+// REBASE(#231): this cache-only variant belongs to the decision history
+// read and the target hydration. Keep it on both when history reads gain a
+// context and typed errors. Remove this note after the rebase.
+func decisionImageRecognitionOf(resolved adminconfig.ResolvedChatConfig) llmcontext.ImageRecognition {
+	images := imageRecognitionOf(resolved)
+	images.CachedOnly = !resolved.DescribeImagesBeforeDeciding
+
+	return images
+}
+
 // ensureMessageImageDescription describes a message's image, and those of
 // its reply chain, with the operation's image setting: off renders a
-// placeholder without any download.
+// placeholder without any download, and a cached-only setting fills the
+// description from the cache alone, leaving an uncached image undescribed
+// (never a placeholder) so that a later call that may recognize still does.
 func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Message, images llmcontext.ImageRecognition) {
 	if msg == nil {
 		return
@@ -207,7 +225,7 @@ func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Mess
 		if images.Enabled {
 			if desc, ok := b.imageCache.Get(msg.ImageMeta); ok {
 				msg.Image = desc
-			} else {
+			} else if !images.CachedOnly {
 				description, err := b.describeImage(ctx, msg.ImageMeta, images.Recognizer)
 				switch {
 				case errors.Is(err, llm.ErrModelNotConfigured):

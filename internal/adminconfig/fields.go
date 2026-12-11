@@ -101,6 +101,7 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions(), Help: urlFetchPolicyHelp},
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBool, Help: imageGenerationHelp},
 		{Name: "image_recognition_enabled", Label: "Image recognition", Kind: KindBool, Help: imageRecognitionHelp},
+		{Name: "describe_images_before_deciding", Label: "Describe images before deciding", Kind: KindBool, Help: describeImagesBeforeDecidingHelp},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "summarize_model", Label: "Summarize model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "image_recognition_model", Label: "Image recognition model", Kind: KindString, MaxLen: 128, Clearable: true},
@@ -120,6 +121,8 @@ const (
 	urlFetchPolicyHelp   = "Which links the model may open by itself, including feeds. Known links only means links from users' messages, web search results and the feed tools' results."
 	imageGenerationHelp  = "Image generation is billed per image. It applies only while a generation backend and a generation model are configured."
 	imageRecognitionHelp = "Describes images users send, so replies and decisions can take them into account. Off keeps images out of both."
+
+	describeImagesBeforeDecidingHelp = "Whether the proactive decision may call the image recognizer. Off: the decision sees a description only if the image was already described and otherwise just knows a picture is attached; a reaction or reply still describes the pictures it answers. On: pictures are described first, so the decision sees them, at the cost of a vision request for each picture even when the bot then stays silent. History summaries describe images either way. Applies only while image recognition and a decision model are set."
 )
 
 // ChatFieldSpecs describes the editable per-chat settings fields.
@@ -136,6 +139,7 @@ func ChatFieldSpecs() []FieldSpec {
 		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions(), Help: urlFetchPolicyHelp},
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBoolTriState, Help: imageGenerationHelp},
 		{Name: "image_recognition_enabled", Label: "Image recognition", Kind: KindBoolTriState, Help: imageRecognitionHelp},
+		{Name: "describe_images_before_deciding", Label: "Describe images before deciding", Kind: KindBoolTriState, Help: describeImagesBeforeDecidingHelp},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128},
 		{Name: "systemone_model", Label: "System One decision model", Kind: KindString, MaxLen: 128},
 		{Name: "interaction_profile", Label: "Interaction profile", Kind: KindEnum, Enum: InteractionProfileEnumOptions()},
