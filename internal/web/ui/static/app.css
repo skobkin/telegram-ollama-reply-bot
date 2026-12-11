@@ -176,3 +176,85 @@ summary { cursor: pointer; }
 .review td.old { color: var(--muted); }
 .review tr.stale { background: var(--warn-bg); }
 .review code { word-break: break-all; }
+
+/* ===== Statistics pages (internal/web/stats, templates/partials_charts.html) ===== */
+
+:root {
+  --chart-1: #3b6fb6;
+  --chart-2: #8c96a3;
+  --chart-3: #3f9142;
+  --chart-4: #9a5fa0;
+  --chart-5: #d9822b;
+  --chart-6: #c23b3b;
+  --chart-track: #e6e9ee;
+  --chart-axis: #8a94a3;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chart-1: #6ea3ee;
+    --chart-2: #8c96a3;
+    --chart-3: #6fc272;
+    --chart-4: #c58bcb;
+    --chart-5: #f0a35c;
+    --chart-6: #ef7676;
+    --chart-track: #2a313b;
+    --chart-axis: #6c7684;
+  }
+}
+
+.stats-tabs ul { list-style: none; margin: 0 0 0.75rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+.stats-tabs a { text-decoration: none; padding: 0.25rem 0; }
+.stats-subtabs a { font-size: 0.9rem; }
+
+.subtext { color: var(--muted); font-size: 0.9rem; margin: 0.25rem 0 0.75rem; }
+.table-wrap { overflow-x: auto; }
+.stats-table { margin-top: 0.5rem; }
+.stats-table caption { text-align: left; color: var(--muted); font-size: 0.9rem; padding: 0.25rem 0; }
+.stats-table th.num, .stats-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stats-table th[scope="row"] { font-weight: 500; }
+
+.scopebar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1rem; }
+.scopebar label { display: flex; flex-direction: column; font-size: 0.85rem; color: var(--muted); }
+.scopebar select { font: inherit; padding: 0.35rem 0.5rem; min-height: 2.25rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.375rem; max-width: 100%; }
+.scopebar .subtext { flex-basis: 100%; margin: 0; }
+
+.chart-wrap { overflow-x: auto; }
+.chart { display: block; width: 100%; min-width: 34rem; height: auto; color: var(--text); }
+.chart text { fill: currentColor; font: 13px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.chart .chart-value, .chart .tick { fill: var(--muted); }
+.chart .axis { stroke: var(--chart-axis); stroke-width: 1; }
+.chart .track { fill: var(--chart-track); }
+.chart .bar { stroke: var(--surface); stroke-width: 1; }
+.bar.c1, .swatch.c1 { fill: var(--chart-1); background: var(--chart-1); }
+.bar.c2, .swatch.c2 { fill: var(--chart-2); background: var(--chart-2); }
+.bar.c3, .swatch.c3 { fill: var(--chart-3); background: var(--chart-3); }
+.bar.c4, .swatch.c4 { fill: var(--chart-4); background: var(--chart-4); }
+.bar.c5, .swatch.c5 { fill: var(--chart-5); background: var(--chart-5); }
+.bar.c6, .swatch.c6 { fill: var(--chart-6); background: var(--chart-6); }
+.chart .marker { stroke-width: 2; stroke-dasharray: 4 3; }
+.chart .marker.m1 { stroke: var(--chart-3); }
+.chart .marker.m2 { stroke: var(--chart-4); }
+.chart .marker.m3 { stroke: var(--chart-6); }
+.chart .marker-label { font-size: 12px; font-weight: 600; }
+.chart .marker-label.m1 { fill: var(--chart-3); }
+.chart .marker-label.m2 { fill: var(--chart-4); }
+.chart .marker-label.m3 { fill: var(--chart-6); }
+
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.25rem 0 0.5rem; font-size: 0.9rem; }
+.swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.35rem; border-radius: 2px; vertical-align: -0.05rem; }
+
+.hist { margin: 0 0 1rem; }
+.hist figcaption { font-weight: 600; font-size: 0.95rem; }
+.hist-n { color: var(--muted); font-weight: 400; margin-left: 0.5rem; }
+.hists-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(30rem, 1fr)); gap: 0.5rem 1rem; }
+.hists-grid .chart { min-width: 30rem; }
+
+.datatext { margin-top: 0.75rem; }
+.datatext summary { cursor: pointer; color: var(--accent); }
+.datatext pre { overflow-x: auto; padding: 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 0.375rem; font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.figure h2 { font-size: 1.1rem; margin: 0 0 0.25rem; }
+.stats-links a { margin-right: 1rem; }
+.button-danger { background: var(--chart-6); border-color: var(--chart-6); color: #fff; font-weight: 600; }
+.confirm-actions { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }

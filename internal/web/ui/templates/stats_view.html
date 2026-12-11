@@ -1,0 +1,13 @@
+{{define "title"}}{{.Data.Title}}{{end}}
+{{define "content"}}{{with .Data}}
+{{template "stats_tabs" .Tabs}}
+<h1>{{.Heading}}</h1>
+{{with .Intro}}<p class="subtext">{{.}}</p>{{end}}
+{{with .SubTabs}}{{template "stats_subtabs" .}}{{end}}
+{{with .Scope}}{{template "stats_scope" .}}{{end}}
+{{range .Notices}}<p class="flash flash-warn" role="note">{{.}}</p>
+{{end}}
+{{if .Empty}}<section class="card"><p>{{.Empty}}</p></section>{{end}}
+{{range .Figures}}{{template "stats_figure" .}}{{end}}
+{{with .Links}}<p class="stats-links">{{range .}}<a href="{{.Href}}">{{.Label}}</a> {{end}}</p>{{end}}
+{{end}}{{end}}

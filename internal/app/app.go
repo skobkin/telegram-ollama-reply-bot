@@ -769,11 +769,13 @@ func Run(ctx context.Context) (runErr error) {
 			AdminIDs:   cfg.Bot.AdminIDs,
 			Deployment: adminDeployment,
 			Stats:      statsCollector,
-			Models:     newWebModelLister(chatDiscovery, visionDiscovery, systemOneDiscovery, imageGenDiscovery),
-			BuildInfo:  web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
-			StartedAt:  startedAt,
-			UnreadEnv:  config.UnreadEnvVars(os.Environ()),
-			Logger:     logManager.Logger("web"),
+			// The same persister the Telegram menu uses acknowledges statistics resets.
+			StatsPersistence: statsPersister,
+			Models:           newWebModelLister(chatDiscovery, visionDiscovery, systemOneDiscovery, imageGenDiscovery),
+			BuildInfo:        web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
+			StartedAt:        startedAt,
+			UnreadEnv:        config.UnreadEnvVars(os.Environ()),
+			Logger:           logManager.Logger("web"),
 		})
 		if err != nil {
 			logger.Error("failed to initialize web admin UI", "error", err)

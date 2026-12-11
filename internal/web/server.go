@@ -181,6 +181,7 @@ func (s *Server) routes() {
 	s.registerStatusRoutes()
 	s.registerGlobalRoutes()
 	s.registerPromptRoutes()
+	s.registerStatsRoutes()
 	s.registerStaticRoutes()
 
 	// Everything else: the not-found page for a signed-in admin, the sign-in

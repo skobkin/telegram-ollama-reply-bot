@@ -1,0 +1,12 @@
+{{define "title"}}{{.Data.Title}}{{end}}
+{{define "content"}}{{with .Data}}
+<h1>{{.Title}}</h1>
+<section class="card">
+<p>{{.Description}}</p>
+<form method="post" action="{{.Action}}" class="confirm-actions">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit" class="button-danger">{{.Confirm}}</button>
+<a href="{{.Back}}">Cancel</a>
+</form>
+</section>
+{{end}}{{end}}

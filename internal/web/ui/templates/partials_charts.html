@@ -1,0 +1,91 @@
+{{/* Shared statistics partials. Charts are inline SVG drawn from Go-computed
+     geometry and styled by app.css; every drawn element carries data-label and
+     data-count, the same numbers the "Data as text" block prints. */}}
+
+{{define "chart_bars"}}{{with .}}
+<div class="chart-wrap">
+<svg class="chart chart-bars" viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="Bar chart. The numbers are in the table and in Data as text.">
+{{range .Rows}}<g>
+<text class="chart-label" x="{{.LabelX}}" y="{{.TextY}}" text-anchor="end">{{.Short}}<title>{{.Label}}</title></text>
+<rect class="bar {{.Class}}" x="{{.BarX}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" data-label="{{.Label}}" data-count="{{.Count}}"><title>{{.Label}}: {{.Value}}{{if .Detail}} · {{.Detail}}{{end}}</title></rect>
+<text class="chart-value" x="{{.TextX}}" y="{{.TextY}}">{{.Value}}{{if .Detail}} · {{.Detail}}{{end}}</text>
+</g>
+{{end}}</svg>
+</div>
+{{if .Empty}}<p class="subtext">Nothing counted yet.</p>{{end}}
+{{end}}{{end}}
+
+{{define "chart_stacked"}}{{with .}}
+<div class="chart-wrap">
+<svg class="chart chart-stacked" viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="Stacked bar chart. The numbers are in the table and in Data as text.">
+{{range .Rows}}{{$row := .}}<g>
+<text class="chart-label" x="{{.LabelX}}" y="{{.TextY}}" text-anchor="end">{{.Short}}<title>{{.Label}}</title></text>
+{{if .Empty}}<rect class="track" x="{{.BarX}}" y="{{.Y}}" width="{{$.BarWidth}}" height="{{.H}}"></rect>
+<text class="chart-value" x="{{.TextX}}" y="{{.TextY}}">—</text>
+{{else}}{{range .Segments}}<rect class="bar {{.Class}}" x="{{.X}}" y="{{$row.Y}}" width="{{.W}}" height="{{$row.H}}" data-row="{{$row.Label}}" data-label="{{.Label}}" data-count="{{.Count}}"><title>{{$row.Label}}, {{.Label}}: {{.Count}} · {{.Share}}</title></rect>
+{{end}}<text class="chart-value" x="{{.TextX}}" y="{{.TextY}}">{{.Detail}}</text>
+{{end}}</g>
+{{end}}</svg>
+</div>
+<ul class="legend">{{range .Legend}}<li><span class="swatch {{.Class}}"></span>{{.Label}}</li>{{end}}</ul>
+{{end}}{{end}}
+
+{{define "chart_hist"}}
+<figure class="hist">
+<figcaption>{{.Title}} <span class="hist-n">N={{.Total}}</span></figcaption>
+<div class="chart-wrap">
+<svg class="chart chart-hist" viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="{{.Title}} histogram. The bins are in Data as text.">
+<line class="axis" x1="{{.PlotX}}" y1="{{.BaseY}}" x2="{{.PlotX}}" y2="{{.PlotY}}"></line>
+<line class="axis" x1="{{.PlotX}}" y1="{{.BaseY}}" x2="{{.PlotRight}}" y2="{{.BaseY}}"></line>
+{{if not .Empty}}<text class="tick" x="{{.MaxX}}" y="{{.MaxY}}" text-anchor="end">{{.MaxCount}}</text>{{end}}
+{{range .Bins}}<rect class="bar c1" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" data-label="{{.Label}}" data-count="{{.Count}}"><title>{{.Label}}: {{.Count}} · {{.Share}}</title></rect>
+{{if .AxisLabel}}<text class="tick" x="{{.LabelX}}" y="{{$.LabelY}}">{{.AxisLabel}}</text>
+{{end}}{{end}}{{range .Markers}}<line class="marker {{.Class}}" x1="{{.X}}" y1="{{.Top}}" x2="{{.X}}" y2="{{.Bottom}}"></line>
+<text class="marker-label {{.Class}}" x="{{.LabelX}}" y="{{.Top}}" text-anchor="{{.Anchor}}" data-marker="{{.Value}}">{{.Label}}</text>
+{{end}}</svg>
+</div>
+{{if .Empty}}<p class="subtext">No observations yet.</p>{{end}}
+</figure>
+{{end}}
+
+{{define "datatable"}}{{with .}}
+<div class="table-wrap"><table class="stats-table">
+{{if .Caption}}<caption>{{.Caption}}</caption>{{end}}
+<thead><tr>{{range $i, $h := .Head}}<th scope="col"{{if $i}} class="num"{{end}}>{{$h}}</th>{{end}}</tr></thead>
+<tbody>{{range .Rows}}<tr>{{range $i, $c := .}}{{if $i}}<td class="num">{{$c}}</td>{{else}}<th scope="row">{{$c}}</th>{{end}}{{end}}</tr>
+{{end}}</tbody>
+</table></div>
+{{with .Note}}<p class="subtext">{{.}}</p>{{end}}
+{{end}}{{end}}
+
+{{define "datatext"}}{{if .}}
+<details class="datatext"><summary>Data as text</summary><pre tabindex="0">{{.}}</pre></details>
+{{end}}{{end}}
+
+{{define "stats_figure"}}
+<section class="card figure" id="{{.ID}}">
+<h2>{{.Title}}</h2>
+{{with .Note}}<p class="subtext">{{.}}</p>{{end}}
+{{with .Bars}}{{template "chart_bars" .}}{{end}}
+{{with .Stacked}}{{template "chart_stacked" .}}{{end}}
+{{if .Hists}}<div class="hists{{if .Grid}} hists-grid{{end}}">{{range .Hists}}{{template "chart_hist" .}}{{end}}</div>{{end}}
+{{template "datatable" .Table}}
+{{range .Caveats}}<p class="subtext">{{.}}</p>{{end}}
+{{template "datatext" .Text}}
+</section>
+{{end}}
+
+{{define "stats_tabs"}}<nav class="stats-tabs" aria-label="Statistics views"><ul>{{range .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul></nav>{{end}}
+
+{{define "stats_subtabs"}}<nav class="stats-tabs stats-subtabs" aria-label="Variants of this view"><ul>{{range .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul></nav>{{end}}
+
+{{define "stats_scope"}}
+<form class="card scopebar" method="get" action="{{.Action}}">
+{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">
+{{end}}<label>Chat <select name="chat">{{range .Chats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label>Profile <select name="profile">{{range .Profiles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label>Decision model <select name="model">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<button type="submit" class="button-primary">Apply</button>{{if .Narrowed}} <a href="{{.ClearHref}}">Clear selection</a>{{end}}
+<p class="subtext">Showing: {{.Label}}. Observation period since {{.PeriodStart}}; resets so far: {{.Resets}}.</p>
+</form>
+{{end}}

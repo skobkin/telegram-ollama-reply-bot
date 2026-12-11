@@ -12,7 +12,11 @@ import (
 	"telegram-ollama-reply-bot/internal/web/ui"
 )
 
-const layoutFile = "layout.html"
+const (
+	layoutFile = "layout.html"
+	// partialPrefix marks a template file of shared partials.
+	partialPrefix = "partials_"
+)
 
 // partialFiles are template files that only hold shared {{define}} blocks:
 // they are parsed into every page's set and are not pages themselves.
@@ -119,20 +123,27 @@ func newRenderer(fsys fs.FS, assets *ui.Assets) (*renderer, error) {
 
 	r := &renderer{pages: map[string]*template.Template{}}
 
+	// Shared partials (fields.html and every partials_*.html) are parsed into
+	// every page's set and are not pages themselves.
+	isPartial := func(name string) bool {
+		return slices.Contains(partialFiles, name) || strings.HasPrefix(name, partialPrefix)
+	}
+
+	partials := []string{}
+
+	for _, e := range entries {
+		if name := e.Name(); !e.IsDir() && strings.HasSuffix(name, ".html") && isPartial(name) {
+			partials = append(partials, name)
+		}
+	}
+
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || name == layoutFile || !strings.HasSuffix(name, ".html") || slices.Contains(partialFiles, name) {
+		if e.IsDir() || name == layoutFile || !strings.HasSuffix(name, ".html") || isPartial(name) {
 			continue
 		}
 
-		files := []string{layoutFile}
-
-		for _, partial := range partialFiles {
-			if _, err := fs.Stat(fsys, partial); err == nil {
-				files = append(files, partial)
-			}
-		}
-
+		files := append([]string{layoutFile}, partials...)
 		files = append(files, name)
 
 		t, err := template.New(name).Funcs(funcs).ParseFS(fsys, files...)

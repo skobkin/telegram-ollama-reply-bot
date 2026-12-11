@@ -1,0 +1,126 @@
+// Package stats builds the view models of the web admin's statistics pages
+// from statistics snapshots: tables, charts as plain geometry (the templates
+// draw them as inline SVG), and the "Data as text" block that carries the
+// same numbers as aligned plain text. It never touches chat content, and it
+// does not depend on the Telegram front-ends.
+package stats
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// dash is shown wherever a value does not exist: a rate without a
+// denominator, a percentile of an empty histogram, a section the filters
+// omit. It is never replaced by 0 or 0%.
+const dash = "—"
+
+// ratio renders "n of d" as a percentage with both numbers, "42.0% (21/50)".
+// A zero denominator has no rate: it renders "—", never 0% or NaN.
+func ratio(n, d uint64) string {
+	if d == 0 {
+		return dash
+	}
+
+	return fmt.Sprintf("%.1f%% (%d/%d)", float64(n)/float64(d)*100, n, d)
+}
+
+// num renders a counter as a plain decimal.
+func num(n uint64) string { return strconv.FormatUint(n, 10) }
+
+// humanMs renders a millisecond value compactly ("250ms", "2.5s").
+func humanMs(ms float64) string {
+	if ms >= 1000 {
+		return strconv.FormatFloat(ms/1000, 'f', -1, 64) + "s"
+	}
+
+	return strconv.FormatFloat(ms, 'f', -1, 64) + "ms"
+}
+
+// Table is a rendered table. The first column is a label, every other
+// column a number or rate; the HTML table and the Data-as-text block are
+// both produced from the same cells, so they cannot drift apart.
+type Table struct {
+	Caption string
+	Head    []string
+	Rows    [][]string
+	// Note is printed under the table (not part of the text block).
+	Note string
+}
+
+// Text renders the table as aligned plain text for pasting into a note or
+// to an agent: the caption, a header line and one line per row, the label
+// column left-aligned and the others right-aligned.
+func (t Table) Text() string {
+	cols := len(t.Head)
+	for _, r := range t.Rows {
+		cols = max(cols, len(r))
+	}
+
+	widths := make([]int, cols)
+
+	measure := func(cells []string) {
+		for i, c := range cells {
+			widths[i] = max(widths[i], utf8.RuneCountInString(c))
+		}
+	}
+
+	measure(t.Head)
+
+	for _, r := range t.Rows {
+		measure(r)
+	}
+
+	var b strings.Builder
+
+	if t.Caption != "" {
+		b.WriteString(t.Caption)
+		b.WriteByte('\n')
+	}
+
+	line := func(cells []string) {
+		var l strings.Builder
+
+		for i := range cols {
+			cell := ""
+			if i < len(cells) {
+				cell = cells[i]
+			}
+
+			pad := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell))
+			if i > 0 {
+				l.WriteString("  ")
+				l.WriteString(pad)
+				l.WriteString(cell)
+
+				continue
+			}
+
+			l.WriteString(cell)
+			l.WriteString(pad)
+		}
+
+		b.WriteString(strings.TrimRight(l.String(), " "))
+		b.WriteByte('\n')
+	}
+
+	line(t.Head)
+
+	for _, r := range t.Rows {
+		line(r)
+	}
+
+	return b.String()
+}
+
+// JoinText joins the text of several tables, separated by a blank line.
+func JoinText(tables ...Table) string {
+	parts := make([]string, 0, len(tables))
+	for _, t := range tables {
+		parts = append(parts, strings.TrimRight(t.Text(), "\n"))
+	}
+
+	return strings.Join(parts, "\n\n") + "\n"
+}
