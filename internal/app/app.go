@@ -289,6 +289,7 @@ func Run(ctx context.Context) (runErr error) {
 	}
 	logger := logManager.Logger("app")
 	logger.Info("starting app", "app", buildinfo.AppName, "version", buildinfo.Version)
+	warnIfRoot(logger, os.Geteuid)
 
 	if cfg.Sentry.DSN != "" {
 		logger.Debug("initializing sentry")
@@ -336,8 +337,7 @@ func Run(ctx context.Context) (runErr error) {
 	persistentStore, err := psqlite.Open(ctx, cfg.Persistence.StorePath, logManager.Logger("persistence/sqlite"),
 		psqlite.WithMigrationEnviron(os.Environ()))
 	if err != nil {
-		logger.Error("failed to initialize persistent store", "error", err)
-		sentry.CaptureException(err)
+		reportStoreOpenFailure(logger, err)
 
 		return err
 	}

@@ -706,6 +706,10 @@ docker run \
   skobkin/telegram-llm-bot
 ```
 
+The image runs as the non-root user `10001:10001`, which owns `/data`, so a fresh named volume works as is. A volume or
+bind mount created by an older (root) image must be handed over (`chown -R 10001:10001`); otherwise the bot stops at boot
+with an error naming the fix. Setting `user: "0:0"` keeps running as root, with a startup warning. See `UPGRADE.md`.
+
 The conversational LLM uses only the OpenAI-compatible API. For Ollama deployments, use Ollama's `/v1` OpenAI-compatible endpoint rather than the native Ollama API.
 
 After the first start, open the admin menu from a DM (`/admin`) and select the generation model in 🌍 Global settings

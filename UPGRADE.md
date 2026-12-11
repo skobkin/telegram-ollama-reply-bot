@@ -95,6 +95,18 @@ steps (statistics flush, store close, Sentry flush) instead of waiting until Doc
 needed. Docker's default 10 s stop grace period can still cut those later steps short in the worst case; set
 `stop_grace_period: 30s` on the bot service to give them time.
 
+### The image runs as a non-root user (#236)
+
+**Breaking for existing volumes.** The image now runs the bot as uid/gid `10001` instead of root. A new named volume mounted at `/data` gets the right
+owner automatically. An existing named volume or bind mount created by an older image is owned by root, so after the
+upgrade the bot stops at boot with `persistent store is not writable`, naming the path, the uid and the fix. Either:
+
+- hand the data to the new user. Named volume (stop the bot first):
+  `docker run --rm -v <volume>:/data alpine chown -R 10001:10001 /data`; bind mount:
+  `sudo chown -R 10001:10001 <dir>`. Remove any `user:` override from the Compose file afterwards; or
+- keep running as root with `user: "0:0"` in Compose. This works as before, but the bot logs a warning at every start
+  recommending the migration above.
+
 ## 0.34.0 — changes since 0.33.3
 
 ### Triggers, reminders and privacy mode

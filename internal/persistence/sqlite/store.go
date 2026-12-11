@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 
 	"telegram-ollama-reply-bot/internal/persistence/sqlite/migrations"
 
@@ -45,8 +43,8 @@ func Open(ctx context.Context, path string, logger *slog.Logger, opts ...OpenOpt
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, fmt.Errorf("create persistent store directory: %w", err)
+	if err := ensureWritable(path); err != nil {
+		return nil, err
 	}
 
 	db, err := sql.Open("sqlite", path)
