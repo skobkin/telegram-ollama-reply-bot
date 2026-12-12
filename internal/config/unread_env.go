@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -77,7 +78,13 @@ func envTreeOf(typ reflect.Type) *envNode {
 		node := &envNode{children: make(map[string]*envNode)}
 		for i := range typ.NumField() {
 			field := typ.Field(i)
-			tag, _, _ := strings.Cut(field.Tag.Get("koanf"), ",")
+			tag, options, _ := strings.Cut(field.Tag.Get("koanf"), ",")
+			if tag == "" && field.Anonymous && options == "squash" {
+				// A squashed embedded struct reads its fields at this level.
+				maps.Copy(node.children, envTreeOf(field.Type).children)
+
+				continue
+			}
 			if tag == "" || tag == "-" || !field.IsExported() {
 				continue
 			}

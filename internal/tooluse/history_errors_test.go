@@ -141,6 +141,37 @@ func TestHistoryStoreErrorRetryability(t *testing.T) {
 	}
 }
 
+// invalidSearch refuses every search, as the remote backend refuses an
+// over-long keyword.
+type invalidSearch struct {
+	state.ConversationStore
+}
+
+func (invalidSearch) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) (state.SearchResult, error) {
+	return state.SearchResult{}, fmt.Errorf("historyd: %w", state.ErrInvalid)
+}
+
+// A request the history store refuses is the model's to correct.
+func TestRefusedHistorySearchIsInvalidArguments(t *testing.T) {
+	t.Parallel()
+
+	history := invalidSearch{ConversationStore: memory.New(memory.Config{}, testLogger()).Conversations()}
+	runtime := New(&stubLLM{}, history, &stubExtractor{}, nil, &stubActionSender{}, nil, testLogger(), Config{})
+
+	wire := wireTextFor(t, runtime, ChatRequest{Scope: state.ConversationScope{ChatID: 7}},
+		llm.ToolCall{ID: "c", Name: "search_history", Arguments: json.RawMessage(`{"keywords":["lunch"]}`)})
+
+	var decoded struct {
+		Error *ToolError `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(wire), &decoded); err != nil || decoded.Error == nil {
+		t.Fatalf("result = %s, %v; want an error", wire, err)
+	}
+	if got := decoded.Error; got.Code != "invalid_arguments" || got.Class != ErrorArguments || !got.Retryable || got.RecoveryHint == "" {
+		t.Fatalf("tool error = %+v, want retryable invalid_arguments with a hint", got)
+	}
+}
+
 // A done context is not a storage failure: it keeps its own classification.
 func TestCanceledHistoryReadIsNotHistoryUnavailable(t *testing.T) {
 	t.Parallel()

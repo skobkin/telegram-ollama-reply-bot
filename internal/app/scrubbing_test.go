@@ -1241,6 +1241,37 @@ func TestBootstrapEnvSecretsRegistersMCPEndpointAndHeaderForms(t *testing.T) {
 	}
 }
 
+// The remote history backend credentials register in both registries. The
+// loader rejects a URL with userinfo, but the bootstrap registry covers the
+// boot error path of exactly that case.
+func TestNewSecretScrubberRegistersStateRemoteSecrets(t *testing.T) {
+	t.Parallel()
+
+	cfg := scrubTestConfig()
+	cfg.State.Remote.AuthToken = "STATETOKENFIXTURE"
+	cfg.State.Remote.URL = "https://ops:STATEURLPASSFIXTURE@historyd.internal" //nolint:gosec // fake fixture, not a credential
+
+	got := newSecretScrubber(cfg).Scrub("token STATETOKENFIXTURE password STATEURLPASSFIXTURE")
+
+	const want = "token [REDACTED:state-remote-token] password [REDACTED:state-remote-url-password]"
+	if got != want {
+		t.Fatalf("Scrub = %q, want %q", got, want)
+	}
+}
+
+// Not parallel: t.Setenv.
+func TestBootstrapEnvSecretsRegistersStateRemoteSecrets(t *testing.T) {
+	t.Setenv("STATE__REMOTE__AUTH_TOKEN", "BOOTSTATETOKEN")
+	t.Setenv("STATE__REMOTE__URL", "https://ops:BOOTSTATEURLPASS@historyd.internal") //nolint:gosec // fake fixture, not a credential
+
+	got := secretscrub.New(bootstrapEnvSecrets()).Scrub("token BOOTSTATETOKEN password BOOTSTATEURLPASS")
+
+	const want = "token [REDACTED:state-remote-token] password [REDACTED:state-remote-url-password]"
+	if got != want {
+		t.Fatalf("Scrub = %q, want %q", got, want)
+	}
+}
+
 // TestRunStartupFailureScrubbed asserts the actual startup-failure output
 // path: a credential mispasted into a numeric variable fails the boot before
 // the registry exists, and the error main prints carries neither the

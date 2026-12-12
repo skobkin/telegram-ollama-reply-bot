@@ -184,6 +184,13 @@ func (b *Bot) chatHistory(ctx *th.Context, update t.Update) error {
 	msgData := b.tgUserMessageToMessageData(b.handlerContext(ctx), *message, false)
 	ctx = ctx.WithValue(requestContextMessageDataKey, msgData)
 
+	// The turn's epoch pin starts at the ingress append, so the turn fails
+	// closed when the history backend restarts after the message was
+	// recorded (docs/specs/history_service_integration.md §3). It is placed
+	// after the conversion: the quoted-message read there must not bind it.
+	pinned, _ := state.WithEpochPin(b.handlerContext(ctx))
+	ctx = ctx.WithContext(pinned)
+
 	// Save to history. A failed save does not stop the update: handlers still
 	// get the message from the request context.
 	result, err := b.saveChatMessageToHistory(b.handlerContext(ctx), msgData)

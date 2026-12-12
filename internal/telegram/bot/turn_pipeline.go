@@ -86,8 +86,9 @@ const (
 	turnFailureGeneration
 	turnFailureDelivery
 	// turnFailureHistory marks a turn that could not read the conversation
-	// history. The turn fails closed: it produced no model call and shows
-	// nothing to the chat.
+	// history, or whose history backend restarted under it. The turn fails
+	// closed and shows nothing to the chat; the model and tools may have run
+	// before that, and side effects already applied stay.
 	turnFailureHistory
 )
 
@@ -172,6 +173,11 @@ func effectsFromCalls(records []tooluse.ToolCallRecord, textConfirmed bool) turn
 // statistics; explicit callers may ignore it.
 func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMessageData state.Message, resolved adminconfig.ResolvedChatConfig, opts turnOptions) turnEffects {
 	chatID := tu.ID(message.Chat.ID)
+
+	// The turn's epoch pin: the one set at ingress, or a new one. Every
+	// history read of the turn checks it, and it fails when the history
+	// backend restarted under the turn (docs/specs/history_service_integration.md §3).
+	ctx, pin := state.WithEpochPin(ctx)
 
 	// The preview starts before preprocessing so the neutral indicator
 	// covers the entire run, history summarization included. It returns nil
@@ -313,17 +319,38 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		b.recordToolTurn(toolEpoch, message.Chat.ID, opts.trigger, resolved.ChatModel, advertisedTools, toolCalls, err)
 	}
 
+	// A history backend that restarted under the turn is treated as
+	// unreadable history, ahead of any generation error: what the turn read
+	// may come from two histories. Side effects already applied stay.
+	var generationErr error
+	if pinErr := pin.Err(); pinErr != nil {
+		// A generation error the restart overrides is still worth a log field.
+		if !historyFailed && !errors.Is(err, pinErr) {
+			generationErr = err
+		}
+		historyFailed, err = true, pinErr
+	}
+
 	if historyFailed {
 		// Fail closed: with unreadable history any answer would be built on
 		// partial context. The preview is removed and nothing is sent — no
 		// error notice, for explicit and proactive turns alike. The log
-		// carries the error class and identifiers only.
+		// carries error classes and identifiers only: a generation error is
+		// as content-free here as in the failure logs below (silent turns
+		// sanitize it at the source).
 		run.Fail()
-		logger.Error("cannot read history for turn",
-			"chat_id", message.Chat.ID, "topic_id", message.MessageThreadID, "error", err)
+		fields := []any{"chat_id", message.Chat.ID, "topic_id", message.MessageThreadID, "error", err}
+		if generationErr != nil {
+			fields = append(fields, "generation_error", generationErr)
+		}
+		logger.Error("cannot read history for turn", fields...)
 		errreport.Capture(err)
 
-		return turnEffects{Failure: turnFailureHistory}
+		// Tools that ran before the restart did apply their side effects.
+		effects := effectsFromCalls(toolCalls, false)
+		effects.Failure = turnFailureHistory
+
+		return effects
 	}
 
 	if err != nil {

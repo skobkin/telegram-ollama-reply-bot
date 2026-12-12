@@ -77,6 +77,10 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 		// A restarted or incompatible store fails the turn closed: neither a
 		// retry nor an answer without the history can be trusted.
 		return NewToolError("history_unavailable", ErrorUnavailable, "The conversation history changed or is incompatible.", false, "Stop; do not answer from history in this turn.")
+	case errors.Is(err, state.ErrInvalid):
+		// The store refused the request itself, as the remote backend does
+		// with an over-long search keyword or a result too large to send.
+		return NewToolError("invalid_arguments", ErrorArguments, "The conversation history refused the request as invalid or too large.", true, "Shorten the arguments or ask for fewer messages.")
 	case errors.Is(err, errDecisionInvalidArguments):
 		return NewToolError("invalid_arguments", ErrorArguments, err.Error(), true, "Correct the decision arguments and try again.")
 	case errors.Is(err, errDecisionRequestTooLarge):

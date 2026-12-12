@@ -185,8 +185,9 @@ func execFailureOf(failure turnFailure) statistics.ExecFailure {
 	case turnFailureCancelled:
 		return statistics.ExecFailureCancelled
 	case turnFailureGeneration, turnFailureHistory:
-		// A turn that could not read its history failed before generation
-		// started; the ledger has no storage class, so it counts here.
+		// A turn that could not read its history, or whose history backend
+		// restarted under it, has no storage class in the ledger, so it
+		// counts here, whether or not generation had started.
 		return statistics.ExecFailureGeneration
 	case turnFailureDelivery:
 		return statistics.ExecFailureDelivery

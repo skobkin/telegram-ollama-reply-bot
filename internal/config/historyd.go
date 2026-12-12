@@ -11,15 +11,15 @@ import (
 )
 
 // MinTokenLength is the minimum length, in bytes, of the historyd bearer
-// token (HISTORYD__AUTH_TOKEN).
+// token (HISTORYD__AUTH_TOKEN, and STATE__REMOTE__AUTH_TOKEN in the bot).
 const MinTokenLength = 32
 
 // HistorydConfig is the configuration of the historyd daemon. It is loaded by
-// LoadHistoryd from HISTORYD__*, STATE__* and LOG__* only; the daemon needs
-// no Telegram or LLM settings.
+// LoadHistoryd from HISTORYD__*, the STATE__* limits and LOG__* only; the
+// daemon needs no Telegram or LLM settings.
 type HistorydConfig struct {
 	Historyd HistorydSection `koanf:"historyd"`
-	State    StateConfig     `koanf:"state"`
+	State    StateLimits     `koanf:"state"`
 	Log      LoggingConfig   `koanf:"log"`
 }
 
@@ -150,16 +150,22 @@ func validateHistorydListenAddr(addr string) error {
 // MinTokenLength bytes, each visible ASCII (0x21-0x7E), so no spaces. The
 // error names HISTORYD__AUTH_TOKEN and never contains the token.
 func ValidateAuthToken(token string) error {
+	return validateAuthToken("HISTORYD__AUTH_TOKEN", token)
+}
+
+// validateAuthToken is ValidateAuthToken for the variable the token was read
+// from.
+func validateAuthToken(envName, token string) error {
 	if token == "" {
-		return errors.New("HISTORYD__AUTH_TOKEN is required")
+		return fmt.Errorf("%s is required", envName)
 	}
 	for i := range len(token) {
 		if token[i] < 0x21 || token[i] > 0x7e {
-			return errors.New("HISTORYD__AUTH_TOKEN must contain only visible ASCII characters, without spaces")
+			return fmt.Errorf("%s must contain only visible ASCII characters, without spaces", envName)
 		}
 	}
 	if len(token) < MinTokenLength {
-		return fmt.Errorf("HISTORYD__AUTH_TOKEN must be at least %d characters long", MinTokenLength)
+		return fmt.Errorf("%s must be at least %d characters long", envName, MinTokenLength)
 	}
 
 	return nil

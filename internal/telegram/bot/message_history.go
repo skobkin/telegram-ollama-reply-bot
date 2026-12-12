@@ -29,8 +29,9 @@ func scopeFromMessage(message t.Message) state.ConversationScope {
 // and the reaction replay). The turn context may be canceled by then, so a
 // delivered message must not vanish from history. It must be created before
 // the first store call of that work.
-func confirmedSendContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), tooluse.ConfirmedSendRecordTimeout)
+func (b *Bot) confirmedSendContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx),
+		state.RecordBudget(b.history, tooluse.ConfirmedSendRecordTimeout))
 }
 
 func (b *Bot) saveChatMessageToHistory(ctx context.Context, msg state.Message) (state.AppendResult, error) {
@@ -41,7 +42,7 @@ func (b *Bot) saveChatMessageToHistory(ctx context.Context, msg state.Message) (
 }
 
 func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text string, messageID int) {
-	ctx, cancel := confirmedSendContext(ctx)
+	ctx, cancel := b.confirmedSendContext(ctx)
 	defer cancel()
 
 	scope := scopeFromMessage(replyTo)
@@ -71,7 +72,7 @@ func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text
 // work runs on a bounded context detached from ctx's cancellation, and a store
 // failure is logged, not returned: the send already happened.
 func (b *Bot) RecordBotMessage(ctx context.Context, scope state.ConversationScope, msg state.Message) {
-	ctx, cancel := confirmedSendContext(ctx)
+	ctx, cancel := b.confirmedSendContext(ctx)
 	defer cancel()
 
 	b.recordBotMessage(ctx, scope, msg)

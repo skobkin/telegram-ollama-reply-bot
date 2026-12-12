@@ -26,7 +26,7 @@ const runTestToken = `run-test-token"with\escapes-0123456789abcdef`
 func testRunConfig() *config.HistorydConfig {
 	return &config.HistorydConfig{
 		Historyd: config.HistorydSection{ListenAddr: "127.0.0.1:0", AuthToken: runTestToken},
-		State: config.StateConfig{
+		State: config.StateLimits{
 			MaxBytes:           8 << 20,
 			HistoryMaxBytes:    4 << 20,
 			HistoryStreamsMax:  16,

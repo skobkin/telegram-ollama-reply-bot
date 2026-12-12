@@ -120,3 +120,25 @@ that decodes past 4 MiB; the send limit behind the response check). For the size
 error is not guaranteed content-free: Connect's JSON codec (protojson) can quote the offending
 token of a JSON request. The bot's client sends binary protobuf only, so it never receives such an
 error; no historyd handler echoes request fields.
+
+### Client-side mapping
+
+The bot's client turns an error into a storage sentinel with constant text; the server's message is
+dropped. The error of `Hello` also names the Connect code and, on a transport failure, the cause, so
+that the operator can tell why the bot cannot start.
+
+| Received | Sentinel |
+|---|---|
+| `STALE` | `ErrStale` |
+| `NOT_FOUND` | `ErrNotFound` |
+| `INVALID`, `REQUEST_TOO_LARGE`, `RESPONSE_TOO_LARGE` | `ErrInvalid` |
+| `UNAVAILABLE`, `INTERNAL`, an unknown reason | `ErrUnavailable` |
+| `UNAUTHENTICATED`, `PROTOCOL_MISMATCH` | `ErrIncompatible` |
+| `EPOCH_CHANGED` | `ErrEpochChanged` |
+| No detail: `Unauthenticated` | `ErrIncompatible` |
+| No detail: `ResourceExhausted`, or `InvalidArgument` sent by the server | `ErrInvalid` |
+| No detail: anything else (a proxy answering for a stopped daemon, a transport failure) | `ErrUnavailable` |
+| `DeadlineExceeded` / `Canceled` | The context error if the caller caused it, else `ErrUnavailable` |
+
+A `Hello` answered with another protocol version, and an unknown status value in a response, are
+`ErrIncompatible` too.

@@ -227,15 +227,6 @@ type MCPServerConfig struct {
 	Optional         bool              `koanf:"optional"`
 }
 
-// StateConfig contains limits for the in-memory state store.
-type StateConfig struct {
-	MaxBytes           int64         `koanf:"max_bytes"`
-	HistoryMaxBytes    int64         `koanf:"history_max_bytes"`
-	HistoryStreamsMax  int           `koanf:"history_streams_max"`
-	ImageCacheMaxBytes int64         `koanf:"image_cache_max_bytes"`
-	ImageCacheTTL      time.Duration `koanf:"image_cache_ttl"`
-}
-
 // BackendConfig contains configuration for all supported LLM backends.
 type BackendConfig struct {
 	OpenAICompat OpenAICompatBackendConfig `koanf:"openai_compat"`
@@ -543,6 +534,10 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 
+	if err := cfg.resolveState(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
 	return &cfg, nil
 }
 
@@ -607,14 +602,16 @@ func applyDefaults(k *koanf.Koanf) error {
 		"llm.image_recognition.max_image_bytes":      int64(10 << 20),
 		"llm.image_recognition.minimax_vlm.base_url": DefaultMiniMaxVLMBaseURL,
 		"llm.image_recognition.minimax_vlm.timeout":  "60s",
-		"state.max_bytes":                            int64(256 << 20),
-		"state.history_max_bytes":                    int64(160 << 20),
-		"state.history_streams_max":                  1024,
-		"state.image_cache_max_bytes":                int64(64 << 20),
-		"state.image_cache_ttl":                      "24h",
-		"persistent.store_path":                      "/data/db.sqlite",
-		"systemone.max_response_bytes":               int64(4 << 20),
-		"image_generation.max_image_bytes":           int64(10_000_000),
+		"state.backend":                    StateBackendMemory,
+		"state.remote.timeout":             "5s",
+		"state.max_bytes":                  int64(256 << 20),
+		"state.history_max_bytes":          int64(160 << 20),
+		"state.history_streams_max":        1024,
+		"state.image_cache_max_bytes":      int64(64 << 20),
+		"state.image_cache_ttl":            "24h",
+		"persistent.store_path":            "/data/db.sqlite",
+		"systemone.max_response_bytes":     int64(4 << 20),
+		"image_generation.max_image_bytes": int64(10_000_000),
 	}
 	for key, value := range defaults {
 		if err := k.Set(key, value); err != nil {

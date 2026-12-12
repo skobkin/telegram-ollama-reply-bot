@@ -90,7 +90,7 @@ func TestLoadHistorydOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadHistoryd: %v", err)
 	}
-	want := StateConfig{
+	want := StateLimits{
 		MaxBytes:           1000000,
 		HistoryMaxBytes:    800000,
 		HistoryStreamsMax:  77,
@@ -105,6 +105,25 @@ func TestLoadHistorydOverrides(t *testing.T) {
 	}
 	if cfg.Log.Level != "debug" {
 		t.Errorf("Log.Level = %q, want debug", cfg.Log.Level)
+	}
+}
+
+// TestLoadHistorydIgnoresBackendVariables: the daemon is the remote backend,
+// so it reads the STATE__* limits only.
+func TestLoadHistorydIgnoresBackendVariables(t *testing.T) {
+	setHistorydEnv(t, map[string]string{
+		"STATE__BACKEND":         "bogus",
+		"STATE__REMOTE__URL":     "x",
+		"STATE__REMOTE__TIMEOUT": "not-a-duration",
+		"STATE__MAX_BYTES":       "1000000",
+	})
+
+	cfg, err := LoadHistoryd()
+	if err != nil {
+		t.Fatalf("LoadHistoryd: %v", err)
+	}
+	if cfg.State.MaxBytes != 1000000 {
+		t.Errorf("State.MaxBytes = %d, want 1000000", cfg.State.MaxBytes)
 	}
 }
 

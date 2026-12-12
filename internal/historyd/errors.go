@@ -136,9 +136,15 @@ var reasonErrors = map[string]error{
 // DeadlineExceeded or Canceled (or a plain context error) becomes
 // context.DeadlineExceeded or context.Canceled, an ErrorDetail reason becomes
 // its state sentinel (UNAUTHENTICATED is ErrIncompatible, the size reasons are
-// ErrInvalid, INTERNAL is ErrUnavailable), a detail-less Unauthenticated is
-// ErrIncompatible, and everything else is ErrUnavailable. It returns nil for a
-// nil error.
+// ErrInvalid, INTERNAL is ErrUnavailable). An error without a detail comes
+// from a proxy or the Connect runtime: Unauthenticated is ErrIncompatible,
+// ResourceExhausted (the client's read limit included) and a received
+// InvalidArgument are ErrInvalid, and everything else is ErrUnavailable. That
+// includes an InvalidArgument the client made up itself (a response it cannot
+// decompress or unmarshal is a transport problem, so it stays retryable) and
+// Unimplemented, which a reverse proxy answers (404) while the daemon is down;
+// an older daemon is stopped by the protocol check before it can answer it. It
+// returns nil for a nil error.
 func FromConnectError(err error) error {
 	if err == nil {
 		return nil
@@ -167,11 +173,15 @@ func FromConnectError(err error) error {
 
 		return errRemoteUnavailable
 	}
-	if ce.Code() == connect.CodeUnauthenticated {
+	switch {
+	case ce.Code() == connect.CodeUnauthenticated:
 		return errRemoteUnauthenticated
+	case ce.Code() == connect.CodeResourceExhausted,
+		ce.Code() == connect.CodeInvalidArgument && connect.IsWireError(ce):
+		return errRemoteInvalid
+	default:
+		return errRemoteUnavailable
 	}
-
-	return errRemoteUnavailable
 }
 
 // errorDetailReason returns the reason of the first ErrorDetail in ce.

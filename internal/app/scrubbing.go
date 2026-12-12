@@ -39,6 +39,7 @@ var scalarSecretSpecs = []scalarSecretSpec{
 	{name: "systemone-api-key", envName: "SYSTEMONE__API_KEY", fromCfg: func(cfg *config.Config) string { return cfg.SystemOne.APIKey }},
 	{name: "sentry-dsn", envName: "SENTRY__DSN", fromCfg: func(cfg *config.Config) string { return cfg.Sentry.DSN }},
 	{name: "web-oidc-client-secret", envName: "WEB__OIDC__CLIENT_SECRET", fromCfg: func(cfg *config.Config) string { return cfg.Web.OIDC.ClientSecret }},
+	{name: "state-remote-token", envName: "STATE__REMOTE__AUTH_TOKEN", fromCfg: func(cfg *config.Config) string { return cfg.State.Remote.AuthToken }},
 }
 
 // endpointSecretSpec pairs one credential-bearing endpoint URL with its
@@ -59,6 +60,7 @@ var endpointSecretSpecs = []endpointSecretSpec{
 	{name: "llm-image-minimax-url-password", envName: "LLM__IMAGE_RECOGNITION__MINIMAX_VLM__BASE_URL", fromCfg: func(cfg *config.Config) string { return cfg.LLM.ImageRecognition.MiniMaxVLM.BaseURL }},
 	{name: "image-generation-url-password", envName: "IMAGE_GENERATION__OPENAI_COMPAT__BASE_URL", fromCfg: func(cfg *config.Config) string { return cfg.ImageGeneration.OpenAICompat.BaseURL }},
 	{name: "systemone-endpoint-url-password", envName: "SYSTEMONE__BASE_URL", fromCfg: func(cfg *config.Config) string { return cfg.SystemOne.BaseURL }},
+	{name: "state-remote-url-password", envName: "STATE__REMOTE__URL", fromCfg: func(cfg *config.Config) string { return cfg.State.Remote.URL }},
 }
 
 // newSecretScrubber registers every secret the app is configured with, so a

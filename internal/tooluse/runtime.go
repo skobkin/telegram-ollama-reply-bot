@@ -491,11 +491,20 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		return Result{Usage: usagePointer(totalUsage), ToolCalls: records, AdvertisedTools: sortedNames(advertisedEver)}, err
 	}
 
+	// The epoch pin fails when the history backend restarted under the turn
+	// (docs/specs/history_service_integration.md §3). From then on nothing
+	// further may run on the turn's history: no generation request and no
+	// tool call. Calls already made are kept in the records.
+	pin := state.EpochPinFrom(ctx)
+
 	// Stored values are at least 1 by the setting's range; the floor only
 	// guards a hand-built snapshot, which would otherwise never call the
 	// model at all.
 	maxIterations := max(run.runtime.ToolLoopMaxIterations, 1)
 	for i := 0; i < maxIterations; i++ {
+		if err := pin.Err(); err != nil {
+			return fail(err, execution.ReasonBackend)
+		}
 		r.prepareReactionAvailability(ctx, req, run)
 		definitions := r.resolveDefinitions(req, run)
 		run.advertised = make(map[string]Definition, len(definitions))
@@ -570,6 +579,9 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 
 		for _, call := range resp.Message.ToolCalls {
 			if err := toolContextError(ctx); err != nil {
+				return fail(err, execution.ReasonBackend)
+			}
+			if err := pin.Err(); err != nil {
 				return fail(err, execution.ReasonBackend)
 			}
 			outcome := r.executeToolCall(ctx, emitter, run, req, call)

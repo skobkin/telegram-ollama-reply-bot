@@ -396,7 +396,8 @@ func (r *Runtime) setReaction(ctx context.Context, callCtx CallContext, args jso
 	// successful tool action; the message is never resurrected.
 	// The turn context may already be gone; the confirmed send is recorded
 	// on a bounded context of its own.
-	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), ConfirmedSendRecordTimeout)
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx),
+		state.RecordBudget(r.history, ConfirmedSendRecordTimeout))
 	stored, recordErr := r.history.SetBotReaction(recordCtx, callCtx.Scope, target.messageID, state.Reaction{
 		UserID:   r.config.BotIdentity.UserID,
 		Name:     r.config.BotIdentity.Name,

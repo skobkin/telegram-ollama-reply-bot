@@ -14,6 +14,7 @@ import (
 // ConfirmedSendRecordTimeout bounds the history writes that follow a send
 // Telegram already confirmed. They run detached from the turn context, which
 // may be canceled by then, so the confirmed message is not lost from history.
+// A store with its own operation timeout gets more (state.RecordBudget).
 const ConfirmedSendRecordTimeout = 5 * time.Second
 
 // OutgoingRecorder appends a bot message that Telegram has just confirmed to
@@ -67,7 +68,8 @@ func (r *Runtime) recordSent(ctx context.Context, callCtx CallContext, sent *t.M
 	scope := callCtx.Scope
 	// The turn context may already be gone after Telegram confirmed the send;
 	// the record is written on a bounded context of its own.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ConfirmedSendRecordTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
+		state.RecordBudget(r.history, ConfirmedSendRecordTimeout))
 	defer cancel()
 	if r.recorder != nil {
 		r.recorder.RecordBotMessage(ctx, scope, msg)

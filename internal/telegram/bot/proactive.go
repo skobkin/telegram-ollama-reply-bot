@@ -164,14 +164,18 @@ func (b *Bot) participationEnabled(resolved adminconfig.ResolvedChatConfig) bool
 // accepted tasks discarded before their callback (slot-park or re-check
 // cancellation) surface through the runner's discard hook — the ledger's
 // accepted_then_cancelled class.
-func (b *Bot) evaluateProactiveParticipation(_ context.Context, message t.Message) {
+func (b *Bot) evaluateProactiveParticipation(ctx context.Context, message t.Message) {
 	if b.participation == nil {
 		return
 	}
 
+	// The task outlives the request context, so only the ingress epoch pin is
+	// taken from it: the decision and the turn fail closed when the history
+	// backend restarted since the message was recorded.
+	pinOnly := state.CarryEpochPin(context.Background(), ctx)
 	epoch := b.stats.BeginSubmission(message.Chat.ID)
 	submitted := b.participation.Submit(message.Chat.ID, func(taskCtx context.Context) {
-		b.evaluateParticipation(taskCtx, message, epoch)
+		b.evaluateParticipation(state.CarryEpochPin(taskCtx, pinOnly), message, epoch)
 	}, func() {
 		b.stats.RecordAcceptedCancelled(epoch, message.Chat.ID)
 	})

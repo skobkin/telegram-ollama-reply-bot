@@ -26,7 +26,6 @@ import (
 	psqlite "telegram-ollama-reply-bot/internal/persistence/sqlite"
 	"telegram-ollama-reply-bot/internal/provider"
 	"telegram-ollama-reply-bot/internal/reminders"
-	"telegram-ollama-reply-bot/internal/state/memory"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/statistics/pngreport"
 	"telegram-ollama-reply-bot/internal/stickers"
@@ -570,13 +569,19 @@ func Run(ctx context.Context) (runErr error) {
 	// Providers without an API key are shown as unavailable; with none at
 	// all, the web search settings would be no-ops and are hidden.
 	searchSource := searchWiring(searchRouter, rejectedSearch, &adminDeployment)
-	stores := memory.New(memory.Config{
-		MaxBytes:           cfg.State.MaxBytes,
-		HistoryMaxBytes:    cfg.State.HistoryMaxBytes,
-		HistoryStreamsMax:  cfg.State.HistoryStreamsMax,
-		ImageCacheMaxBytes: cfg.State.ImageCacheMaxBytes,
-		ImageCacheTTL:      cfg.State.ImageCacheTTL,
-	}, logManager.Logger("state/memory"))
+	// Conversation history and the image cache. The remote backend must answer
+	// before polling starts. The deferred close lets the stores outlive the
+	// participation drain and the final flushes.
+	conversations, images, closeStores, err := openStateStores(ctx, cfg, logManager, startupHelloPolicy())
+	if err != nil {
+		// A shutdown signal during the wait is not a failure to report.
+		if !errors.Is(err, context.Canceled) {
+			sentry.CaptureException(err)
+		}
+
+		return err
+	}
+	defer closeStores()
 
 	sanitizer := markdown.NewTgMarkdownV2Sanitizer()
 
@@ -619,7 +624,7 @@ func Run(ctx context.Context) (runErr error) {
 
 	tools := tooluse.New(
 		llmc,
-		stores.Conversations(),
+		conversations,
 		ext,
 		searchSource,
 		eventAPI,
@@ -688,8 +693,8 @@ func Run(ctx context.Context) (runErr error) {
 		visionService,
 		ext,
 		sanitizer,
-		stores.Conversations(),
-		stores.Images(),
+		conversations,
+		images,
 		statsCollector,
 		cfg.Bot,
 		adminService,

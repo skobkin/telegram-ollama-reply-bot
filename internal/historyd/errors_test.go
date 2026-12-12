@@ -168,3 +168,55 @@ func TestReasonErrorsCarryTheirDetail(t *testing.T) {
 		}
 	}
 }
+
+// An error without an ErrorDetail did not come from the daemon's handlers: a
+// proxy, the Connect runtime or an interceptor produced it. A wire error was
+// received in a response; the others the client's own runtime made up.
+func TestFromConnectErrorMapsCodesWithoutDetail(t *testing.T) {
+	cases := []struct {
+		code connect.Code
+		want error
+		wire bool
+	}{
+		{code: connect.CodeInvalidArgument, want: state.ErrInvalid, wire: true},
+		// The client reports a response it cannot decompress or unmarshal as
+		// InvalidArgument: the request was not at fault.
+		{code: connect.CodeInvalidArgument, want: state.ErrUnavailable},
+		// The client's own read limit.
+		{code: connect.CodeResourceExhausted, want: state.ErrInvalid},
+		{code: connect.CodeResourceExhausted, want: state.ErrInvalid, wire: true},
+		{code: connect.CodeUnauthenticated, want: state.ErrIncompatible},
+		// A reverse proxy answers 404 (Unimplemented) while the daemon
+		// container is down: that is not an incompatible daemon.
+		{code: connect.CodeUnimplemented, want: state.ErrUnavailable},
+		{code: connect.CodeInternal, want: state.ErrUnavailable},
+		{code: connect.CodeNotFound, want: state.ErrUnavailable},
+		{code: connect.CodePermissionDenied, want: state.ErrUnavailable},
+		{code: connect.CodeUnknown, want: state.ErrUnavailable},
+		{code: connect.CodeAlreadyExists, want: state.ErrUnavailable},
+		{code: connect.CodeFailedPrecondition, want: state.ErrUnavailable},
+		{code: connect.CodeAborted, want: state.ErrUnavailable},
+		{code: connect.CodeOutOfRange, want: state.ErrUnavailable},
+		{code: connect.CodeUnavailable, want: state.ErrUnavailable},
+		{code: connect.CodeDataLoss, want: state.ErrUnavailable},
+	}
+	sentinels := []error{
+		state.ErrStale, state.ErrInvalid, state.ErrNotFound,
+		state.ErrUnavailable, state.ErrIncompatible, state.ErrEpochChanged,
+	}
+	for _, tc := range cases {
+		newError := connect.NewError
+		if tc.wire {
+			newError = connect.NewWireError
+		}
+		got := FromConnectError(newError(tc.code, errors.New("proxy SECRET-TEXT")))
+		for _, s := range sentinels {
+			if is := errors.Is(got, s); is != errors.Is(tc.want, s) {
+				t.Errorf("%v (wire %t): errors.Is(%v, %v) = %t, want %v", tc.code, tc.wire, got, s, is, tc.want)
+			}
+		}
+		if strings.Contains(got.Error(), "SECRET-TEXT") {
+			t.Errorf("%v (wire %t): result carries the original text: %q", tc.code, tc.wire, got)
+		}
+	}
+}
