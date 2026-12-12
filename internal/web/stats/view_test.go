@@ -65,8 +65,8 @@ func TestTabsForCarriesTheScopeToScopedTabsOnly(t *testing.T) {
 
 	for _, tab := range tabs {
 		switch tab.Key {
-		case "overview", "tools":
-			if tab.Href != "/statistics" && tab.Href != "/statistics/tools" {
+		case "overview", "tools", "llm":
+			if tab.Href != "/statistics" && tab.Href != "/statistics/tools" && tab.Href != "/statistics/llm" {
 				t.Errorf("overview href = %q", tab.Href)
 			}
 		case "scores":

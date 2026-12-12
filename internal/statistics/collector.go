@@ -1,10 +1,12 @@
-// Package statistics holds the bot's aggregate, in-memory statistics: the
-// general request/usage counters and the System One interaction outcomes.
-// The collector is a single concurrency-safe aggregate store. It is
-// RAM-only by design: nothing here is persisted, logged, or exported
-// anywhere except through the explicit presenter functions and the admin
-// export flow. Snapshot first, then render — the Collector itself has no
-// serialization methods.
+// Package statistics holds the bot's aggregate statistics: the general
+// request/usage counters (RAM-only), the System One interaction outcomes, the
+// tool-usage statistics and the LLM request metrics. The interaction, tool
+// and LLM request datasets are persistent aggregates (one whole-row snapshot
+// each, see persistence.go); the general counters are ephemeral. Nothing here
+// holds message content, prompts or model output. The collector is a single
+// concurrency-safe aggregate store, exported only through the explicit
+// presenter functions and the admin export flow. Snapshot first, then render:
+// the Collector itself has no serialization methods.
 package statistics
 
 import (
@@ -52,6 +54,12 @@ type Collector struct {
 	toolPersist persistTracker
 	toolResets  uint64
 	toolCatalog []string
+
+	// The LLM request dataset (#194) is persistent too, with its own reset
+	// generation so that its reset stays independent.
+	llm        llmState
+	llmPersist persistTracker
+	llmResets  uint64
 }
 
 // NewCollector constructs the collector. Both observation periods start at
@@ -72,5 +80,7 @@ func NewCollector(cfg Config) *Collector {
 		interactionPersist:     newPersistTracker(),
 		tool:                   initTool(started),
 		toolPersist:            newPersistTracker(),
+		llm:                    initLLM(started),
+		llmPersist:             newPersistTracker(),
 	}
 }

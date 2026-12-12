@@ -33,6 +33,7 @@ func (s *Server) registerStatsRoutes() {
 		}))
 
 	s.registerToolStatsRoutes()
+	s.registerLLMStatsRoutes()
 
 	s.handle("GET "+statsPath+"/export/interaction.json", s.exportInteraction)
 	s.handle("GET "+statsPath+"/export/general.json", s.exportGeneral)
@@ -63,6 +64,7 @@ func (s *Server) statsOverview(w http.ResponseWriter, r *http.Request) {
 		{Label: "Reset general statistics…", Href: statsPath + "/reset/general"},
 		{Label: "Reset interaction statistics…", Href: statsPath + "/reset/interaction"},
 		{Label: "Reset tool statistics…", Href: statsPath + "/reset/tools"},
+		{Label: "Reset LLM request statistics…", Href: statsPath + "/reset/llm"},
 	}
 
 	s.page(w, r, "stats_view", p)
@@ -177,6 +179,15 @@ var resetDatasets = map[string]resetDataset{
 		done:    "Tool statistics reset — the observation period restarted.",
 		dataset: statistics.ToolDatasetName,
 		apply:   func(c *statistics.Collector) (uint64, bool) { return c.ResetToolUsage(), true },
+	},
+	"llm": {
+		title: "Reset LLM request statistics?",
+		description: "The reset is GLOBAL: the request, outcome, latency and token counters of every kind, origin and model restart, " +
+			"regardless of the kind and origin selected on the page. Requests that are in flight keep running; only those that finish after the reset are counted. " +
+			"General, interaction and tool statistics are not touched. The saved copy in the database is replaced as well. This cannot be undone.",
+		done:    "LLM request statistics reset — the observation period restarted.",
+		dataset: statistics.LLMDatasetName,
+		apply:   func(c *statistics.Collector) (uint64, bool) { return c.ResetLLM(), true },
 	},
 	"general": {
 		title: "Reset general statistics?",

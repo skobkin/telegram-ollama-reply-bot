@@ -25,6 +25,8 @@ type Service struct {
 	resolver ModelResolver
 	logger   *slog.Logger
 	backend  backend
+	// observer receives the request metrics; nil observes nothing.
+	observer RequestObserver
 }
 
 // NewService builds a service. The resolver may be nil when the deployment
@@ -63,7 +65,9 @@ func (s *Service) Generate(ctx context.Context, req Request) (Response, error) {
 		return Response{}, errors.Join(ErrUnsupportedCapability, fmt.Errorf("backend=%s capability=image_input", s.backend.Name()))
 	}
 
+	started := time.Now()
 	resp, err := s.backend.Generate(ctx, req)
+	s.observe(req, started, resp, err)
 	if err != nil {
 		// Image-recognition backend errors are sanitized before they reach
 		// logs or Sentry: raw SDK errors can embed request URLs (which may
@@ -208,6 +212,9 @@ func (s *Service) summarize(ctx context.Context, scope PromptScope, text string,
 		Feature:      FeatureSummarize,
 		Model:        model,
 		SilentErrors: silent,
+		// Summaries are measured as housekeeping with no conversational
+		// trigger, whoever asked for or scheduled them (request metrics).
+		Origin: OriginNone,
 		Messages: []Message{
 			TextMessage(RoleSystem, systemPrompt),
 			TextMessage(RoleUser, text),

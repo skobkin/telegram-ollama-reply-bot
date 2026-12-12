@@ -126,8 +126,9 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/statistics/participation`, `/scores`, `/latency`, `/compare` | Interaction views with the scope bar. `/compare` takes `by=profile\|model\|chat`. |
 | GET | `/statistics/tools` | Tools table. `view=models` compares generation models; `sort` and `dir` sort the table; `chat` narrows to one group. |
 | GET | `/statistics/tools/{name}` | One tool. A name without usage or catalog entry is a 404 that does not echo the name. |
-| GET | `/statistics/export/interaction.json`, `/general.json`, `/tools.json` | JSON downloads from the exporters the Telegram menu uses. |
-| GET | `/statistics/reset/{dataset}` | Confirmation page for `interaction`, `tools` or `general`. |
+| GET | `/statistics/llm` | LLM request metrics (section 9, "LLM"). Filters `kind` (`chat`, `tool_turn`, `summary`, `image`, `router`) and `origin` (`explicit`, `proactive`, `none`); there is no chat selection. |
+| GET | `/statistics/export/interaction.json`, `/general.json`, `/tools.json`, `/llm.json` | JSON downloads from the exporters the Telegram menu uses (the LLM export, `tg-llm-bot/llm-request-statistics`, is web-only and takes the page's `kind` and `origin`). |
+| GET | `/statistics/reset/{dataset}` | Confirmation page for `interaction`, `tools`, `llm` or `general`. |
 | POST | `/statistics/reset/{dataset}` | Runs the reset (global within the dataset, as in the Telegram menu) and reports whether it was saved. |
 | any | everything else | A signed-in admin gets the not-found page; anyone else is redirected to sign-in, so paths cannot be probed anonymously. |
 
@@ -545,7 +546,7 @@ Rules for every view:
   select with its label above it and "Clear selection" when a selection is narrowed; the observation period start (UTC)
   and the number of resets are muted text under it. With JavaScript a change of a select applies the selection;
   without it, the Apply button does.
-- A reset applies to one dataset (general, interaction, tools) and is global within it, whatever the page's selection
+- A reset applies to one dataset (general, interaction, tools, llm) and is global within it, whatever the page's selection
   is, exactly as in the Telegram menu. The reset page says so, and reports whether the reset was saved durably.
 - A selection is taken as one snapshot, so a page and its numbers are one consistent copy. Unknown or malformed query
   values are ignored and the page falls back to "All".
@@ -558,6 +559,7 @@ Rules for every view:
 | Latency | How long does a decision take? | Decision phase, model request and executed turn latency as histograms with p50, p90 and p99 approximated from the fixed-bin histograms. |
 | Compare | Which profile, decision model or chat behaves differently? | The key rates of Participation in one table, one row per profile, model or chat (`by`). Private chats are told apart by an ordinal, never by ID. |
 | Tools | Which tools earn their place in the context? | One table of the registered tools that were advertised or called, with the ones never advertised and never called folded into a `<details>` below it ("N tools never used in this selection"; both parts sorted alike, and Data as text lists every tool): advertised turns, utilization, attempts, succeeded, failed, rejected, recovery, p50, p90 and flags (never advertised, advertised but unused, no longer registered; under a chat selection the first two read "in this selection", because they describe that chat only); a stacked bar of attempts; a by-model view; a detail page with error classes, error codes and the latency histogram. |
+| LLM | How fast and reliable are the model requests? | Requests by kind (chat, tool turn, summary, image, router) as a stacked bar of OK, timed out, canceled and failed with a table of counts and rates, each over the kind's requests so the four outcomes add up; a latency histogram per kind with p50, p90 and p99 approximated from the bins (covering every request, timeouts and failures included, and labelled so); average prompt and completion tokens per kind over the requests that reported usage, with how many did; one table row per kind and model with outcomes, p50, p90 and average tokens. Filter bar: kind and origin. Page notes: load and residency time are not reported by this backend; the MiniMax image recognizer bypasses the LLM service and is not measured; router rows carry the origin of the turn that asked; a response without choices counts as failed. |
 
 Notes:
 
@@ -565,6 +567,10 @@ Notes:
   page also shows p99. A percentile in the open-ended last bin is printed as a lower bound (`≥`).
 - Sorting the tools table is done by the server through `sort` and `dir` links (whitelisted columns), not by script, so
   it works without JavaScript.
+- The LLM dataset (`llm_requests`, `llm_request_metrics.md`) has no chat dimension at all, so its filter bar has no chat select and
+  the page cannot show a chat or a user. Its by-model table merges the origins per kind and model; the roll-up is
+  a web-only view of the snapshot and is not part of the JSON export. Its reset is global within the dataset and
+  acknowledges the reset generation with the persister like the interaction and tools resets.
 - The tool dataset has no profile or decision-model dimension, so the tools views have a chat select only. Model
   attribution is not kept per chat, so the by-model view says it is unavailable under a chat selection.
 - The JSON exports are the downloads the Telegram menu offers, from the same exporters, and carry the same data. That

@@ -9,5 +9,7 @@
 {{end}}
 {{if .Empty}}<div class="empty-state"><p>{{.Empty}}</p></div>{{end}}
 {{range .Figures}}{{template "stats_figure" .}}{{end}}
+{{range .Notes}}<p class="subtext">{{.}}</p>
+{{end}}
 {{with .Links}}<p class="stats-links">{{range .}}<a href="{{.Href}}">{{.Label}}</a> {{end}}</p>{{end}}
 {{end}}{{end}}

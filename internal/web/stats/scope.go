@@ -110,6 +110,9 @@ type ScopeBar struct {
 	Chats    []Choice
 	Profiles []Choice
 	Models   []Choice
+	// Kinds and Origins are the LLM request page's selects.
+	Kinds   []Choice
+	Origins []Choice
 
 	// Label describes the current selection in words.
 	Label string

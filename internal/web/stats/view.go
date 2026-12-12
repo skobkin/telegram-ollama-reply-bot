@@ -188,6 +188,7 @@ func defaultTabs() []Tab {
 		{Key: "latency", Label: "Latency", Href: "/statistics/latency", Scoped: true},
 		{Key: "compare", Label: "Compare", Href: "/statistics/compare", Scoped: true},
 		{Key: "tools", Label: "Tools", Href: "/statistics/tools"},
+		{Key: "llm", Label: "LLM", Href: llmPath},
 	}
 }
 
@@ -229,5 +230,8 @@ type Page struct {
 	// left out.
 	Empty   string
 	Figures []Figure
-	Links   []Link
+	// Notes are what the page does not measure and how to read it, printed
+	// after the figures (also when the selection is empty).
+	Notes []string
+	Links []Link
 }

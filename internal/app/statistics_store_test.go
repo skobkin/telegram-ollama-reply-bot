@@ -26,14 +26,14 @@ func openStatsStore(t *testing.T, path string) *psqlite.Store {
 }
 
 func newStatsPersister(store statistics.SnapshotStore, c *statistics.Collector, report func(error)) *statistics.Persister {
-	return statistics.NewPersister(statistics.PersisterConfig{
+	return newStatisticsPersister(statistics.PersisterConfig{
 		Store:           store,
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Interval:        time.Hour,
 		WriteTimeout:    5 * time.Second,
 		ShutdownTimeout: 5 * time.Second,
 		Report:          report,
-	}, c.InteractionDataset(), c.ToolDataset())
+	}, c)
 }
 
 func recordSampleStatistics(c *statistics.Collector) {
@@ -50,6 +50,10 @@ func recordSampleStatistics(c *statistics.Collector) {
 	open := c.BeginSubmission(100)
 	c.RecordExecutionDispatch(statistics.ExecutionDispatch{Epoch: open, Keys: keys, GenerationModel: "gm", Action: statistics.ActionReact})
 
+	c.ObserveLLM(statistics.LLMObservation{
+		Kind: statistics.LLMKindChat, Origin: statistics.LLMOriginExplicit, Model: "gm", Outcome: statistics.LLMOutcomeOK,
+		Duration: time.Second, PromptTokens: 10, CompletionTokens: 2, HasUsage: true,
+	})
 	c.RecordToolTurn(statistics.ToolTurnObservation{
 		Epoch: c.ToolEpoch(), ChatID: 100, GenerationModel: "gm", Advertised: []string{"search_web", "get_current_time"},
 		Calls: []statistics.ToolCallObservation{
@@ -57,6 +61,18 @@ func recordSampleStatistics(c *statistics.Collector) {
 			{Name: "search_web", Executed: true, Status: "ok", Duration: 200 * time.Millisecond},
 		},
 	})
+}
+
+func llmSnapshotJSON(t *testing.T, c *statistics.Collector) string {
+	t.Helper()
+	snap := c.LLMSnapshot(statistics.LLMFilter{})
+	snap.Persistence, snap.GeneratedAt = statistics.PersistenceInfo{}, time.Time{}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(data)
 }
 
 func snapshotsJSON(t *testing.T, c *statistics.Collector) (interaction, tool string) {
@@ -126,6 +142,15 @@ func TestStatisticsSurviveARestartThroughSQLite(t *testing.T) {
 		t.Fatalf("tool statistics must be restored: %+v", search.Counters)
 	}
 
+	// The LLM request dataset is registered with the persister too.
+	llmSnap := c2.LLMSnapshot(statistics.LLMFilter{})
+	if llmSnap.Totals.Requests != 1 || len(llmSnap.Rows) != 1 || llmSnap.Rows[0].Kind != string(statistics.LLMKindChat) {
+		t.Fatalf("LLM request metrics must be restored: %+v", llmSnap.Totals)
+	}
+	if llmSnapshotJSON(t, c2) != llmSnapshotJSON(t, c1) {
+		t.Fatal("the restored LLM request metrics differ from the persisted ones")
+	}
+
 	// Restart idempotence: flush the reconciled state and restart again.
 	p2.Start(ctx)
 	if err := p2.Stop(); err != nil {
@@ -141,7 +166,7 @@ func TestStatisticsSurviveARestartThroughSQLite(t *testing.T) {
 	}
 	want, wantTools := snapshotsJSON(t, c2)
 	got, gotTools := snapshotsJSON(t, c3)
-	if want != got || wantTools != gotTools {
+	if want != got || wantTools != gotTools || llmSnapshotJSON(t, c2) != llmSnapshotJSON(t, c3) {
 		t.Fatal("a second restart must not change the restored statistics (no double counting)")
 	}
 }

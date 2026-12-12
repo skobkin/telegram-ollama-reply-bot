@@ -528,6 +528,10 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		// construction included — for silent runs, so the loop log and the
 		// returned error are content-free too.
 		request.SilentErrors = req.SilentErrors
+		// The request metrics classify a request by its place in the loop
+		// (first = chat, later = tool turn) and by what started the turn.
+		request.Iteration = i
+		request.Origin = turnOrigin(req.Proactive)
 
 		// Advertisement counts only for a request that is actually submitted.
 		for _, definition := range definitions {
@@ -873,4 +877,13 @@ func buildToolPolicy(definitions []Definition, fetchPolicy adminconfig.URLFetchP
 	}
 
 	return strings.Join(sections, "\n\n")
+}
+
+// turnOrigin maps a turn's mode to the origin of its generation requests.
+func turnOrigin(proactive bool) llm.Origin {
+	if proactive {
+		return llm.OriginProactive
+	}
+
+	return llm.OriginExplicit
 }

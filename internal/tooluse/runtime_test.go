@@ -36,6 +36,7 @@ type stubLLM struct {
 	buildTools      [][]llm.ToolDefinition
 	lastBuildExtras []llm.Message
 	lastGenerateReq llm.Request
+	generateReqs    []llm.Request
 	generateModels  []string
 }
 
@@ -59,6 +60,7 @@ func (s *stubLLM) Generate(_ context.Context, req llm.Request) (llm.Response, er
 		s.generateHook()
 	}
 	s.lastGenerateReq = req
+	s.generateReqs = append(s.generateReqs, req)
 	s.generateModels = append(s.generateModels, req.Model)
 	if len(s.generateErrs) > 0 {
 		err := s.generateErrs[0]

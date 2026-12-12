@@ -162,3 +162,64 @@ func toolWorstCase() toolBound {
 
 	return b
 }
+
+type llmBound struct {
+	rows            int
+	rowCounters     int
+	payloadBytes    int
+	counterBytesRAM int
+}
+
+// llmWorstCase derives the LLM request dataset's worst case from the real
+// constants. The dictionary caps (maxLLMKinds, maxLLMOrigins) bound what a
+// restored payload may carry; the models are bounded by MaxTrackedModels plus
+// the overflow bucket.
+func llmWorstCase() llmBound {
+	models := MaxTrackedModels + 1
+
+	b := llmBound{
+		rows:        maxLLMKinds * maxLLMOrigins * models,
+		rowCounters: llmOutcomeCount + len(latencyEdges) + 1 + 3, // outcomes, latency bins, token sums and usage requests
+	}
+	rowBytes := b.rowCounters*boundCounterBytes + 2*(maxLLMLabelBytes+4) + boundBucketMetaBytes
+	b.payloadBytes = b.rows*rowBytes + models*(maxModelIDBytes+4) + boundSlackBytes
+	b.counterBytesRAM = b.rows * b.rowCounters * 8
+
+	return b
+}
+
+// TestLLMWorstCasePayloadFitsTheWriteLimit saturates the model cap and the
+// overflow bucket across every known kind and origin with maximum-width
+// counters and checks the payload against the derived bound; the strict
+// worst case (kind and origin caps full) is checked against the write limit.
+func TestLLMWorstCasePayloadFitsTheWriteLimit(t *testing.T) {
+	c := newLLMCollector()
+	for _, kind := range LLMKinds() {
+		for _, origin := range LLMOrigins() {
+			for m := 0; m < MaxTrackedModels+2; m++ {
+				c.ObserveLLM(LLMObservation{Kind: kind, Origin: origin, Model: fmt.Sprintf("model-%d-%s", m, strings.Repeat("x", maxModelIDBytes-12)), Outcome: LLMOutcomeOK, Duration: time.Second})
+			}
+		}
+	}
+	full := uint64(math.MaxUint64)
+	for _, r := range c.llm.rows {
+		r.outcomes = [llmOutcomeCount]uint64{full, full, full, full}
+		r.promptTokens, r.completionTokens, r.usageRequests = full, full, full
+		saturateHistogram(&r.latency)
+	}
+
+	known := len(LLMKinds()) * len(LLMOrigins()) * (MaxTrackedModels + 1)
+	if got := len(c.llm.rows); got != known {
+		t.Fatalf("rows = %d, derived %d", got, known)
+	}
+	_, payload := capturePayloadOf(t, c.LLMDataset())
+	bound := llmWorstCase()
+	t.Logf("llm worst case: %d rows (%d with known kinds/origins), payload %.2f MB (known) / bound %.2f MB (caps), counters in RAM %.2f MB",
+		bound.rows, known, float64(len(payload))/(1<<20), float64(bound.payloadBytes)/(1<<20), float64(bound.counterBytesRAM)/(1<<20))
+	if len(payload) > bound.payloadBytes {
+		t.Fatalf("payload %d bytes exceeds the derived bound %d", len(payload), bound.payloadBytes)
+	}
+	if bound.payloadBytes >= MaxSnapshotPayloadBytes {
+		t.Fatalf("derived bound %d does not fit the %d byte write limit", bound.payloadBytes, MaxSnapshotPayloadBytes)
+	}
+}

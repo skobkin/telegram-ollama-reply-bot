@@ -112,6 +112,12 @@ type Request struct {
 	// error text can echo chat content, and nothing user-initiated is
 	// waiting on the details. Ordinary requests keep the raw diagnostics.
 	SilentErrors bool
+	// Iteration is the request's position in the chat tool loop (0 = the
+	// first request of a turn). Origin says what triggered the request.
+	// Both only feed the request metrics; the zero values are the first
+	// request and OriginNone.
+	Iteration int
+	Origin    Origin
 }
 
 type Response struct {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"telegram-ollama-reply-bot/internal/llm"
 	psqlite "telegram-ollama-reply-bot/internal/persistence/sqlite"
 	"telegram-ollama-reply-bot/internal/statistics"
 )
@@ -47,4 +48,20 @@ func (s statisticsSnapshotStore) SaveSnapshot(ctx context.Context, row statistic
 
 func (s statisticsSnapshotStore) QuarantineSnapshot(ctx context.Context, dataset string) error {
 	return s.store.QuarantineStatisticsSnapshot(ctx, dataset)
+}
+
+// newStatisticsPersister registers every persistent statistics dataset of the
+// collector with one persister. A new dataset is added here and nowhere else.
+func newStatisticsPersister(cfg statistics.PersisterConfig, c *statistics.Collector) *statistics.Persister {
+	return statistics.NewPersister(cfg, c.InteractionDataset(), c.ToolDataset(), c.LLMDataset())
+}
+
+// connectLLMMetrics makes the collector the request observer of the given
+// services; nil services (an absent dedicated image endpoint) are skipped.
+func connectLLMMetrics(c *statistics.Collector, services ...*llm.Service) {
+	for _, service := range services {
+		if service != nil {
+			service.SetObserver(c)
+		}
+	}
 }

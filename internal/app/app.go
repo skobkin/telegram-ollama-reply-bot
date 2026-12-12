@@ -693,27 +693,33 @@ func Run(ctx context.Context) (runErr error) {
 	attachImageGeneration(tools, imageGenerator)
 	logImageGenerationConfig(logger, cfg)
 	tools.AttachMCP("mcp", mcpManager)
+	statsCollector := statistics.NewCollector(statistics.Config{
+		RubricVersion: interactivity.RubricVersion,
+	})
+	// LLM request metrics (#194): every generation request of the main and
+	// the dedicated image service, and every System One decision, feeds the
+	// collector's LLM dataset. The observed System One client is shared by
+	// the decision tools and the interaction engine.
+	connectLLMMetrics(statsCollector, llmc, imageLLM)
+	systemOneDecisions := observedSystemOne{inner: systemOneClient, observer: statsCollector}
 	// Decision tools are registered statically when the System One backend
 	// is configured; their per-turn availability additionally requires an
 	// effective System One model from the operation snapshot.
 	if systemOneClient.Configured() {
-		tools.AttachDecisionTools(systemOneClient)
+		tools.AttachDecisionTools(systemOneDecisions)
 	}
 	defer tools.Close()
-	statsCollector := statistics.NewCollector(statistics.Config{
-		RubricVersion: interactivity.RubricVersion,
-	})
 	// Persistent statistics datasets are restored synchronously before any
 	// producer (bot handlers, admin UI) can record, and flushed on a ticker.
 	// The persister is stopped before the store closes: it is deferred after
 	// the store's defer, so LIFO runs it first on every exit path. The
 	// ordinary shutdown path below stops it explicitly after every producer
 	// has been joined.
-	statsPersister := statistics.NewPersister(statistics.PersisterConfig{
+	statsPersister := newStatisticsPersister(statistics.PersisterConfig{
 		Store:  statisticsSnapshotStore{store: persistentStore},
 		Logger: logManager.Logger("statistics/persistence"),
 		Report: func(err error) { sentry.CaptureException(err) },
-	}, statsCollector.InteractionDataset(), statsCollector.ToolDataset())
+	}, statsCollector)
 	if err := statsPersister.Restore(ctx); err != nil {
 		logger.Error("failed to restore persistent statistics", "error", err)
 		sentry.CaptureException(err)
@@ -865,7 +871,7 @@ func Run(ctx context.Context) (runErr error) {
 	var stopParticipation func()
 	if systemOneClient.Configured() {
 		stopParticipation = botService.SetProactiveDecisions(
-			systemOneClient,
+			systemOneDecisions,
 			decisionPersonaSource{prompts: prompts},
 		)
 		// The main connector serves decisions by default; until a model is

@@ -67,6 +67,9 @@ func (r *OpenAIRecognizer) Recognize(ctx context.Context, image Image, prompt st
 	req := llm.Request{
 		Feature: llm.FeatureImageRecognition,
 		Model:   model,
+		// Recognition prepares a turn's input; the request metrics count it
+		// as housekeeping without a conversational trigger of its own.
+		Origin: llm.OriginNone,
 		Messages: []llm.Message{
 			llm.TextMessage(llm.RoleSystem, prompt),
 			{

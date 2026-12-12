@@ -25,7 +25,7 @@
 - Opt-in interactive participation: when a chat's interaction profile enables it, a System One decision engine evaluates ordinary group messages that did not explicitly trigger the bot and reacts or replies when the profile finds them suitable (private chats are never evaluated proactively)
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
-- Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status and statistics views in the browser, with Telegram sign-in
+- Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
 - Optional `historyd` daemon that keeps conversation history and image descriptions in RAM across bot restarts and updates (see [External history daemon](docs/external_history.md))
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 
@@ -615,7 +615,7 @@ Counting rules and bounds are specified in `docs/specs/tool_statistics.md`.
 
 ### Statistics persistence
 
-Interaction and tool statistics are persistent; general statistics (`/stats`) stay in memory. The database keeps one
+Interaction, tool and LLM request statistics are persistent; general statistics (`/stats`) stay in memory. The database keeps one
 aggregate snapshot per dataset, saved every 30 seconds while the data changed and once more during a graceful
 shutdown.
 

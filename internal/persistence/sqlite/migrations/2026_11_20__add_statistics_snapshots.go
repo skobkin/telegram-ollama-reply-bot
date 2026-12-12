@@ -9,7 +9,8 @@ import (
 // migrateV13AddStatisticsSnapshots creates the aggregate statistics snapshot
 // table. Each persistent statistics dataset owns exactly one row that is
 // replaced whole on every save: no per-event rows and no time buckets. The
-// dataset column is validated in Go ('interaction', 'tool_usage', or a
+// dataset column is validated in Go ('interaction', 'tool_usage',
+// 'llm_requests', or a
 // '<dataset>.unreadable' quarantine slot).
 func migrateV13AddStatisticsSnapshots(ctx context.Context, tx *sql.Tx, log *slog.Logger) error {
 	return applyStatements(ctx, tx, "add_statistics_snapshots", []string{
