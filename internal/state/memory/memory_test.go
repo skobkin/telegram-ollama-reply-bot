@@ -22,11 +22,11 @@ func TestConversationStoreKeepsFullRawHistoryUntilGlobalLimits(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 10}
 	store := stores.Conversations()
-	store.AppendMessage(scope, state.Message{Text: "one", FromID: 1})
-	store.AppendMessage(scope, state.Message{Text: "two", FromID: 2})
-	store.AppendMessage(scope, state.Message{Text: "three", FromID: 3})
+	mustAppend(t, store, scope, state.Message{Text: "one", FromID: 1})
+	mustAppend(t, store, scope, state.Message{Text: "two", FromID: 2})
+	mustAppend(t, store, scope, state.Message{Text: "three", FromID: 3})
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if len(snapshot.Messages) != 3 {
 		t.Fatalf("expected 3 messages, got %d", len(snapshot.Messages))
 	}
@@ -40,16 +40,18 @@ func TestConversationStoreSeparatesTopics(t *testing.T) {
 
 	baseScope := state.ConversationScope{ChatID: 100, TopicID: 0}
 	topicScope := state.ConversationScope{ChatID: 100, TopicID: 77}
-	store.AppendMessage(baseScope, state.Message{Text: "chat-root"})
-	store.AppendMessage(topicScope, state.Message{Text: "topic-only"})
-	_ = store.SetEarlierSummary(topicScope, "topic-summary", 1, 0)
+	mustAppend(t, store, baseScope, state.Message{Text: "chat-root"})
+	mustAppend(t, store, topicScope, state.Message{Text: "topic-only"})
+	if !commitSummary(t, store, topicScope, "topic-summary", 1, mustSnapshot(t, store, topicScope).Revision) {
+		t.Fatal("expected topic summary commit to succeed")
+	}
 
-	baseSnapshot := store.Snapshot(baseScope)
+	baseSnapshot := mustSnapshot(t, store, baseScope)
 	if len(baseSnapshot.Messages) != 1 || baseSnapshot.Messages[0].Text != "chat-root" {
 		t.Fatalf("unexpected base scope snapshot: %#v", baseSnapshot.Messages)
 	}
 
-	topicSnapshot := store.Snapshot(topicScope)
+	topicSnapshot := mustSnapshot(t, store, topicScope)
 	if len(topicSnapshot.Messages) != 1 || topicSnapshot.Messages[0].Text != "topic-only" {
 		t.Fatalf("unexpected topic scope snapshot: %#v", topicSnapshot.Messages)
 	}
@@ -69,12 +71,14 @@ func TestConversationStoreTrimsOversizedSingleScopeAndClearsSummary(t *testing.T
 	store := stores.Conversations()
 	scope := state.ConversationScope{ChatID: 10}
 
-	store.AppendMessage(scope, state.Message{Text: "first message that is long enough", FromID: 1})
-	store.AppendMessage(scope, state.Message{Text: "second message that is also long enough", FromID: 2})
-	_ = store.SetEarlierSummary(scope, "cached summary", 1, 0)
-	store.AppendMessage(scope, state.Message{Text: "third message that forces trimming by bytes", FromID: 3})
+	mustAppend(t, store, scope, state.Message{Text: "first message that is long enough", FromID: 1})
+	mustAppend(t, store, scope, state.Message{Text: "second message that is also long enough", FromID: 2})
+	if !commitSummary(t, store, scope, "cached summary", 1, mustSnapshot(t, store, scope).Revision) {
+		t.Fatal("expected cached summary commit to succeed")
+	}
+	mustAppend(t, store, scope, state.Message{Text: "third message that forces trimming by bytes", FromID: 3})
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if len(snapshot.Messages) == 0 {
 		t.Fatal("expected some raw history to remain after trimming")
 	}
@@ -97,9 +101,9 @@ func TestConversationStoreSearchIndexCountsTowardApproxBytes(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 10}
 	store := stores.Conversations()
 	msg := state.Message{Text: "Appointments are listed here", FromID: 1}
-	store.AppendMessage(scope, msg)
+	mustAppend(t, store, scope, msg)
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.ApproxBytes <= messageApproxBytes(msg) {
 		t.Fatalf("expected search index overhead in approx bytes, got %d", snapshot.ApproxBytes)
 	}
@@ -111,19 +115,19 @@ func TestConversationStoreResetChatDropsAllScopes(t *testing.T) {
 	stores := New(Config{}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	store := stores.Conversations()
 
-	store.AppendMessage(state.ConversationScope{ChatID: 1, TopicID: 0}, state.Message{Text: "root"})
-	store.AppendMessage(state.ConversationScope{ChatID: 1, TopicID: 42}, state.Message{Text: "topic"})
-	store.AppendMessage(state.ConversationScope{ChatID: 2, TopicID: 0}, state.Message{Text: "other chat"})
+	mustAppend(t, store, state.ConversationScope{ChatID: 1, TopicID: 0}, state.Message{Text: "root"})
+	mustAppend(t, store, state.ConversationScope{ChatID: 1, TopicID: 42}, state.Message{Text: "topic"})
+	mustAppend(t, store, state.ConversationScope{ChatID: 2, TopicID: 0}, state.Message{Text: "other chat"})
 
-	store.ResetChat(1)
+	mustResetChat(t, store, 1)
 
-	if got := len(store.Snapshot(state.ConversationScope{ChatID: 1, TopicID: 0}).Messages); got != 0 {
+	if got := len(mustSnapshot(t, store, state.ConversationScope{ChatID: 1, TopicID: 0}).Messages); got != 0 {
 		t.Fatalf("expected root scope reset, got %d messages", got)
 	}
-	if got := len(store.Snapshot(state.ConversationScope{ChatID: 1, TopicID: 42}).Messages); got != 0 {
+	if got := len(mustSnapshot(t, store, state.ConversationScope{ChatID: 1, TopicID: 42}).Messages); got != 0 {
 		t.Fatalf("expected topic scope reset, got %d messages", got)
 	}
-	if got := len(store.Snapshot(state.ConversationScope{ChatID: 2, TopicID: 0}).Messages); got != 1 {
+	if got := len(mustSnapshot(t, store, state.ConversationScope{ChatID: 2, TopicID: 0}).Messages); got != 1 {
 		t.Fatalf("expected other chat intact, got %d messages", got)
 	}
 }
@@ -160,14 +164,14 @@ func TestConversationStoreSetMessageReactionsAcrossTopics(t *testing.T) {
 	// so the lookup must find it across the chat's streams.
 	baseScope := state.ConversationScope{ChatID: 100, TopicID: 0}
 	topicScope := state.ConversationScope{ChatID: 100, TopicID: 77}
-	store.AppendMessage(baseScope, state.Message{Text: "user question", FromID: 1, MessageID: 10})
-	store.AppendMessage(topicScope, state.Message{IsMe: true, MessageID: 11, Text: "bot answer"})
+	mustAppend(t, store, baseScope, state.Message{Text: "user question", FromID: 1, MessageID: 10})
+	mustAppend(t, store, topicScope, state.Message{IsMe: true, MessageID: 11, Text: "bot answer"})
 
-	if !store.SetMessageReactions(100, 11, 42, 10, []state.Reaction{{UserID: 42, Name: "Alice", Emoji: "👍"}}) {
+	if !reactionResolved(t, store, 100, 11, 42, 10, []state.Reaction{{UserID: 42, Name: "Alice", Emoji: "👍"}}) {
 		t.Fatalf("expected the bot message to be found")
 	}
 
-	snapshot := store.Snapshot(topicScope)
+	snapshot := mustSnapshot(t, store, topicScope)
 	if len(snapshot.Messages[0].Reactions) != 1 || snapshot.Messages[0].Reactions[0].Emoji != "👍" {
 		t.Fatalf("unexpected reactions on bot reply: %#v", snapshot.Messages[0].Reactions)
 	}
@@ -176,10 +180,10 @@ func TestConversationStoreSetMessageReactionsAcrossTopics(t *testing.T) {
 	}
 
 	// User messages are never reaction targets.
-	if store.SetMessageReactions(100, 10, 42, 11, []state.Reaction{{UserID: 42, Emoji: "👎"}}) {
+	if reactionResolved(t, store, 100, 10, 42, 11, []state.Reaction{{UserID: 42, Emoji: "👎"}}) {
 		t.Fatalf("user message must not be a reaction target")
 	}
-	if len(store.Snapshot(baseScope).Messages[0].Reactions) != 0 {
+	if len(mustSnapshot(t, store, baseScope).Messages[0].Reactions) != 0 {
 		t.Fatalf("user message must not gain reactions")
 	}
 }
@@ -191,22 +195,22 @@ func TestConversationStoreSetMessageReactionsPerUserReplaceAndRemove(t *testing.
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 200}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 20, Text: "answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 20, Text: "answer"})
 
-	store.SetMessageReactions(200, 20, 1, 20, []state.Reaction{{UserID: 1, Emoji: "👍"}})
-	store.SetMessageReactions(200, 20, 1, 21, []state.Reaction{{UserID: 1, Emoji: "👎"}})
-	store.SetMessageReactions(200, 20, 2, 22, []state.Reaction{{UserID: 2, Emoji: "🔥"}})
+	reactionResolved(t, store, 200, 20, 1, 20, []state.Reaction{{UserID: 1, Emoji: "👍"}})
+	reactionResolved(t, store, 200, 20, 1, 21, []state.Reaction{{UserID: 1, Emoji: "👎"}})
+	reactionResolved(t, store, 200, 20, 2, 22, []state.Reaction{{UserID: 2, Emoji: "🔥"}})
 
-	reactions := store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, store, scope).Messages[0].Reactions
 	if len(reactions) != 2 || reactions[0].UserID != 1 || reactions[0].Emoji != "👎" || reactions[1].UserID != 2 {
 		t.Fatalf("per-user replace failed: %#v", reactions)
 	}
 
 	// Empty slice removes only that user's reactions.
-	if !store.SetMessageReactions(200, 20, 1, 23, nil) {
+	if !reactionResolved(t, store, 200, 20, 1, 23, nil) {
 		t.Fatalf("expected removal to report the message as found")
 	}
-	reactions = store.Snapshot(scope).Messages[0].Reactions
+	reactions = mustSnapshot(t, store, scope).Messages[0].Reactions
 	if len(reactions) != 1 || reactions[0].UserID != 2 {
 		t.Fatalf("removal must keep other users: %#v", reactions)
 	}
@@ -219,18 +223,18 @@ func TestConversationStoreSetMessageReactionsUnmapped(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 300}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 30, Text: "answer with no message id"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 30, Text: "answer with no message id"})
 
-	if store.SetMessageReactions(300, 999, 1, 30, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
+	if reactionResolved(t, store, 300, 999, 1, 30, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
 		t.Fatalf("unknown message ID must not be found")
 	}
-	if store.SetMessageReactions(400, 30, 1, 31, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
+	if reactionResolved(t, store, 400, 30, 1, 31, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
 		t.Fatalf("other chat must not be searched")
 	}
-	if store.SetMessageReactions(300, 0, 1, 32, nil) || store.SetMessageReactions(300, -5, 1, 33, nil) {
+	if reactionResolved(t, store, 300, 0, 1, 32, nil) || reactionResolved(t, store, 300, -5, 1, 33, nil) {
 		t.Fatalf("non-positive message IDs must be rejected")
 	}
-	if len(store.Snapshot(scope).Messages[0].Reactions) != 0 {
+	if len(mustSnapshot(t, store, scope).Messages[0].Reactions) != 0 {
 		t.Fatalf("unmapped targets must not modify history")
 	}
 }
@@ -242,11 +246,11 @@ func TestConversationStoreSetMessageReactionsGrowsApproxBytes(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 400}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 40, Text: "answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 40, Text: "answer"})
 
-	before := store.Snapshot(scope).ApproxBytes
-	store.SetMessageReactions(400, 40, 1, 40, []state.Reaction{{UserID: 1, Name: "Alice", Username: "alice", Emoji: "👍"}})
-	after := store.Snapshot(scope).ApproxBytes
+	before := mustSnapshot(t, store, scope).ApproxBytes
+	reactionResolved(t, store, 400, 40, 1, 40, []state.Reaction{{UserID: 1, Name: "Alice", Username: "alice", Emoji: "👍"}})
+	after := mustSnapshot(t, store, scope).ApproxBytes
 
 	if after <= before {
 		t.Fatalf("reactions must count toward approximate bytes: %d -> %d", before, after)
@@ -260,7 +264,7 @@ func TestConversationStoreSetMessageReactionsConcurrent(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 500}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 50, Text: "answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 50, Text: "answer"})
 
 	var wg sync.WaitGroup
 	for userID := int64(1); userID <= 8; userID++ {
@@ -274,13 +278,13 @@ func TestConversationStoreSetMessageReactionsConcurrent(t *testing.T) {
 				if i%2 == 1 {
 					emoji = "👎"
 				}
-				store.SetMessageReactions(500, 50, userID, int64(1000+i), []state.Reaction{{UserID: userID, Emoji: emoji}})
+				applyReactionFromGoroutine(t, store, 500, 50, userID, int64(1000+i), []state.Reaction{{UserID: userID, Emoji: emoji}})
 			}
 		}(userID)
 	}
 	wg.Wait()
 
-	reactions := store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, store, scope).Messages[0].Reactions
 	if len(reactions) != 8 {
 		t.Fatalf("each user must keep exactly one reaction, got %d: %#v", len(reactions), reactions)
 	}
@@ -298,12 +302,12 @@ func TestConversationStoreSetMessageReactionsRejectStaleUpdates(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 600}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 60, Text: "answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 60, Text: "answer"})
 
 	reaction := func(seq int64, emoji string) bool {
 		reactions := []state.Reaction{{UserID: 1, Emoji: emoji}}
 
-		return store.SetMessageReactions(600, 60, 1, seq, reactions)
+		return reactionResolved(t, store, 600, 60, 1, seq, reactions)
 	}
 
 	if !reaction(5, "👍") {
@@ -313,7 +317,7 @@ func TestConversationStoreSetMessageReactionsRejectStaleUpdates(t *testing.T) {
 	if !reaction(5, "👎") || !reaction(3, "👎") {
 		t.Fatalf("stale update targets an existing message, so it reports found")
 	}
-	reactions := store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, store, scope).Messages[0].Reactions
 	if len(reactions) != 1 || reactions[0].Emoji != "👍" {
 		t.Fatalf("stale updates must not change reactions: %#v", reactions)
 	}
@@ -323,13 +327,13 @@ func TestConversationStoreSetMessageReactionsRejectStaleUpdates(t *testing.T) {
 	if !reaction(6, "👎") {
 		t.Fatalf("newer update must apply")
 	}
-	if !store.SetMessageReactions(600, 60, 1, 7, nil) {
+	if !reactionResolved(t, store, 600, 60, 1, 7, nil) {
 		t.Fatalf("newer removal must apply")
 	}
-	if !store.SetMessageReactions(600, 60, 1, 2, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
+	if !reactionResolved(t, store, 600, 60, 1, 2, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
 		t.Fatalf("stale addition targets an existing message, so it reports found")
 	}
-	if len(store.Snapshot(scope).Messages[0].Reactions) != 0 {
+	if len(mustSnapshot(t, store, scope).Messages[0].Reactions) != 0 {
 		t.Fatalf("removed reaction must stay removed")
 	}
 }
@@ -344,13 +348,13 @@ func TestConversationStoreSetBotReactionRecordsOnUserMessage(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 900}
-	store.AppendMessage(scope, state.Message{Text: "terrible pun", FromID: 1, MessageID: 90})
+	mustAppend(t, store, scope, state.Message{Text: "terrible pun", FromID: 1, MessageID: 90})
 
-	if !store.SetBotReaction(scope, 90, withEmoji(botReaction, "😂")) {
+	if !botReactionResolved(t, store, scope, 90, withEmoji(botReaction, "😂")) {
 		t.Fatalf("expected the user message to be found")
 	}
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	msg := snapshot.Messages[0]
 	if len(msg.Reactions) != 1 {
 		t.Fatalf("expected exactly one reaction, got %#v", msg.Reactions)
@@ -367,11 +371,11 @@ func TestConversationStoreSetBotReactionRecordsOnUserMessage(t *testing.T) {
 	}
 
 	// Bot messages are never targets of the outgoing path.
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 91, Text: "bot answer"})
-	if store.SetBotReaction(scope, 91, withEmoji(botReaction, "👍")) {
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 91, Text: "bot answer"})
+	if botReactionResolved(t, store, scope, 91, withEmoji(botReaction, "👍")) {
 		t.Fatalf("bot message must not be a bot-reaction target")
 	}
-	if len(store.Snapshot(scope).Messages[1].Reactions) != 0 {
+	if len(mustSnapshot(t, store, scope).Messages[1].Reactions) != 0 {
 		t.Fatalf("bot message must not gain reactions")
 	}
 }
@@ -385,7 +389,7 @@ func TestConversationStoreSetBotReactionReplacesOnlyBotEntry(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 910}
 	// A user message that already carries another user's reaction and the
 	// bot's previous reaction.
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Text: "question", FromID: 1, MessageID: 92,
 		Reactions: []state.Reaction{
 			{UserID: 7, Name: "Alice", Emoji: "🔥"},
@@ -393,11 +397,11 @@ func TestConversationStoreSetBotReactionReplacesOnlyBotEntry(t *testing.T) {
 		},
 	})
 
-	if !store.SetBotReaction(scope, 92, withEmoji(botReaction, "👍")) {
+	if !botReactionResolved(t, store, scope, 92, withEmoji(botReaction, "👍")) {
 		t.Fatalf("expected the target to be found")
 	}
 
-	reactions := store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, store, scope).Messages[0].Reactions
 	if len(reactions) != 2 {
 		t.Fatalf("expected bot entry replaced in place, got %#v", reactions)
 	}
@@ -416,19 +420,19 @@ func TestConversationStoreSetBotReactionNoOpIdenticalSkipsAccounting(t *testing.
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 920}
-	store.AppendMessage(scope, state.Message{Text: "thanks", FromID: 1, MessageID: 93})
+	mustAppend(t, store, scope, state.Message{Text: "thanks", FromID: 1, MessageID: 93})
 
-	if !store.SetBotReaction(scope, 93, withEmoji(botReaction, "🙏")) {
+	if !botReactionResolved(t, store, scope, 93, withEmoji(botReaction, "🙏")) {
 		t.Fatalf("expected first record to apply")
 	}
-	before := store.Snapshot(scope)
+	before := mustSnapshot(t, store, scope)
 
 	// Identical recording is a no-op: no revision bump, no byte churn, no
 	// duplicate entry.
-	if !store.SetBotReaction(scope, 93, withEmoji(botReaction, "🙏")) {
+	if !botReactionResolved(t, store, scope, 93, withEmoji(botReaction, "🙏")) {
 		t.Fatalf("expected identical re-record to report the target as found")
 	}
-	after := store.Snapshot(scope)
+	after := mustSnapshot(t, store, scope)
 	if after.Revision != before.Revision || after.ApproxBytes != before.ApproxBytes {
 		t.Fatalf("identical re-record must not change accounting: rev %d -> %d, bytes %d -> %d",
 			before.Revision, after.Revision, before.ApproxBytes, after.ApproxBytes)
@@ -439,10 +443,10 @@ func TestConversationStoreSetBotReactionNoOpIdenticalSkipsAccounting(t *testing.
 
 	// A renamed bot (same emoji) is a real change and applies.
 	renamed := state.Reaction{UserID: 999, Name: "MyBot v2", Username: "mybot"}
-	if !store.SetBotReaction(scope, 93, withEmoji(renamed, "🙏")) {
+	if !botReactionResolved(t, store, scope, 93, withEmoji(renamed, "🙏")) {
 		t.Fatalf("expected renamed re-record to apply")
 	}
-	renamedSnapshot := store.Snapshot(scope)
+	renamedSnapshot := mustSnapshot(t, store, scope)
 	if renamedSnapshot.Revision != before.Revision+1 {
 		t.Fatalf("renamed re-record must bump the revision, %d -> %d", before.Revision, renamedSnapshot.Revision)
 	}
@@ -458,18 +462,18 @@ func TestConversationStoreSetBotReactionUnmapped(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 930}
-	store.AppendMessage(scope, state.Message{Text: "hello", FromID: 1, MessageID: 94})
+	mustAppend(t, store, scope, state.Message{Text: "hello", FromID: 1, MessageID: 94})
 
-	if store.SetBotReaction(state.ConversationScope{ChatID: 930}, 999, withEmoji(botReaction, "👍")) {
+	if botReactionResolved(t, store, state.ConversationScope{ChatID: 930}, 999, withEmoji(botReaction, "👍")) {
 		t.Fatalf("unknown message ID must not be found")
 	}
-	if store.SetBotReaction(state.ConversationScope{ChatID: 999}, 94, withEmoji(botReaction, "👍")) {
+	if botReactionResolved(t, store, state.ConversationScope{ChatID: 999}, 94, withEmoji(botReaction, "👍")) {
 		t.Fatalf("other chat scope must not be searched")
 	}
-	if store.SetBotReaction(state.ConversationScope{ChatID: 930, TopicID: 5}, 94, withEmoji(botReaction, "👍")) {
+	if botReactionResolved(t, store, state.ConversationScope{ChatID: 930, TopicID: 5}, 94, withEmoji(botReaction, "👍")) {
 		t.Fatalf("topic scope must not see the base-topic stream")
 	}
-	if store.SetBotReaction(scope, 0, withEmoji(botReaction, "👍")) || store.SetBotReaction(scope, -5, withEmoji(botReaction, "👍")) {
+	if botReactionResolved(t, store, scope, 0, withEmoji(botReaction, "👍")) || botReactionResolved(t, store, scope, -5, withEmoji(botReaction, "👍")) {
 		t.Fatalf("non-positive message IDs must be rejected")
 	}
 }
@@ -481,30 +485,32 @@ func TestConversationStoreSetBotReactionInvalidatesStaleSummary(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 940}
-	store.AppendMessage(scope, state.Message{Text: "summarized question", FromID: 1, MessageID: 95})
-	store.AppendMessage(scope, state.Message{Text: "later question", FromID: 2, MessageID: 96})
-	_ = store.SetEarlierSummary(scope, "summary mentioning no reactions", 1, 0)
+	mustAppend(t, store, scope, state.Message{Text: "summarized question", FromID: 1, MessageID: 95})
+	mustAppend(t, store, scope, state.Message{Text: "later question", FromID: 2, MessageID: 96})
+	if !commitSummary(t, store, scope, "summary mentioning no reactions", 1, mustSnapshot(t, store, scope).Revision) {
+		t.Fatal("expected summary commit to succeed")
+	}
 
 	// The reacted message sits inside the summarized prefix: the cached
 	// summary embeds the old reaction rendering, so it must be dropped.
-	if !store.SetBotReaction(scope, 95, withEmoji(botReaction, "😂")) {
+	if !botReactionResolved(t, store, scope, 95, withEmoji(botReaction, "😂")) {
 		t.Fatalf("expected bot reaction to apply")
 	}
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
 		t.Fatalf("summary must be invalidated by a bot reaction inside the summarized prefix: %#v", snapshot)
 	}
 
 	// A bot reaction outside the summarized prefix leaves the summary
 	// intact; the commit must carry the revision current at commit time.
-	fresh := store.Snapshot(scope)
-	if !store.SetEarlierSummary(scope, "fresh summary", 1, fresh.Revision) {
+	fresh := mustSnapshot(t, store, scope)
+	if !commitSummary(t, store, scope, "fresh summary", 1, fresh.Revision) {
 		t.Fatalf("summary commit against unchanged history must be accepted")
 	}
-	if !store.SetBotReaction(scope, 96, withEmoji(botReaction, "👍")) {
+	if !botReactionResolved(t, store, scope, 96, withEmoji(botReaction, "👍")) {
 		t.Fatalf("expected bot reaction to apply")
 	}
-	snapshot = store.Snapshot(scope)
+	snapshot = mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "fresh summary" || snapshot.SummaryMessageCount != 1 {
 		t.Fatalf("summary must survive a bot reaction outside the summarized prefix: %#v", snapshot)
 	}
@@ -517,31 +523,31 @@ func TestConversationStoreSummaryCommitRejectedAfterBotReaction(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 950}
-	store.AppendMessage(scope, state.Message{Text: "question", FromID: 1, MessageID: 97})
+	mustAppend(t, store, scope, state.Message{Text: "question", FromID: 1, MessageID: 97})
 
-	built := store.Snapshot(scope)
-	if !store.SetEarlierSummary(scope, "summary without reactions", 1, built.Revision) {
+	built := mustSnapshot(t, store, scope)
+	if !commitSummary(t, store, scope, "summary without reactions", 1, built.Revision) {
 		t.Fatalf("commit against unchanged history must be accepted")
 	}
 
 	// The bot reacts while the summarizer is awaiting the LLM.
-	store.SetBotReaction(scope, 97, withEmoji(botReaction, "🤔"))
+	botReactionResolved(t, store, scope, 97, withEmoji(botReaction, "🤔"))
 
 	// The in-flight commit carries the old revision and must be rejected.
-	if store.SetEarlierSummary(scope, "stale summary", 1, built.Revision) {
+	if commitSummary(t, store, scope, "stale summary", 1, built.Revision) {
 		t.Fatalf("summary commit after a bot reaction must be rejected")
 	}
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
 		t.Fatalf("stale summary must not be restored: %#v", snapshot)
 	}
 
 	// A commit based on the post-change snapshot is accepted.
-	fresh := store.Snapshot(scope)
-	if !store.SetEarlierSummary(scope, "fresh summary", 1, fresh.Revision) {
+	fresh := mustSnapshot(t, store, scope)
+	if !commitSummary(t, store, scope, "fresh summary", 1, fresh.Revision) {
 		t.Fatalf("commit with current revision must be accepted")
 	}
-	if store.Snapshot(scope).EarlierSummary != "fresh summary" {
+	if mustSnapshot(t, store, scope).EarlierSummary != "fresh summary" {
 		t.Fatalf("accepted summary must be stored")
 	}
 }
@@ -553,8 +559,8 @@ func TestConversationStoreSetBotReactionConcurrent(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 960}
-	store.AppendMessage(scope, state.Message{Text: "user target", FromID: 1, MessageID: 98})
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 99, Text: "bot target"})
+	mustAppend(t, store, scope, state.Message{Text: "user target", FromID: 1, MessageID: 98})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 99, Text: "bot target"})
 
 	emojis := []string{"👍", "👎", "🔥", "🎉", "🤔", "👀", "😂", "🙏"}
 	var wg sync.WaitGroup
@@ -563,23 +569,23 @@ func TestConversationStoreSetBotReactionConcurrent(t *testing.T) {
 		go func(g int) {
 			defer wg.Done()
 			for i := 0; i < 50; i++ {
-				store.SetBotReaction(scope, 98, withEmoji(botReaction, emojis[g]))
+				applyBotReactionFromGoroutine(t, store, scope, 98, withEmoji(botReaction, emojis[g]))
 			}
 		}(g)
 		go func(g int) {
 			defer wg.Done()
 			for i := 0; i < 50; i++ {
-				store.SetMessageReactions(960, 99, int64(g+1), int64(1000+i), []state.Reaction{{UserID: int64(g + 1), Emoji: emojis[g]}})
+				applyReactionFromGoroutine(t, store, 960, 99, int64(g+1), int64(1000+i), []state.Reaction{{UserID: int64(g + 1), Emoji: emojis[g]}})
 			}
 		}(g)
 	}
 	wg.Wait()
 
-	userMsg := store.Snapshot(scope).Messages[0]
+	userMsg := mustSnapshot(t, store, scope).Messages[0]
 	if len(userMsg.Reactions) != 1 || userMsg.Reactions[0].UserID != 999 {
 		t.Fatalf("concurrent bot reactions must leave exactly one bot entry: %#v", userMsg.Reactions)
 	}
-	botMsg := store.Snapshot(scope).Messages[1]
+	botMsg := mustSnapshot(t, store, scope).Messages[1]
 	if len(botMsg.Reactions) != 8 {
 		t.Fatalf("concurrent incoming reactions must be preserved: %#v", botMsg.Reactions)
 	}
@@ -599,30 +605,32 @@ func TestConversationStoreSetMessageReactionsInvalidatesStaleSummary(t *testing.
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 700}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 70, Text: "summarized answer"})
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 71, Text: "later bot answer"})
-	_ = store.SetEarlierSummary(scope, "summary mentioning no reactions", 1, 0)
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 70, Text: "summarized answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 71, Text: "later bot answer"})
+	if !commitSummary(t, store, scope, "summary mentioning no reactions", 1, mustSnapshot(t, store, scope).Revision) {
+		t.Fatal("expected summary commit to succeed")
+	}
 
 	// The reacted message sits inside the summarized prefix: the cached
 	// summary embeds the old reaction rendering, so it must be dropped.
-	if !store.SetMessageReactions(700, 70, 1, 10, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
+	if !reactionResolved(t, store, 700, 70, 1, 10, []state.Reaction{{UserID: 1, Emoji: "👍"}}) {
 		t.Fatalf("expected reaction to apply")
 	}
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
 		t.Fatalf("summary must be invalidated by a reaction inside the summarized prefix: %#v", snapshot)
 	}
 
 	// A reaction outside the summarized prefix leaves the summary intact;
 	// the commit must carry the revision current at commit time.
-	fresh := store.Snapshot(scope)
-	if !store.SetEarlierSummary(scope, "fresh summary", 1, fresh.Revision) {
+	fresh := mustSnapshot(t, store, scope)
+	if !commitSummary(t, store, scope, "fresh summary", 1, fresh.Revision) {
 		t.Fatalf("summary commit against unchanged history must be accepted")
 	}
-	if !store.SetMessageReactions(700, 71, 2, 11, []state.Reaction{{UserID: 2, Emoji: "👎"}}) {
+	if !reactionResolved(t, store, 700, 71, 2, 11, []state.Reaction{{UserID: 2, Emoji: "👎"}}) {
 		t.Fatalf("expected reaction to apply")
 	}
-	snapshot = store.Snapshot(scope)
+	snapshot = mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "fresh summary" || snapshot.SummaryMessageCount != 1 {
 		t.Fatalf("summary must survive a reaction outside the summarized prefix: %#v", snapshot)
 	}
@@ -635,32 +643,32 @@ func TestConversationStoreSummaryCommitRejectedAfterReactionChange(t *testing.T)
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 800}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 80, Text: "answer with reactions"})
-	store.AppendMessage(scope, state.Message{Text: "later", FromID: 1, MessageID: 81})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 80, Text: "answer with reactions"})
+	mustAppend(t, store, scope, state.Message{Text: "later", FromID: 1, MessageID: 81})
 
-	built := store.Snapshot(scope)
-	if !store.SetEarlierSummary(scope, "summary without reactions", 1, built.Revision) {
+	built := mustSnapshot(t, store, scope)
+	if !commitSummary(t, store, scope, "summary without reactions", 1, built.Revision) {
 		t.Fatalf("commit against unchanged history must be accepted")
 	}
 
 	// Reaction arrives while the summarizer is awaiting the LLM.
-	store.SetMessageReactions(800, 80, 1, 10, []state.Reaction{{UserID: 1, Emoji: "👍"}})
+	reactionResolved(t, store, 800, 80, 1, 10, []state.Reaction{{UserID: 1, Emoji: "👍"}})
 
 	// The in-flight commit carries the old revision and must be rejected.
-	if store.SetEarlierSummary(scope, "stale summary", 2, built.Revision) {
+	if commitSummary(t, store, scope, "stale summary", 2, built.Revision) {
 		t.Fatalf("summary commit after a reaction change must be rejected")
 	}
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
 		t.Fatalf("stale summary must not be restored: %#v", snapshot)
 	}
 
 	// A commit based on the post-change snapshot is accepted.
-	fresh := store.Snapshot(scope)
-	if !store.SetEarlierSummary(scope, "fresh summary", 2, fresh.Revision) {
+	fresh := mustSnapshot(t, store, scope)
+	if !commitSummary(t, store, scope, "fresh summary", 2, fresh.Revision) {
 		t.Fatalf("commit with current revision must be accepted")
 	}
-	if store.Snapshot(scope).EarlierSummary != "fresh summary" {
+	if mustSnapshot(t, store, scope).EarlierSummary != "fresh summary" {
 		t.Fatalf("accepted summary must be stored")
 	}
 }
@@ -672,15 +680,15 @@ func TestConversationStoreSummaryCommitRejectedAfterReset(t *testing.T) {
 	store := stores.Conversations()
 
 	scope := state.ConversationScope{ChatID: 810}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 82, Text: "answer"})
-	built := store.Snapshot(scope)
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 82, Text: "answer"})
+	built := mustSnapshot(t, store, scope)
 
-	store.Reset(scope)
+	mustReset(t, store, scope)
 
-	if store.SetEarlierSummary(scope, "summary without history", 1, built.Revision) {
+	if commitSummary(t, store, scope, "summary without history", 1, built.Revision) {
 		t.Fatalf("summary commit after reset must be rejected")
 	}
-	if got := store.Snapshot(scope); len(got.Messages) != 0 || got.EarlierSummary != "" {
+	if got := mustSnapshot(t, store, scope); len(got.Messages) != 0 || got.EarlierSummary != "" {
 		t.Fatalf("reset must not leave a resurrected summary-only stream: %#v", got)
 	}
 }
@@ -700,8 +708,8 @@ func TestConversationStoreReactionSeqRecordsPrunedOnTrimAndCountedInBytes(t *tes
 	// Enough reacted messages to force head trims under the tiny byte cap.
 	const messages = 40
 	for i := 1; i <= messages; i++ {
-		store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 900 + i, Text: "answer"})
-		store.SetMessageReactions(820, 900+i, int64(i), int64(i), []state.Reaction{{UserID: int64(i), Emoji: "👍"}})
+		mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 900 + i, Text: "answer"})
+		reactionResolved(t, store, 820, 900+i, int64(i), int64(i), []state.Reaction{{UserID: int64(i), Emoji: "👍"}})
 	}
 
 	bucket := stores.conversations.streams[scopeKey(scope)]
@@ -723,9 +731,17 @@ func TestConversationStoreReactionSeqRecordsPrunedOnTrimAndCountedInBytes(t *tes
 	}
 
 	// The global budget tracks the sequence metadata too.
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.ApproxBytes != bucket.bytes {
 		t.Fatalf("snapshot approximate bytes must include sequence metadata: %d != %d", snapshot.ApproxBytes, bucket.bytes)
+	}
+
+	// The dedupe records are accounted next to it: after the trims they match
+	// the retained messages and the store total still equals the stream.
+	assertMessageIndexConsistent(t, stores.conversations)
+	mustReset(t, store, scope)
+	if got := stores.conversations.totalBytes; got != 0 {
+		t.Fatalf("resetting the only stream must return the total to 0, got %d", got)
 	}
 }
 
@@ -743,17 +759,17 @@ func TestConversationStoreReactionSeqMapRebuiltOnSubstantialPrune(t *testing.T) 
 	key := scopeKey(scope)
 	// Message A carries 300 reacting users, B ten, C fifteen: trimming A
 	// prunes well over half the entries and must rebuild the map.
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 1, Text: "a"})
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 2, Text: "b"})
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 3, Text: "c"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 1, Text: "a"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 2, Text: "b"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 3, Text: "c"})
 	for userID := int64(1); userID <= 300; userID++ {
-		store.SetMessageReactions(830, 1, userID, userID, []state.Reaction{{UserID: userID, Emoji: "👍"}})
+		reactionResolved(t, store, 830, 1, userID, userID, []state.Reaction{{UserID: userID, Emoji: "👍"}})
 	}
 	for userID := int64(1); userID <= 10; userID++ {
-		store.SetMessageReactions(830, 2, userID, userID, []state.Reaction{{UserID: userID, Emoji: "👍"}})
+		reactionResolved(t, store, 830, 2, userID, userID, []state.Reaction{{UserID: userID, Emoji: "👍"}})
 	}
 	for userID := int64(1); userID <= 15; userID++ {
-		store.SetMessageReactions(830, 3, userID, userID, []state.Reaction{{UserID: userID, Emoji: "👍"}})
+		reactionResolved(t, store, 830, 3, userID, userID, []state.Reaction{{UserID: userID, Emoji: "👍"}})
 	}
 
 	bucket := stores.conversations.streams[key]
@@ -815,8 +831,8 @@ func TestConversationStoreReactionSeqMapRebuiltAfterCumulativeTrims(t *testing.T
 
 	const messages = 100
 	for i := 1; i <= messages; i++ {
-		store.AppendMessage(scope, state.Message{IsMe: true, MessageID: i, Text: "answer"})
-		store.SetMessageReactions(840, i, int64(i), int64(i), []state.Reaction{{UserID: int64(i), Emoji: "👍"}})
+		mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: i, Text: "answer"})
+		reactionResolved(t, store, 840, i, int64(i), int64(i), []state.Reaction{{UserID: int64(i), Emoji: "👍"}})
 	}
 
 	bucket := stores.conversations.streams[key]

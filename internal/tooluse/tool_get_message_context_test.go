@@ -18,7 +18,7 @@ func contextRuntime(t *testing.T, scope state.ConversationScope, messages ...sta
 	t.Helper()
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	for _, msg := range messages {
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 	}
 
 	return &Runtime{history: store}
@@ -79,14 +79,11 @@ func TestMessageContextNearestFirstAndWindowFlags(t *testing.T) {
 	}
 }
 
-func TestMessageContextOrderIgnoresInsertionOrderAndMergesDuplicates(t *testing.T) {
+func TestMessageContextOrderIgnoresInsertionOrder(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1}
 	messages := seqMessages(30, 10, 20, 40)
-	// A duplicate of 20 carries the longer text and reply link; 0-ID entries are skipped.
-	messages = append(messages,
-		state.Message{Name: "u", Text: "much longer text", MessageID: 20, ReplyTo: &state.Message{MessageID: 10}},
-		state.Message{Name: "noid", Text: "x"},
-	)
+	// Entries without an ID are retained but never addressable.
+	messages = append(messages, state.Message{Name: "noid", Text: "x"})
 	r := contextRuntime(t, scope, messages...)
 
 	result, _ := callContext(t, r, scope, `{"message_id":20,"before":5,"after":5}`)
@@ -97,9 +94,24 @@ func TestMessageContextOrderIgnoresInsertionOrderAndMergesDuplicates(t *testing.
 	if got := viewIDs(data["after"].([]map[string]any)); !slices.Equal(got, []int{30, 40}) {
 		t.Errorf("after = %v", got)
 	}
-	target := data["target"].(map[string]any)
-	if target["text_preview"] != "much longer text" || target["reply_to_message_id"] != 10 {
-		t.Errorf("duplicate not merged: %v", target)
+}
+
+// The store deduplicates positive message IDs, so duplicates can no longer
+// reach the tool through history; the merge stays as a defensive fold over
+// snapshots and is covered on its own.
+func TestThreadMessageIndexMergesDuplicatesAndSkipsUnidentified(t *testing.T) {
+	merged := buildThreadMessageIndex([]state.Message{
+		{Name: "u", Text: "m", MessageID: 20},
+		{Name: "u", Text: "much longer text", MessageID: 20, ReplyTo: &state.Message{MessageID: 10}},
+		{Name: "noid", Text: "x"},
+	})
+
+	if len(merged) != 1 {
+		t.Fatalf("expected the duplicate folded and the ID-less entry skipped, got %d entries", len(merged))
+	}
+	target := merged[20]
+	if target.Text != "much longer text" || target.ReplyTo == nil || target.ReplyTo.MessageID != 10 {
+		t.Errorf("duplicate not merged: %+v", target)
 	}
 }
 
@@ -107,7 +119,7 @@ func TestMessageContextMissingAndForeignTopic(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1, TopicID: 1}
 	other := state.ConversationScope{ChatID: 1, TopicID: 2}
 	r := contextRuntime(t, scope, seqMessages(10)...)
-	r.history.AppendMessage(other, state.Message{Name: "x", Text: "secret", MessageID: 99})
+	mustAppend(t, r.history, other, state.Message{Name: "x", Text: "secret", MessageID: 99})
 
 	for _, id := range []string{"11", "99"} {
 		result, err := callContext(t, r, scope, `{"message_id":`+id+`}`)

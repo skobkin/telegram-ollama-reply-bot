@@ -40,7 +40,7 @@ func (r *Runtime) findFeeds(ctx context.Context, callCtx CallContext, args json.
 		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
 	}
 
-	target, err := r.feedURLArg(callCtx, payload.URL)
+	target, err := r.feedURLArg(ctx, callCtx, payload.URL)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -100,7 +100,7 @@ func (r *Runtime) findFeeds(ctx context.Context, callCtx CallContext, args json.
 	for _, item := range found {
 		urls = append(urls, item.URL)
 	}
-	r.rememberToolURLs(callCtx, urls)
+	r.rememberToolURLs(ctx, callCtx, urls)
 
 	logToolResult(callCtx, result, "url_host", urlredact.Host(page.URL), "feeds_found", kept, "found_by", via)
 

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strings"
 	"unicode"
@@ -88,18 +89,22 @@ func (i *conversationSearchIndex) ensureTokenID(token string) int {
 	return tokenID
 }
 
-func (s *ConversationStore) Search(scope state.ConversationScope, query state.HistorySearchQuery) []state.HistorySearchMatch {
+func (s *ConversationStore) Search(ctx context.Context, scope state.ConversationScope, query state.HistorySearchQuery) ([]state.HistorySearchMatch, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	bucket := s.streams[scopeKey(scope)]
 	if bucket == nil || len(bucket.messages) == 0 || bucket.searchIndex == nil {
-		return nil
+		return nil, nil
 	}
 
 	keywords := normalizeKeywords(query.Keywords)
 	if len(keywords) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	matchMode := query.MatchMode
@@ -112,7 +117,7 @@ func (s *ConversationStore) Search(scope state.ConversationScope, query state.Hi
 		matches := bucket.searchIndex.lookupKeyword(keyword)
 		if len(matches) == 0 {
 			if matchMode == state.HistorySearchMatchModeAll {
-				return nil
+				return nil, nil
 			}
 
 			continue
@@ -168,7 +173,7 @@ func (s *ConversationStore) Search(scope state.ConversationScope, query state.Hi
 		results = results[:limit]
 	}
 
-	return results
+	return results, nil
 }
 
 func searchMatchFromCandidate(msg state.Message, keywords []string, candidate *searchCandidate) state.HistorySearchMatch {

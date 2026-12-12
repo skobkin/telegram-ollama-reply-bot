@@ -3,6 +3,7 @@ package tooluse
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ func (r *Runtime) fetchURLContent(ctx context.Context, callCtx CallContext, args
 		return toolResult{}, invalidArguments("url must use http or https")
 	}
 
-	target, err := r.permittedFetchURL(callCtx, payload.URL)
+	target, err := r.permittedFetchURL(ctx, callCtx, payload.URL)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -79,15 +80,23 @@ func (r *Runtime) fetchURLContent(ctx context.Context, callCtx CallContext, args
 // request. Under known_only that is the canonical form, never the model's own
 // spelling. Redirects are not checked here: the server of a permitted URL picks
 // the target, and the fetcher validates every hop.
-func (r *Runtime) permittedFetchURL(callCtx CallContext, raw string) (string, error) {
+func (r *Runtime) permittedFetchURL(ctx context.Context, callCtx CallContext, raw string) (string, error) {
 	policy := callCtx.urlFetchPolicy()
 	if policy == adminconfig.URLFetchUnrestricted {
 		return raw, nil
 	}
 
 	canonical, ok := canonicalFetchURL(raw)
-	if policy == adminconfig.URLFetchKnownOnly && ok && r.knownURL(callCtx, canonical) {
-		return canonical, nil
+	if policy == adminconfig.URLFetchKnownOnly && ok {
+		known, err := r.knownURL(ctx, callCtx, canonical)
+		if err != nil {
+			// The policy cannot be evaluated against unreadable history, so
+			// the fetch is refused.
+			return "", fmt.Errorf("check URL fetch policy: %w", err)
+		}
+		if known {
+			return canonical, nil
+		}
 	}
 
 	if callCtx.Logger != nil {

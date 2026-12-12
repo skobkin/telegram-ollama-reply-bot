@@ -24,7 +24,7 @@ func TestReplyBuilderUsesSameTopicHistoryOnly(t *testing.T) {
 	topicScope := state.ConversationScope{ChatID: 10, TopicID: 1}
 	otherScope := state.ConversationScope{ChatID: 10, TopicID: 2}
 
-	stores.Conversations().AppendMessage(topicScope, state.Message{
+	mustAppend(t, stores.Conversations(), topicScope, state.Message{
 		Name:          "Alice",
 		Username:      "alice",
 		Text:          "topic one",
@@ -33,7 +33,7 @@ func TestReplyBuilderUsesSameTopicHistoryOnly(t *testing.T) {
 		TopicID:       topicScope.TopicID,
 		CreatedAt:     time.Now().UTC(),
 	})
-	stores.Conversations().AppendMessage(otherScope, state.Message{
+	mustAppend(t, stores.Conversations(), otherScope, state.Message{
 		Name:          "Bob",
 		Username:      "bob",
 		Text:          "topic two",
@@ -42,10 +42,14 @@ func TestReplyBuilderUsesSameTopicHistoryOnly(t *testing.T) {
 		TopicID:       otherScope.TopicID,
 		CreatedAt:     time.Now().UTC(),
 	})
-	_ = stores.Conversations().SetEarlierSummary(topicScope, "same topic summary", 1, 0)
-	_ = stores.Conversations().SetEarlierSummary(otherScope, "wrong topic summary", 1, 0)
+	if !commitSummary(t, stores.Conversations(), topicScope, "same topic summary", 1, mustSnapshot(t, stores.Conversations(), topicScope).Revision) {
+		t.Fatal("expected summary commit to succeed")
+	}
+	if !commitSummary(t, stores.Conversations(), otherScope, "wrong topic summary", 1, mustSnapshot(t, stores.Conversations(), otherScope).Revision) {
+		t.Fatal("expected summary commit to succeed")
+	}
 
-	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+	ctx := mustBuildReplyContext(t, builder, ReplyInput{
 		Window: Window{Recent: 15, SummaryTail: 100},
 		Chat: ChatContext{
 			Title: "Example",
@@ -93,7 +97,7 @@ func TestReplyBuilderRendersCompactHistoryAndHydratesImages(t *testing.T) {
 	})
 
 	scope := state.ConversationScope{ChatID: 10}
-	stores.Conversations().AppendMessage(scope, state.Message{
+	mustAppend(t, stores.Conversations(), scope, state.Message{
 		Name:          "Alice",
 		Username:      "alice",
 		Text:          "look at this",
@@ -108,7 +112,7 @@ func TestReplyBuilderRendersCompactHistoryAndHydratesImages(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	})
 
-	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+	ctx := mustBuildReplyContext(t, builder, ReplyInput{
 		Window: Window{Recent: 15, SummaryTail: 100},
 		Chat:   ChatContext{Type: "group"},
 		User: UserContext{
@@ -177,14 +181,14 @@ func TestReplyBuilderUsesRecentLimitWithoutSummary(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 10}
 	for _, text := range []string{"one", "two", "three"} {
-		stores.Conversations().AppendMessage(scope, state.Message{
+		mustAppend(t, stores.Conversations(), scope, state.Message{
 			Name:      "Alice",
 			Text:      text,
 			CreatedAt: time.Now().UTC(),
 		})
 	}
 
-	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+	ctx := mustBuildReplyContext(t, builder, ReplyInput{
 		Window:         Window{Recent: 2, SummaryTail: 100},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
@@ -212,15 +216,17 @@ func TestReplyBuilderUsesUnsummarizedTailWhenSummaryExists(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 10}
 	for _, text := range []string{"one", "two", "three", "four"} {
-		stores.Conversations().AppendMessage(scope, state.Message{
+		mustAppend(t, stores.Conversations(), scope, state.Message{
 			Name:      "Alice",
 			Text:      text,
 			CreatedAt: time.Now().UTC(),
 		})
 	}
-	_ = stores.Conversations().SetEarlierSummary(scope, "summary of one and two", 2, 0)
+	if !commitSummary(t, stores.Conversations(), scope, "summary of one and two", 2, mustSnapshot(t, stores.Conversations(), scope).Revision) {
+		t.Fatal("expected summary commit to succeed")
+	}
 
-	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+	ctx := mustBuildReplyContext(t, builder, ReplyInput{
 		Window:         Window{Recent: 2, SummaryTail: 100},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
@@ -255,7 +261,7 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 10}
 	for _, text := range []string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"} {
-		stores.Conversations().AppendMessage(scope, state.Message{
+		mustAppend(t, stores.Conversations(), scope, state.Message{
 			Name:      "Alice",
 			Text:      text,
 			CreatedAt: time.Now().UTC(),
@@ -263,9 +269,11 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 	}
 	// Mid-rebuild state: the summary covers only the first two messages,
 	// leaving an eight-message raw middle.
-	_ = stores.Conversations().SetEarlierSummary(scope, "partial summary", 2, 0)
+	if !commitSummary(t, stores.Conversations(), scope, "partial summary", 2, mustSnapshot(t, stores.Conversations(), scope).Revision) {
+		t.Fatal("expected summary commit to succeed")
+	}
 
-	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+	ctx := mustBuildReplyContext(t, builder, ReplyInput{
 		Window:         Window{Recent: 15, SummaryTail: 4},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
@@ -287,7 +295,7 @@ func TestReplyBuilderBoundsRawTailDuringPartialSummary(t *testing.T) {
 	bounded := NewReplyBuilder(stores.Conversations(), func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		return messages
 	})
-	ctx = bounded.BuildReplyContext(context.Background(), ReplyInput{
+	ctx = mustBuildReplyContext(t, bounded, ReplyInput{
 		Window:         Window{Recent: 15, SummaryTail: 25},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,
@@ -312,14 +320,14 @@ func TestReplyBuilderKeepsFullHistoryWhenSummarizationDisabled(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 10}
 	for i := 0; i < 20; i++ {
-		stores.Conversations().AppendMessage(scope, state.Message{
+		mustAppend(t, stores.Conversations(), scope, state.Message{
 			Name:      "Alice",
 			Text:      fmt.Sprintf("message %d", i),
 			CreatedAt: time.Now().UTC(),
 		})
 	}
 
-	ctx := builder.BuildReplyContext(context.Background(), ReplyInput{
+	ctx := mustBuildReplyContext(t, builder, ReplyInput{
 		Window:         Window{Recent: 0, SummaryTail: 10},
 		Chat:           ChatContext{Type: "group"},
 		Scope:          scope,

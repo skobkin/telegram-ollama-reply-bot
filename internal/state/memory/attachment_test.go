@@ -25,12 +25,12 @@ func TestConversationStoreClonesAttachments(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 10}
 
 	original := &state.Attachment{Kind: state.AttachmentPoll, Label: `"Lunch?" — Pizza / Sushi`}
-	store.AppendMessage(scope, state.Message{Name: "Bot", IsMe: true, MessageID: 5, Attachment: original})
+	mustAppend(t, store, scope, state.Message{Name: "Bot", IsMe: true, MessageID: 5, Attachment: original})
 
 	// The caller's own pointer must not alias stored state either.
 	original.Label = "mutated by the caller"
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Attachment == nil {
 		t.Fatalf("attachment lost: %+v", snapshot.Messages)
 	}
@@ -39,7 +39,7 @@ func TestConversationStoreClonesAttachments(t *testing.T) {
 	}
 
 	snapshot.Messages[0].Attachment.Label = "mutated via snapshot"
-	again := store.Snapshot(scope)
+	again := mustSnapshot(t, store, scope)
 	if got := again.Messages[0].Attachment.Label; got != `"Lunch?" — Pizza / Sushi` {
 		t.Fatalf("snapshot aliased stored state: %q", got)
 	}
@@ -77,13 +77,13 @@ func TestSearchFindsMessagesByAttachmentLabel(t *testing.T) {
 
 	store := newAttachmentTestStore()
 	scope := state.ConversationScope{ChatID: 10}
-	store.AppendMessage(scope, state.Message{Name: "Alice", Text: "what should we eat?", MessageID: 1})
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{Name: "Alice", Text: "what should we eat?", MessageID: 1})
+	mustAppend(t, store, scope, state.Message{
 		Name: "Bot", IsMe: true, MessageID: 2,
 		Attachment: &state.Attachment{Kind: state.AttachmentPoll, Label: `"Dinner?" — Pizza / Sushi`},
 	})
 
-	matches := store.Search(scope, state.HistorySearchQuery{
+	matches := mustSearch(t, store, scope, state.HistorySearchQuery{
 		Keywords:  []string{"sushi"},
 		MatchMode: state.HistorySearchMatchModeAny,
 		Limit:     5,

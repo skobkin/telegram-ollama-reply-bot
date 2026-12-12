@@ -21,7 +21,7 @@ const (
 // retained neighbours on each side. Neighbours are ordered by Telegram message
 // ID (monotonic within a chat), independent of insertion order, and listed
 // nearest first so budget reduction drops the farthest ones first.
-func (r *Runtime) getMessageContext(_ context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
+func (r *Runtime) getMessageContext(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var payload struct {
 		MessageID int  `json:"message_id"`
 		Before    *int `json:"before"`
@@ -41,7 +41,10 @@ func (r *Runtime) getMessageContext(_ context.Context, callCtx CallContext, args
 		return toolResult{}, invalidArguments(fmt.Sprintf("before and after must be between 0 and %d.", messageContextMaxNeighbours))
 	}
 
-	snapshot := r.history.Snapshot(callCtx.Scope)
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+	}
 	index := buildThreadMessageIndex(snapshot.Messages) // merges duplicates; skips ID 0
 	ids := make([]int, 0, len(index))
 	for id := range index {

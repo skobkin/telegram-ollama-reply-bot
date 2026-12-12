@@ -36,7 +36,7 @@ func TestDecisionHistoryFollowsTheSettingsSnapshot(t *testing.T) {
 	})
 	scope := state.ConversationScope{ChatID: -100999}
 	for i := 1; i <= 6; i++ {
-		p.history.AppendMessage(scope, state.Message{
+		mustAppend(t, p.history, scope, state.Message{
 			MessageID: 100 + i,
 			Name:      "Dana",
 			Text:      fmt.Sprintf("seeded-note-%d", i),
@@ -103,7 +103,7 @@ func TestDecisionRequestFollowsTheSnapshotLimits(t *testing.T) {
 	})
 	scope := state.ConversationScope{ChatID: -100999}
 	for i := 1; i <= 30; i++ {
-		p.history.AppendMessage(scope, state.Message{
+		mustAppend(t, p.history, scope, state.Message{
 			MessageID: 100 + i,
 			Name:      "Dana",
 			Text:      fmt.Sprintf("note %d %s", i, strings.Repeat("long chatter ", 60)),

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"time"
 )
 
@@ -83,17 +84,26 @@ type ConversationSnapshot struct {
 	Revision int64
 }
 
+// ConversationStore is the conversation history storage contract (see
+// docs/specs/history_storage_contract.md). Every operation takes a context
+// and returns an error: a canceled or expired context is returned as is
+// before anything is changed, and a remote backend reports ErrUnavailable and
+// the other storage errors. Normal absence and idempotent no-ops are in-band
+// results, not errors.
 type ConversationStore interface {
-	AppendMessage(scope ConversationScope, msg Message)
-	Snapshot(scope ConversationScope) ConversationSnapshot
-	Search(scope ConversationScope, query HistorySearchQuery) []HistorySearchMatch
+	// AppendMessage adds one message to the scope's history.
+	AppendMessage(ctx context.Context, scope ConversationScope, msg Message) (AppendResult, error)
+	// Snapshot returns a copy of the scope's raw history and summary state; a
+	// scope without a conversation yields an empty snapshot with Revision 0.
+	Snapshot(ctx context.Context, scope ConversationScope) (ConversationSnapshot, error)
+	Search(ctx context.Context, scope ConversationScope, query HistorySearchQuery) ([]HistorySearchMatch, error)
 	// SetEarlierSummary stores a summary covering the first
 	// summaryMessageCount raw messages. historyRevision must be the
 	// Revision of the snapshot the summary was rendered from: if the raw
 	// history changed in the meantime (reaction change, head trim) or the
 	// stream no longer exists (reset, eviction), the commit is rejected and
-	// returns false instead of restoring stale derived state.
-	SetEarlierSummary(scope ConversationScope, text string, summaryMessageCount int, historyRevision int64) bool
+	// returns ErrStale instead of restoring stale derived state.
+	SetEarlierSummary(ctx context.Context, scope ConversationScope, text string, summaryMessageCount int, historyRevision int64) error
 	// SetMessageReactions atomically replaces all reactions of a single user
 	// on one of the bot's own messages (IsMe) identified by its Telegram
 	// message ID within the chat. It handles incoming Telegram reaction
@@ -103,36 +113,38 @@ type ConversationStore interface {
 	// Telegram update ID of the reaction update: concurrent handlers do not
 	// preserve arrival order, so a call whose updateSeq is not newer than the
 	// last applied one for this user and message is rejected as stale,
-	// including after removals. An empty reactions slice removes that user's
-	// reactions. Returns false when the target message is not in history
-	// (restart, trim, reset, or a reaction on a non-bot message).
-	SetMessageReactions(chatID int64, messageID int, userID int64, updateSeq int64, reactions []Reaction) bool
+	// including after removals (ReactionStale). An empty reactions slice removes
+	// that user's reactions. Reports ReactionTargetMissing when the target
+	// message is not in history (restart, trim, reset, or a reaction on a
+	// non-bot message).
+	SetMessageReactions(ctx context.Context, chatID int64, messageID int, userID int64, updateSeq int64, reactions []Reaction) (ReactionResult, error)
 	// SetBotReaction records the bot's own reaction on an existing user
 	// message (!IsMe) in the given conversation scope, identified by its
 	// Telegram message ID. It replaces only the bot's previous entry for
 	// that message (Telegram allows one bot reaction per message) and
 	// preserves every other user's reactions. Recording the identical
-	// reaction again reports true without touching accounting or revisions.
+	// reaction again reports ReactionUnchanged without touching accounting or
+	// revisions.
 	// Outgoing actions have no Telegram update sequence — bots never observe
 	// their own reactions — so ordering is the sender's responsibility
 	// (per-target serialization) and no staleness sequencing applies here.
 	// Unlike SetMessageReactions the lookup is scope-direct: the sender
-	// knows the exact conversation scope of the triggering message. Returns
-	// false when the stream or target message is missing (restart, trim,
-	// reset) or the target is a bot message; a confirmed Telegram send still
-	// counts as a successful tool action in that case.
-	SetBotReaction(scope ConversationScope, messageID int, reaction Reaction) bool
+	// knows the exact conversation scope of the triggering message. Reports
+	// ReactionTargetMissing when the stream or target message is missing
+	// (restart, trim, reset) or the target is a bot message; a confirmed
+	// Telegram send still counts as a successful tool action in that case.
+	SetBotReaction(ctx context.Context, scope ConversationScope, messageID int, reaction Reaction) (ReactionResult, error)
 	// RememberSearchURLs records URLs returned by a web search or by a feed
 	// tool (feed URLs from find_feeds, item links from read_feed) in this
 	// conversation, so the URL fetch policy can still trust them in a later
 	// run. The set keeps the newest unique entries up to a fixed bound, is
 	// never persisted, and is dropped with the conversation (reset,
 	// eviction). Nothing is stored for a scope without a conversation.
-	RememberSearchURLs(scope ConversationScope, urls []string)
+	RememberSearchURLs(ctx context.Context, scope ConversationScope, urls []string) error
 	// SearchURLs returns the remembered tool-returned URLs, oldest first.
-	SearchURLs(scope ConversationScope) []string
-	Reset(scope ConversationScope)
-	ResetChat(chatID int64)
+	SearchURLs(ctx context.Context, scope ConversationScope) ([]string, error)
+	Reset(ctx context.Context, scope ConversationScope) error
+	ResetChat(ctx context.Context, chatID int64) error
 }
 
 type ImageStore interface {

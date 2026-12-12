@@ -130,7 +130,7 @@ func newImageParticipation(t *testing.T, describeBefore bool, answers map[string
 	stop := p.bot.SetProactiveDecisions(client, &fakePersonaSource{})
 	t.Cleanup(stop)
 
-	p.history.AppendMessage(state.ConversationScope{ChatID: imageChatID}, state.Message{
+	mustAppend(t, p.history, state.ConversationScope{ChatID: imageChatID}, state.Message{
 		ChatID: imageChatID, MessageID: 5, Name: "Hana", Text: "an older picture",
 		HasImage: true, ImageMeta: &state.ImageMeta{FileID: historyPhotoID},
 		CreatedAt: time.Now().Add(-time.Hour),

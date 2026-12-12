@@ -21,7 +21,7 @@ func TestRecordBotMessageUsesIdentitySeededBeforeRun(t *testing.T) {
 	p.bot.SetIdentity(&tg.BotFullInfo{ID: 999, FirstName: "Kitsu Bot", Username: "kitsubot", IsBot: true})
 	p.bot.RecordBotMessage(context.Background(), scope, state.Message{Text: "Reminder: water plants", MessageID: 31})
 
-	messages := p.store.Snapshot(scope).Messages
+	messages := mustSnapshot(t, p.store, scope).Messages
 	if len(messages) != 1 {
 		t.Fatalf("expected one recorded message, got %+v", messages)
 	}
@@ -57,7 +57,7 @@ func TestRecordBotMessageIdentityIsSafeAgainstConcurrentRefresh(t *testing.T) {
 	}()
 	wg.Wait()
 
-	messages := p.store.Snapshot(scope).Messages
+	messages := mustSnapshot(t, p.store, scope).Messages
 	if len(messages) != rounds {
 		t.Fatalf("recorded %d messages, want %d", len(messages), rounds)
 	}

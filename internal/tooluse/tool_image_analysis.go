@@ -52,7 +52,7 @@ const (
 // chat/topic so the model can pick the right message_id before a paid
 // analysis. It is strictly local: no cache wiring, no network fetch, no
 // recognition.
-func (r *Runtime) listRecentImages(_ context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
+func (r *Runtime) listRecentImages(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var payload struct {
 		Limit int `json:"limit"`
 	}
@@ -66,7 +66,10 @@ func (r *Runtime) listRecentImages(_ context.Context, callCtx CallContext, args 
 		payload.Limit = maxRecentImagesResultLimit
 	}
 
-	snapshot := r.history.Snapshot(callCtx.Scope)
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+	}
 	candidates := scopeMessageCandidates(callCtx.Scope, callCtx.Requester, snapshot.Messages)
 
 	sources := make([]state.Message, 0, payload.Limit)
@@ -247,7 +250,10 @@ func (r *Runtime) analyzeImage(ctx context.Context, callCtx CallContext, args js
 		return result, nil
 	}
 
-	snapshot := r.history.Snapshot(callCtx.Scope)
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+	}
 	meta := resolveScopeImage(callCtx.Scope, callCtx.Requester, snapshot.Messages, payload.MessageID)
 	if meta == nil {
 		// Deliberately indistinguishable for never-existed, evicted,

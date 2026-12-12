@@ -1,7 +1,9 @@
 package memory
 
 import (
+	"context"
 	"log/slog"
+	"math/rand/v2"
 	"strconv"
 	"sync"
 	"time"
@@ -125,6 +127,14 @@ type ConversationStore struct {
 	topicIndex       map[int64]map[string]struct{}
 	userIndex        map[int64]map[string]struct{}
 	featureTypeIndex map[string]map[string]struct{}
+	// lastRevision is the last revision handed out; revisions are unique
+	// store-wide, so a stale commit can never match a recreated stream.
+	lastRevision int64
+	// ids is the chat-wide dedupe index: chat ID -> positive Telegram message
+	// ID -> key of the stream retaining it. idsPeak is the per-chat high-water
+	// record count used to decide when a prune rebuilds the map.
+	ids     map[int64]map[int]string
+	idsPeak map[int64]int
 }
 
 func newConversationStore(cfg Config, logger *slog.Logger, budget *budgetTracker) *ConversationStore {
@@ -139,17 +149,41 @@ func newConversationStore(cfg Config, logger *slog.Logger, budget *budgetTracker
 		topicIndex:       make(map[int64]map[string]struct{}),
 		userIndex:        make(map[int64]map[string]struct{}),
 		featureTypeIndex: make(map[string]map[string]struct{}),
+		ids:              make(map[int64]map[int]string),
+		idsPeak:          make(map[int64]int),
+		// A random start keeps revisions from a previous process from matching.
+		lastRevision: rand.Int64N(1 << 40), //nolint:gosec // revision seed, not a secret
 	}
 }
 
-func (s *ConversationStore) AppendMessage(scope state.ConversationScope, msg state.Message) {
+// nextRevision returns a revision no stream has had before. It starts above 0,
+// which Snapshot reports for a missing stream. Callers hold s.mu.
+func (s *ConversationStore) nextRevision() int64 {
+	s.lastRevision++
+
+	return s.lastRevision
+}
+
+func (s *ConversationStore) AppendMessage(ctx context.Context, scope state.ConversationScope, msg state.Message) (state.AppendResult, error) {
+	if err := ctx.Err(); err != nil {
+		return state.AppendResult{}, err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// A positive message ID is unique per chat, whatever the topic: a repeat
+	// changes nothing, not even the stream order or a stream's revision.
+	if msg.MessageID > 0 {
+		if _, present := s.lookupMessageID(scope.ChatID, msg.MessageID); present {
+			return state.AppendResult{Status: state.AppendAlreadyPresent}, nil
+		}
+	}
 
 	key := scopeKey(scope)
 	bucket, ok := s.streams[key]
 	if !ok {
-		bucket = &conversationBucket{scope: scope}
+		bucket = &conversationBucket{scope: scope, revision: s.nextRevision()}
 		s.streams[key] = bucket
 		s.streamOrder = append(s.streamOrder, key)
 		s.addStreamIndex(scope, key)
@@ -170,6 +204,10 @@ func (s *ConversationStore) AppendMessage(scope state.ConversationScope, msg sta
 	beforeSearchBytes := bucket.searchIndex.bytes
 	bucket.searchIndex.appendMessage(len(bucket.messages)-1, cloned)
 	size += bucket.searchIndex.bytes - beforeSearchBytes
+	if msg.MessageID > 0 {
+		s.addMessageID(scope.ChatID, msg.MessageID, key)
+		size += messageIDRecordApproxBytes
+	}
 	bucket.bytes += size
 	bucket.lastUpdatedAt = time.Now().UTC()
 	s.totalBytes += size
@@ -177,15 +215,21 @@ func (s *ConversationStore) AppendMessage(scope state.ConversationScope, msg sta
 	s.touchStreamOrder(key)
 	s.evictIfNeeded()
 	s.budget.Set("conversation", s.totalBytes)
+
+	return state.AppendResult{Status: state.AppendStored}, nil
 }
 
-func (s *ConversationStore) Snapshot(scope state.ConversationScope) state.ConversationSnapshot {
+func (s *ConversationStore) Snapshot(ctx context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return state.ConversationSnapshot{}, err
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	bucket, ok := s.streams[scopeKey(scope)]
 	if !ok {
-		return state.ConversationSnapshot{Messages: make([]state.Message, 0)}
+		return state.ConversationSnapshot{Messages: make([]state.Message, 0)}, nil
 	}
 
 	result := state.ConversationSnapshot{
@@ -198,10 +242,14 @@ func (s *ConversationStore) Snapshot(scope state.ConversationScope) state.Conver
 		Revision:            bucket.revision,
 	}
 
-	return result
+	return result, nil
 }
 
-func (s *ConversationStore) SetEarlierSummary(scope state.ConversationScope, text string, summaryMessageCount int, historyRevision int64) bool {
+func (s *ConversationStore) SetEarlierSummary(ctx context.Context, scope state.ConversationScope, text string, summaryMessageCount int, historyRevision int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -210,7 +258,7 @@ func (s *ConversationStore) SetEarlierSummary(scope state.ConversationScope, tex
 	if !ok {
 		// No lazy bucket creation: the stream is gone (reset or eviction)
 		// and committing would resurrect a summary with no history behind it.
-		return false
+		return state.ErrStale
 	}
 	if historyRevision != bucket.revision {
 		// The raw history changed while the summary was being generated;
@@ -219,7 +267,7 @@ func (s *ConversationStore) SetEarlierSummary(scope state.ConversationScope, tex
 			"chat_id", scope.ChatID, "topic_id", scope.TopicID,
 			"commit_revision", historyRevision, "current_revision", bucket.revision)
 
-		return false
+		return state.ErrStale
 	}
 
 	oldSize := int64(len(bucket.earlierSummary))
@@ -232,6 +280,7 @@ func (s *ConversationStore) SetEarlierSummary(scope state.ConversationScope, tex
 	}
 	bucket.earlierSummary = text
 	bucket.summaryMessageCount = summaryMessageCount
+	bucket.revision = s.nextRevision()
 	bucket.lastUpdatedAt = time.Now().UTC()
 	bucket.bytes += newSize - oldSize
 	s.totalBytes += newSize - oldSize
@@ -239,102 +288,113 @@ func (s *ConversationStore) SetEarlierSummary(scope state.ConversationScope, tex
 	s.evictIfNeeded()
 	s.budget.Set("conversation", s.totalBytes)
 
-	return true
+	return nil
 }
 
-func (s *ConversationStore) SetMessageReactions(chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) bool {
+func (s *ConversationStore) SetMessageReactions(ctx context.Context, chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) (state.ReactionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return state.ReactionResult{}, err
+	}
+
 	if messageID <= 0 {
-		return false
+		return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for key := range s.chatIndex[chatID] {
-		bucket, ok := s.streams[key]
-		if !ok {
+	key, indexed := s.lookupMessageID(chatID, messageID)
+	if !indexed {
+		return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
+	}
+	bucket, ok := s.streams[key]
+	if !ok {
+		return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
+	}
+
+	// The index names the one stream retaining the ID; scanning that stream
+	// backwards finds the message fastest, as reactions overwhelmingly land on
+	// recent replies.
+	for i := len(bucket.messages) - 1; i >= 0; i-- {
+		msg := &bucket.messages[i]
+		if msg.MessageID != messageID || !msg.IsMe {
 			continue
 		}
 
-		// Telegram message IDs are unique per chat, so scanning backwards finds
-		// the target fastest: reactions overwhelmingly land on recent replies.
-		for i := len(bucket.messages) - 1; i >= 0; i-- {
-			msg := &bucket.messages[i]
-			if msg.MessageID != messageID || !msg.IsMe {
-				continue
-			}
+		// Reaction updates are dispatched concurrently, so arrival order is
+		// not update order: reject anything not newer than the last applied
+		// change for this user and message (also covers removals, whose
+		// empty result carries the sequence instead).
+		seqKey := reactionSeqKey{messageID: int64(messageID), userID: userID}
+		if lastSeq, tracked := bucket.reactionSeq[seqKey]; tracked && updateSeq <= lastSeq {
+			s.logger.Debug("rejecting stale reaction update",
+				"chat_id", chatID, "message_id", messageID, "user_id", userID,
+				"update_seq", updateSeq, "last_seq", lastSeq)
 
-			// Reaction updates are dispatched concurrently, so arrival order is
-			// not update order: reject anything not newer than the last applied
-			// change for this user and message (also covers removals, whose
-			// empty result carries the sequence instead).
-			seqKey := reactionSeqKey{messageID: int64(messageID), userID: userID}
-			if lastSeq, tracked := bucket.reactionSeq[seqKey]; tracked && updateSeq <= lastSeq {
-				s.logger.Debug("rejecting stale reaction update",
-					"chat_id", chatID, "message_id", messageID, "user_id", userID,
-					"update_seq", updateSeq, "last_seq", lastSeq)
-
-				return true
-			}
-
-			now := time.Now().UTC()
-			kept := make([]state.Reaction, 0, len(msg.Reactions)+len(reactions))
-			for _, existing := range msg.Reactions {
-				if existing.UserID != userID {
-					kept = append(kept, existing)
-				}
-			}
-			for _, reaction := range reactions {
-				reaction.UpdatedAt = now
-				kept = append(kept, reaction)
-			}
-
-			before := messageApproxBytes(*msg)
-			msg.Reactions = kept
-			after := messageApproxBytes(*msg)
-			bucket.bytes += after - before
-			s.totalBytes += after - before
-
-			if bucket.reactionSeq == nil {
-				bucket.reactionSeq = make(map[reactionSeqKey]int64)
-			}
-			bucket.reactionSeq[seqKey] = updateSeq
-			if size := len(bucket.reactionSeq); size > bucket.reactionSeqPeak {
-				bucket.reactionSeqPeak = size
-			}
-			seqBytes := int64(len(bucket.reactionSeq)) * reactionSeqRecordApproxBytes
-			bucket.bytes += seqBytes - bucket.reactionSeqBytes
-			s.totalBytes += seqBytes - bucket.reactionSeqBytes
-			bucket.reactionSeqBytes = seqBytes
-
-			// A reaction change on an already-summarized message makes the
-			// cached summary stale (it embeds the old reaction rendering), so
-			// drop it and let the next summarization rebuild from raw history.
-			if i < bucket.summaryMessageCount {
-				s.clearBucketSummary(bucket)
-			}
-			// Any applied reaction change can invalidate in-flight summary
-			// generation, so bump the revision to reject its commit.
-			bucket.revision++
-
-			bucket.lastUpdatedAt = now
-			s.touchStreamOrder(key)
-			s.evictIfNeeded()
-			s.budget.Set("conversation", s.totalBytes)
-
-			return true
+			return state.ReactionResult{Status: state.ReactionStale}, nil
 		}
+
+		now := time.Now().UTC()
+		kept := make([]state.Reaction, 0, len(msg.Reactions)+len(reactions))
+		for _, existing := range msg.Reactions {
+			if existing.UserID != userID {
+				kept = append(kept, existing)
+			}
+		}
+		for _, reaction := range reactions {
+			reaction.UpdatedAt = now
+			kept = append(kept, reaction)
+		}
+
+		before := messageApproxBytes(*msg)
+		msg.Reactions = kept
+		after := messageApproxBytes(*msg)
+		bucket.bytes += after - before
+		s.totalBytes += after - before
+
+		if bucket.reactionSeq == nil {
+			bucket.reactionSeq = make(map[reactionSeqKey]int64)
+		}
+		bucket.reactionSeq[seqKey] = updateSeq
+		if size := len(bucket.reactionSeq); size > bucket.reactionSeqPeak {
+			bucket.reactionSeqPeak = size
+		}
+		seqBytes := int64(len(bucket.reactionSeq)) * reactionSeqRecordApproxBytes
+		bucket.bytes += seqBytes - bucket.reactionSeqBytes
+		s.totalBytes += seqBytes - bucket.reactionSeqBytes
+		bucket.reactionSeqBytes = seqBytes
+
+		// A reaction change on an already-summarized message makes the
+		// cached summary stale (it embeds the old reaction rendering), so
+		// drop it and let the next summarization rebuild from raw history.
+		if i < bucket.summaryMessageCount {
+			s.clearBucketSummary(bucket)
+		}
+		// Any applied reaction change can invalidate in-flight summary
+		// generation, so bump the revision to reject its commit.
+		bucket.revision = s.nextRevision()
+
+		bucket.lastUpdatedAt = now
+		s.touchStreamOrder(key)
+		s.evictIfNeeded()
+		s.budget.Set("conversation", s.totalBytes)
+
+		return state.ReactionResult{Status: state.ReactionApplied}, nil
 	}
 
-	return false
+	return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 }
 
 // SetBotReaction records the bot's own reaction on a user message in the
 // exact conversation scope of the triggering message. See the
 // ConversationStore interface for the contract.
-func (s *ConversationStore) SetBotReaction(scope state.ConversationScope, messageID int, reaction state.Reaction) bool {
+func (s *ConversationStore) SetBotReaction(ctx context.Context, scope state.ConversationScope, messageID int, reaction state.Reaction) (state.ReactionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return state.ReactionResult{}, err
+	}
+
 	if messageID <= 0 {
-		return false
+		return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 	}
 
 	s.mu.Lock()
@@ -342,7 +402,7 @@ func (s *ConversationStore) SetBotReaction(scope state.ConversationScope, messag
 
 	bucket, ok := s.streams[scopeKey(scope)]
 	if !ok {
-		return false
+		return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 	}
 
 	// Telegram message IDs are unique per chat, so scanning backwards finds
@@ -360,7 +420,7 @@ func (s *ConversationStore) SetBotReaction(scope state.ConversationScope, messag
 				existing.Emoji == reaction.Emoji &&
 				existing.Name == reaction.Name &&
 				existing.Username == reaction.Username {
-				return true
+				return state.ReactionResult{Status: state.ReactionUnchanged}, nil
 			}
 		}
 
@@ -392,27 +452,37 @@ func (s *ConversationStore) SetBotReaction(scope state.ConversationScope, messag
 		}
 		// Any applied reaction change can invalidate in-flight summary
 		// generation, so bump the revision to reject its commit.
-		bucket.revision++
+		bucket.revision = s.nextRevision()
 
 		bucket.lastUpdatedAt = now
 		s.touchStreamOrder(scopeKey(scope))
 		s.evictIfNeeded()
 		s.budget.Set("conversation", s.totalBytes)
 
-		return true
+		return state.ReactionResult{Status: state.ReactionApplied}, nil
 	}
 
-	return false
+	return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 }
 
-func (s *ConversationStore) Reset(scope state.ConversationScope) {
+func (s *ConversationStore) Reset(ctx context.Context, scope state.ConversationScope) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.removeStream(scopeKey(scope))
 	s.budget.Set("conversation", s.totalBytes)
+
+	return nil
 }
 
-func (s *ConversationStore) ResetChat(chatID int64) {
+func (s *ConversationStore) ResetChat(ctx context.Context, chatID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -421,6 +491,8 @@ func (s *ConversationStore) ResetChat(chatID int64) {
 		s.removeStream(key)
 	}
 	s.budget.Set("conversation", s.totalBytes)
+
+	return nil
 }
 
 func (s *ConversationStore) addStreamIndex(scope state.ConversationScope, key string) {
@@ -457,6 +529,9 @@ func (s *ConversationStore) removeStream(key string) {
 	s.totalBytes -= bucket.bytes
 	for _, msg := range bucket.messages {
 		s.dropUserIndex(key, msg)
+		if msg.MessageID > 0 {
+			s.dropMessageID(bucket.scope.ChatID, msg.MessageID, key)
+		}
 	}
 	dropIndexKey(s.chatIndex, bucket.scope.ChatID, key)
 	dropIndexKey(s.topicIndex, topicIndexKey(bucket.scope), key)
@@ -576,6 +651,12 @@ func (s *ConversationStore) trimBucketHead(key string, bucket *conversationBucke
 	s.totalBytes -= size
 	bucket.lastUpdatedAt = time.Now().UTC()
 	s.dropUserIndex(key, removed)
+	if removed.MessageID > 0 {
+		// The record's bytes were charged to the bucket on append.
+		s.dropMessageID(bucket.scope.ChatID, removed.MessageID, key)
+		bucket.bytes -= messageIDRecordApproxBytes
+		s.totalBytes -= messageIDRecordApproxBytes
+	}
 
 	// Once the raw prefix is trimmed, the cached summary no longer aligns with the
 	// available message sequence, so reset it and rebuild on future summarization.
@@ -584,7 +665,7 @@ func (s *ConversationStore) trimBucketHead(key string, bucket *conversationBucke
 	}
 	// Trimming changes the raw history and can invalidate in-flight summary
 	// generation just like a reaction change does.
-	bucket.revision++
+	bucket.revision = s.nextRevision()
 }
 
 func (s *ConversationStore) clearBucketSummary(bucket *conversationBucket) {

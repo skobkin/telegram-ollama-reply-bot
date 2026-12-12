@@ -10,7 +10,7 @@ import (
 	"telegram-ollama-reply-bot/internal/state"
 )
 
-func (r *Runtime) searchHistory(_ context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
+func (r *Runtime) searchHistory(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var payload struct {
 		Keywords  []string `json:"keywords"`
 		MatchMode string   `json:"match_mode"`
@@ -42,12 +42,18 @@ func (r *Runtime) searchHistory(_ context.Context, callCtx CallContext, args jso
 		payload.Limit = maxSearchHistoryResultLimit
 	}
 
-	snapshot := r.history.Snapshot(callCtx.Scope)
-	searchMatches := r.history.Search(callCtx.Scope, state.HistorySearchQuery{
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+	}
+	searchMatches, err := r.history.Search(ctx, callCtx.Scope, state.HistorySearchQuery{
 		Keywords:  payload.Keywords,
 		MatchMode: matchMode,
 		Limit:     payload.Limit,
 	})
+	if err != nil {
+		return toolResult{}, fmt.Errorf("search history: %w", err)
+	}
 	matches := make([]map[string]any, 0, len(searchMatches))
 	for _, match := range searchMatches {
 		msg := match.Message

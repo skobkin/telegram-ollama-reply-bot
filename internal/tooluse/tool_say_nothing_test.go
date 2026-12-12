@@ -260,7 +260,7 @@ func TestSayNothingAfterReactionAcrossRounds(t *testing.T) {
 	req := eventRequest()
 	req.Scope = state.ConversationScope{ChatID: 1}
 	req.RequestMessage.ChatID = 1
-	runtime.history.AppendMessage(req.Scope, req.RequestMessage)
+	mustAppend(t, runtime.history, req.Scope, req.RequestMessage)
 	result, err := runtime.ReplyWithTools(context.Background(), req)
 	if err != nil || !result.IntentionalSilence || result.Reply != "" || stub.buildCount != 2 {
 		t.Fatalf("unexpected result: %+v, %v", result, err)
@@ -268,7 +268,7 @@ func TestSayNothingAfterReactionAcrossRounds(t *testing.T) {
 	if sender.reactionCallCount() != 1 || len(result.ToolCalls) != 2 || result.ToolCalls[0].Status != execution.StatusOK {
 		t.Fatalf("reaction lost: %+v", result.ToolCalls)
 	}
-	snapshot := runtime.history.Snapshot(req.Scope)
+	snapshot := mustSnapshot(t, runtime.history, req.Scope)
 	if len(snapshot.Messages) != 1 || len(snapshot.Messages[0].Reactions) != 1 {
 		t.Fatalf("reaction history lost: %+v", snapshot.Messages)
 	}

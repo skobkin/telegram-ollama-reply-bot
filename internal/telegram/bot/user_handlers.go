@@ -246,7 +246,16 @@ func (b *Bot) resetHandler(ctx *th.Context, message t.Message) error {
 	chatID := message.Chat.ID
 	b.sendTyping(ctx.Context(), tu.ID(chatID))
 
-	b.ResetChatHistory(chatID)
+	if err := b.ResetChatHistory(ctx.Context(), chatID); err != nil {
+		logger.Error("cannot reset chat history", "chat_id", chatID, "error", err)
+		errreport.Capture(err)
+
+		// The history is still there: say so instead of confirming a reset
+		// that did not happen. The reset statistic stays untouched.
+		_, _ = b.sendMessage(ctx.Context(), b.reply(message, tu.Message(tu.ID(chatID), "Could not reset the chat history. Try again later.")))
+
+		return nil
+	}
 	b.stats.ChatHistoryReset()
 
 	_, err := b.sendMessage(ctx.Context(), b.reply(message, tu.Message(tu.ID(chatID), "Okay, let's start fresh.")))

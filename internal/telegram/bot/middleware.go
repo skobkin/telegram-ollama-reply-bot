@@ -6,6 +6,8 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/logging"
+	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/support/errreport"
 
 	t "github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
@@ -179,11 +181,23 @@ func (b *Bot) chatHistory(ctx *th.Context, update t.Update) error {
 	logger.Debug("saving message to history", "chat_id", message.Chat.ID, "has_image", len(message.Photo) > 0)
 
 	// Process message and store in context
-	msgData := b.tgUserMessageToMessageData(*message, false)
+	msgData := b.tgUserMessageToMessageData(b.handlerContext(ctx), *message, false)
 	ctx = ctx.WithValue(requestContextMessageDataKey, msgData)
 
-	// Save to history
-	b.saveChatMessageToHistory(msgData)
+	// Save to history. A failed save does not stop the update: handlers still
+	// get the message from the request context.
+	result, err := b.saveChatMessageToHistory(b.handlerContext(ctx), msgData)
+	switch {
+	case err != nil:
+		logger.Error("cannot save message to history",
+			"chat_id", message.Chat.ID, "message_id", message.MessageID, "error", err)
+		errreport.Capture(err)
+	case result.Status == state.AppendAlreadyPresent:
+		// A redelivered update: the message is already retained and nothing
+		// changed. Skipping the reply for it is a separate concern.
+		logger.Debug("message already in history",
+			"chat_id", message.Chat.ID, "message_id", message.MessageID)
+	}
 
 	return ctx.Next(update)
 }

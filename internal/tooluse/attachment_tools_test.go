@@ -33,8 +33,8 @@ func TestSearchHistoryReturnsAttachmentMessages(t *testing.T) {
 
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 1}
-	store.AppendMessage(scope, state.Message{Name: "alice", Text: "what should we eat?", MessageID: 1})
-	store.AppendMessage(scope, botPollMessage(2))
+	mustAppend(t, store, scope, state.Message{Name: "alice", Text: "what should we eat?", MessageID: 1})
+	mustAppend(t, store, scope, botPollMessage(2))
 
 	definition, _ := attachmentTestRuntime(store).registry.Lookup("search_history")
 	result, err := definition.Handler(context.Background(), CallContext{Scope: scope}, json.RawMessage(`{"keywords":["sushi"],"match_mode":"any"}`))
@@ -60,7 +60,7 @@ func TestSearchHistoryOmitsAttachmentKindForTextMessages(t *testing.T) {
 
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 1}
-	store.AppendMessage(scope, state.Message{Name: "alice", Text: "pizza night", MessageID: 1})
+	mustAppend(t, store, scope, state.Message{Name: "alice", Text: "pizza night", MessageID: 1})
 
 	definition, _ := attachmentTestRuntime(store).registry.Lookup("search_history")
 	result, _ := definition.Handler(context.Background(), CallContext{Scope: scope}, json.RawMessage(`{"keywords":["pizza"]}`))
@@ -148,8 +148,8 @@ func TestGetMessageThreadContextShowsTheRepliedToBotPoll(t *testing.T) {
 		ReplyTo:   &poll,
 		CreatedAt: poll.CreatedAt.Add(time.Minute),
 	}
-	store.AppendMessage(scope, poll)
-	store.AppendMessage(scope, current)
+	mustAppend(t, store, scope, poll)
+	mustAppend(t, store, scope, current)
 
 	definition, _ := attachmentTestRuntime(store).registry.Lookup("get_message_thread_context")
 	result, err := definition.Handler(context.Background(), CallContext{Scope: scope, Requester: current}, json.RawMessage(`{}`))

@@ -124,8 +124,14 @@ func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc) *Repl
 	return &ReplyBuilder{history: history, hydrate: hydrate}
 }
 
-func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) llm.ChatReplyContext {
-	snapshot := b.history.Snapshot(input.Scope)
+// BuildReplyContext assembles the reply context from the stored history. A
+// store error is returned as is: the reply must not be built from partial
+// history.
+func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) (llm.ChatReplyContext, error) {
+	snapshot, err := b.history.Snapshot(ctx, input.Scope)
+	if err != nil {
+		return llm.ChatReplyContext{}, fmt.Errorf("read history snapshot: %w", err)
+	}
 	metadata := retainedMetadata(snapshot.Messages)
 	history := b.hydrate(ctx, boundedMessages(snapshot, input.Window), input.Images)
 	current := hydrateOne(ctx, input.CurrentMessage, input.Images, b.hydrate)
@@ -138,7 +144,7 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 		UserMessage:     messageToLLM(current),
 	}
 
-	return result
+	return result, nil
 }
 
 // DecisionHistory returns the bounded, hydrated history snapshot of one
@@ -148,16 +154,22 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 // messages (0 means no cap), hydrated with the operation's image setting.
 // The second value is the committed summary of the trimmed prefix ("" when
 // the full history is present). Messages between that summary and a cap
-// below the window are not shown to the decision.
-func (b *ReplyBuilder) DecisionHistory(ctx context.Context, scope state.ConversationScope, window Window, limit int, images ImageRecognition) ([]state.Message, string) {
-	snapshot := b.history.Snapshot(scope)
+// below the window are not shown to the decision. A store error is returned
+// as is. ctx bounds the store read; hydrationCtx bounds the image recognition
+// of the hydration, which a proactive decision runs on its own shared
+// recognition deadline.
+func (b *ReplyBuilder) DecisionHistory(ctx, hydrationCtx context.Context, scope state.ConversationScope, window Window, limit int, images ImageRecognition) ([]state.Message, string, error) {
+	snapshot, err := b.history.Snapshot(ctx, scope)
+	if err != nil {
+		return nil, "", fmt.Errorf("read history snapshot: %w", err)
+	}
 	messages := boundedMessages(snapshot, window)
 	if limit > 0 && len(messages) > limit {
 		// Capped before hydration: images outside the cap are never described.
 		messages = messages[len(messages)-limit:]
 	}
 
-	return b.hydrate(ctx, messages, images), snapshot.EarlierSummary
+	return b.hydrate(hydrationCtx, messages, images), snapshot.EarlierSummary, nil
 }
 
 // boundedMessages applies a window to one store snapshot: from the summary

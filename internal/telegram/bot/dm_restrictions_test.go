@@ -21,6 +21,9 @@ import (
 type dmHistorySpy struct {
 	appended atomic.Int32
 
+	// appendErr, when set, makes AppendMessage fail (after counting the call).
+	appendErr error
+
 	reactionMu    sync.Mutex
 	reactionCalls int
 	lastReaction  reactionRecord
@@ -38,39 +41,51 @@ type reactionRecord struct {
 	reactions []state.Reaction
 }
 
-func (s *dmHistorySpy) AppendMessage(state.ConversationScope, state.Message) {
+func (s *dmHistorySpy) AppendMessage(context.Context, state.ConversationScope, state.Message) (state.AppendResult, error) {
 	s.appended.Add(1)
+	if s.appendErr != nil {
+		return state.AppendResult{}, s.appendErr
+	}
+
+	return state.AppendResult{Status: state.AppendStored}, nil
 }
 
-func (s *dmHistorySpy) Snapshot(state.ConversationScope) state.ConversationSnapshot {
-	return state.ConversationSnapshot{Messages: make([]state.Message, 0)}
+func (s *dmHistorySpy) Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error) {
+	return state.ConversationSnapshot{Messages: make([]state.Message, 0)}, nil
 }
 
-func (s *dmHistorySpy) Search(state.ConversationScope, state.HistorySearchQuery) []state.HistorySearchMatch {
+func (s *dmHistorySpy) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) ([]state.HistorySearchMatch, error) {
+	return nil, nil
+}
+
+func (s *dmHistorySpy) SetEarlierSummary(context.Context, state.ConversationScope, string, int, int64) error {
+	return state.ErrStale
+}
+func (s *dmHistorySpy) Reset(context.Context, state.ConversationScope) error { return nil }
+func (s *dmHistorySpy) ResetChat(context.Context, int64) error               { return nil }
+
+func (s *dmHistorySpy) RememberSearchURLs(context.Context, state.ConversationScope, []string) error {
 	return nil
 }
-
-func (s *dmHistorySpy) SetEarlierSummary(state.ConversationScope, string, int, int64) bool {
-	return false
+func (s *dmHistorySpy) SearchURLs(context.Context, state.ConversationScope) ([]string, error) {
+	return nil, nil
 }
-func (s *dmHistorySpy) Reset(state.ConversationScope) {}
-func (s *dmHistorySpy) ResetChat(int64)               {}
 
-func (s *dmHistorySpy) RememberSearchURLs(state.ConversationScope, []string) {}
-func (s *dmHistorySpy) SearchURLs(state.ConversationScope) []string          { return nil }
-
-func (s *dmHistorySpy) SetMessageReactions(chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) bool {
+func (s *dmHistorySpy) SetMessageReactions(_ context.Context, chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) (state.ReactionResult, error) {
 	s.reactionMu.Lock()
 	defer s.reactionMu.Unlock()
 
 	s.reactionCalls++
 	s.lastReaction = reactionRecord{chatID: chatID, messageID: messageID, userID: userID, updateSeq: updateSeq, reactions: reactions}
+	if s.reactionFound {
+		return state.ReactionResult{Status: state.ReactionApplied}, nil
+	}
 
-	return s.reactionFound
+	return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 }
 
-func (s *dmHistorySpy) SetBotReaction(state.ConversationScope, int, state.Reaction) bool {
-	return false
+func (s *dmHistorySpy) SetBotReaction(context.Context, state.ConversationScope, int, state.Reaction) (state.ReactionResult, error) {
+	return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 }
 
 func (s *dmHistorySpy) reactionCallCount() int {
@@ -117,12 +132,21 @@ func (s *dmCatalogSpy) GetAccessPolicy(context.Context) (adminconfig.AccessPolic
 func runDMGateChain(t *testing.T, cfg config.BotConfig, update tg.Update) (reached bool, history *dmHistorySpy, stats *statistics.Collector, catalog *dmCatalogSpy) {
 	t.Helper()
 
+	history = &dmHistorySpy{}
+	reached, stats, catalog = runDMGateChainWith(t, cfg, update, history)
+
+	return reached, history, stats, catalog
+}
+
+// runDMGateChainWith is runDMGateChain with a caller-prepared history spy.
+func runDMGateChainWith(t *testing.T, cfg config.BotConfig, update tg.Update, history *dmHistorySpy) (reached bool, stats *statistics.Collector, catalog *dmCatalogSpy) {
+	t.Helper()
+
 	bh, err := th.NewBotHandler(nil, make(chan tg.Update))
 	if err != nil {
 		t.Fatalf("NewBotHandler: %v", err)
 	}
 
-	history = &dmHistorySpy{}
 	stats = statistics.NewCollector(statistics.Config{})
 	catalog = &dmCatalogSpy{}
 
@@ -142,7 +166,7 @@ func runDMGateChain(t *testing.T, cfg config.BotConfig, update tg.Update) (reach
 
 	reached = history.appended.Load() > 0
 
-	return reached, history, stats, catalog
+	return reached, stats, catalog
 }
 
 func dmPrivateUpdate(fromID int64, text string) tg.Update {

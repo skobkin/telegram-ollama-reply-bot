@@ -262,10 +262,10 @@ type countingHistoryStore struct {
 	snapshots atomic.Int32
 }
 
-func (s *countingHistoryStore) Snapshot(scope state.ConversationScope) state.ConversationSnapshot {
+func (s *countingHistoryStore) Snapshot(ctx context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
 	s.snapshots.Add(1)
 
-	return s.ConversationStore.Snapshot(scope)
+	return s.ConversationStore.Snapshot(ctx, scope)
 }
 
 // apiActionSender forwards tool actions to the fake-API-backed telego bot,
@@ -980,7 +980,7 @@ func TestProactiveReactTurnIsReactionOnly(t *testing.T) {
 	}
 	// The suppressed text is never recorded: only the middleware-saved user
 	// message is in the conversation.
-	snapshot := p.history.Snapshot(state.ConversationScope{ChatID: -100999})
+	snapshot := mustSnapshot(t, p.history, state.ConversationScope{ChatID: -100999})
 	if len(snapshot.Messages) != 1 || snapshot.Messages[0].IsMe {
 		t.Fatalf("suppressed text must not be recorded, got %d messages", len(snapshot.Messages))
 	}
@@ -1021,7 +1021,7 @@ func TestProactiveReplyRunsOrdinaryPath(t *testing.T) {
 	if strings.Contains(hint, "Reaction-only run") {
 		t.Fatalf("reply turns must not carry the reaction-only restriction, got hint %q", hint)
 	}
-	snapshot := p.history.Snapshot(state.ConversationScope{ChatID: -100999})
+	snapshot := mustSnapshot(t, p.history, state.ConversationScope{ChatID: -100999})
 	if len(snapshot.Messages) != 2 {
 		t.Fatalf("delivered proactive reply must be recorded, got %d messages", len(snapshot.Messages))
 	}
@@ -1043,14 +1043,14 @@ func TestProactiveDecisionContextCarriesReactions(t *testing.T) {
 	scope := state.ConversationScope{ChatID: -100999}
 	// An earlier user message the bot has already reacted to: the store is
 	// the same one the ordinary turn path records into.
-	p.history.AppendMessage(scope, state.Message{
+	mustAppend(t, p.history, scope, state.Message{
 		MessageID: 90,
 		Name:      "Dana",
 		Text:      "earlier note worth a reaction",
 		ChatID:    -100999,
 		CreatedAt: time.Now().Add(-2 * time.Minute),
 	})
-	if !p.history.SetBotReaction(scope, 90, state.Reaction{
+	if !botReactionResolved(t, p.history, scope, 90, state.Reaction{
 		UserID:    testBotID.ID,
 		Name:      testBotID.FirstName,
 		Username:  testBotID.Username,
@@ -1611,7 +1611,9 @@ func TestProactiveLogsStayIdentifierFree(t *testing.T) {
 	p.llm.buildErr = llm.ErrTemplateProcessing
 	p.llm.mu.Unlock()
 
-	p.deliver(t, proactiveGroupUpdate("second probe message"))
+	second := proactiveGroupUpdate("second probe message")
+	second.Message.MessageID++ // a repeated ID would be a duplicate delivery, logged at ingress
+	p.deliver(t, second)
 	waitFor(t, func() bool { return p.llm.buildCount() >= 1 })
 	time.Sleep(150 * time.Millisecond)
 

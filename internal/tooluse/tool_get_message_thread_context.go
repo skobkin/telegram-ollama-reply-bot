@@ -3,6 +3,7 @@ package tooluse
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -18,8 +19,11 @@ const (
 	messageThreadAdjacentTotalMax   = 12
 )
 
-func (r *Runtime) getMessageThreadContext(_ context.Context, callCtx CallContext, _ json.RawMessage) (toolResult, error) {
-	snapshot := r.history.Snapshot(callCtx.Scope)
+func (r *Runtime) getMessageThreadContext(ctx context.Context, callCtx CallContext, _ json.RawMessage) (toolResult, error) {
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+	}
 	if isEmptyThreadMessage(callCtx.Requester) {
 		result := toolResult{
 			Status:  execution.StatusEmpty,

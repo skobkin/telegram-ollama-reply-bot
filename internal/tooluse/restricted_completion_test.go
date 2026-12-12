@@ -45,7 +45,7 @@ func TestRestrictedRunConfirmedReactionContext(t *testing.T) {
 			if mode == "ordinary_cancelled" {
 				req.AllowedTools = nil
 			}
-			runtime.history.AppendMessage(req.Scope, req.RequestMessage)
+			mustAppend(t, runtime.history, req.Scope, req.RequestMessage)
 			usage := llm.TokenUsage{PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5, Cost: 0.25}
 			stub.responses = []llm.Response{{Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
 				{ID: "reaction", Name: "set_reaction", Arguments: []byte(`{"emoji":"🎉"}`)},
@@ -90,7 +90,7 @@ func TestRestrictedRunConfirmedReactionContext(t *testing.T) {
 			if len(result.ToolCalls) != 1 || result.ToolCalls[0].Status != status || !result.ToolCalls[0].SideEffecting {
 				t.Fatalf("incorrect authoritative records: %+v", result.ToolCalls)
 			}
-			history := runtime.history.Snapshot(req.Scope)
+			history := mustSnapshot(t, runtime.history, req.Scope)
 			if len(history.Messages) != 1 || (len(history.Messages[0].Reactions) == 1) != (status == execution.StatusOK) {
 				t.Fatalf("incorrect reaction history: %+v", history.Messages)
 			}

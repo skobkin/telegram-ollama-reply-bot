@@ -21,16 +21,16 @@ func TestSearchURLsStayInTheirScope(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1, TopicID: 2}
 	others := []state.ConversationScope{{ChatID: 1, TopicID: 3}, {ChatID: 4, TopicID: 2}}
 	for _, each := range append([]state.ConversationScope{scope}, others...) {
-		store.AppendMessage(each, state.Message{Text: "hi"})
+		mustAppend(t, store, each, state.Message{Text: "hi"})
 	}
 
-	store.RememberSearchURLs(scope, []string{"https://a.example/", "https://b.example/"})
+	mustRememberSearchURLs(t, store, scope, []string{"https://a.example/", "https://b.example/"})
 
-	if got := store.SearchURLs(scope); !slices.Equal(got, []string{"https://a.example/", "https://b.example/"}) {
+	if got := mustSearchURLs(t, store, scope); !slices.Equal(got, []string{"https://a.example/", "https://b.example/"}) {
 		t.Fatalf("search urls = %q", got)
 	}
 	for _, other := range others {
-		if got := store.SearchURLs(other); len(got) != 0 {
+		if got := mustSearchURLs(t, store, other); len(got) != 0 {
 			t.Fatalf("scope %+v sees foreign urls: %q", other, got)
 		}
 	}
@@ -43,17 +43,17 @@ func TestSearchURLsAreBoundedAndDeduplicated(t *testing.T) {
 
 	store := newSearchURLStore(Config{})
 	scope := state.ConversationScope{ChatID: 1}
-	store.AppendMessage(scope, state.Message{Text: "hi"})
+	mustAppend(t, store, scope, state.Message{Text: "hi"})
 
 	url := func(i int) string { return fmt.Sprintf("https://example.com/%d", i) }
 	for i := range maxSearchURLsPerStream {
-		store.RememberSearchURLs(scope, []string{url(i)})
+		mustRememberSearchURLs(t, store, scope, []string{url(i)})
 	}
 	// Seeing the oldest again makes it the newest.
-	store.RememberSearchURLs(scope, []string{url(0), url(0), ""})
-	store.RememberSearchURLs(scope, []string{url(maxSearchURLsPerStream)})
+	mustRememberSearchURLs(t, store, scope, []string{url(0), url(0), ""})
+	mustRememberSearchURLs(t, store, scope, []string{url(maxSearchURLsPerStream)})
 
-	got := store.SearchURLs(scope)
+	got := mustSearchURLs(t, store, scope)
 	if len(got) != maxSearchURLsPerStream {
 		t.Fatalf("kept %d urls, want %d", len(got), maxSearchURLsPerStream)
 	}
@@ -67,17 +67,17 @@ func TestSearchURLsAreDroppedWithTheConversation(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 1}
 	for name, reset := range map[string]func(state.ConversationStore){
-		"reset":      func(store state.ConversationStore) { store.Reset(scope) },
-		"reset chat": func(store state.ConversationStore) { store.ResetChat(scope.ChatID) },
+		"reset":      func(store state.ConversationStore) { mustReset(t, store, scope) },
+		"reset chat": func(store state.ConversationStore) { mustResetChat(t, store, scope.ChatID) },
 	} {
 		store := newSearchURLStore(Config{})
-		store.AppendMessage(scope, state.Message{Text: "hi"})
-		store.RememberSearchURLs(scope, []string{"https://a.example/"})
+		mustAppend(t, store, scope, state.Message{Text: "hi"})
+		mustRememberSearchURLs(t, store, scope, []string{"https://a.example/"})
 
 		reset(store)
-		store.AppendMessage(scope, state.Message{Text: "again"})
+		mustAppend(t, store, scope, state.Message{Text: "again"})
 
-		if got := store.SearchURLs(scope); len(got) != 0 {
+		if got := mustSearchURLs(t, store, scope); len(got) != 0 {
 			t.Fatalf("%s kept urls: %q", name, got)
 		}
 	}
@@ -88,13 +88,13 @@ func TestSearchURLsAreDroppedWithAnEvictedConversation(t *testing.T) {
 
 	store := newSearchURLStore(Config{HistoryStreamsMax: 1})
 	scope := state.ConversationScope{ChatID: 1}
-	store.AppendMessage(scope, state.Message{Text: "hi"})
-	store.RememberSearchURLs(scope, []string{"https://a.example/"})
+	mustAppend(t, store, scope, state.Message{Text: "hi"})
+	mustRememberSearchURLs(t, store, scope, []string{"https://a.example/"})
 
-	store.AppendMessage(state.ConversationScope{ChatID: 2}, state.Message{Text: "hi"})
-	store.AppendMessage(scope, state.Message{Text: "back"})
+	mustAppend(t, store, state.ConversationScope{ChatID: 2}, state.Message{Text: "hi"})
+	mustAppend(t, store, scope, state.Message{Text: "back"})
 
-	if got := store.SearchURLs(scope); len(got) != 0 {
+	if got := mustSearchURLs(t, store, scope); len(got) != 0 {
 		t.Fatalf("eviction kept urls: %q", got)
 	}
 }
@@ -107,12 +107,12 @@ func TestSearchURLsNeedAConversation(t *testing.T) {
 	store := newSearchURLStore(Config{})
 	scope := state.ConversationScope{ChatID: 1}
 
-	store.RememberSearchURLs(scope, []string{"https://a.example/"})
+	mustRememberSearchURLs(t, store, scope, []string{"https://a.example/"})
 
-	if got := store.SearchURLs(scope); len(got) != 0 {
+	if got := mustSearchURLs(t, store, scope); len(got) != 0 {
 		t.Fatalf("urls without a conversation: %q", got)
 	}
-	if snapshot := store.Snapshot(scope); snapshot.MessageCount != 0 || snapshot.ApproxBytes != 0 {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.MessageCount != 0 || snapshot.ApproxBytes != 0 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 }
@@ -122,14 +122,14 @@ func TestSearchURLsCountTowardTheByteBudget(t *testing.T) {
 
 	store := newSearchURLStore(Config{})
 	scope := state.ConversationScope{ChatID: 1}
-	store.AppendMessage(scope, state.Message{Text: "hi"})
-	before := store.Snapshot(scope).ApproxBytes
+	mustAppend(t, store, scope, state.Message{Text: "hi"})
+	before := mustSnapshot(t, store, scope).ApproxBytes
 
 	const url = "https://example.com/page"
-	store.RememberSearchURLs(scope, []string{url})
-	store.RememberSearchURLs(scope, []string{url})
+	mustRememberSearchURLs(t, store, scope, []string{url})
+	mustRememberSearchURLs(t, store, scope, []string{url})
 
-	if got := store.Snapshot(scope).ApproxBytes - before; got != int64(len(url)) {
+	if got := mustSnapshot(t, store, scope).ApproxBytes - before; got != int64(len(url)) {
 		t.Fatalf("accounted %d bytes, want %d", got, len(url))
 	}
 }

@@ -65,7 +65,7 @@ func TestConversationTurnRestrictedReactionCancellation(t *testing.T) {
 	p := newProactiveTestBot(t, nil)
 	msg := *pipelineGroupUpdate(21, "hello").Message
 	user := state.Message{MessageID: msg.MessageID, ChatID: msg.Chat.ID, FromID: 21, Text: msg.Text}
-	p.history.AppendMessage(scopeFromMessage(msg), user)
+	mustAppend(t, p.history, scopeFromMessage(msg), user)
 	p.llm.responses = []llm.Response{{
 		Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
 			{ID: "reaction", Name: "set_reaction", Arguments: []byte(`{"emoji":"🎉"}`)},
@@ -92,7 +92,7 @@ func TestConversationTurnRestrictedReactionCancellation(t *testing.T) {
 	if p.llm.buildCount() != 1 || p.api.callCount("setMessageReaction") != 1 || len(p.apiRequests()) != 1 {
 		t.Fatalf("unexpected followup or delivery: builds=%d requests=%v", p.llm.buildCount(), p.apiRequests())
 	}
-	snapshot := p.history.Snapshot(scopeFromMessage(msg))
+	snapshot := mustSnapshot(t, p.history, scopeFromMessage(msg))
 	if len(snapshot.Messages) != 1 || len(snapshot.Messages[0].Reactions) != 1 {
 		t.Fatalf("reaction history lost: %+v", snapshot.Messages)
 	}
@@ -122,7 +122,7 @@ func TestConversationTurnIntentionalSilence(t *testing.T) {
 					msg.Chat.Type, msg.Chat.ID = tg.ChatTypePrivate, 21
 				}
 				user := state.Message{MessageID: msg.MessageID, ChatID: msg.Chat.ID, FromID: 21, Text: msg.Text}
-				p.history.AppendMessage(scopeFromMessage(msg), user)
+				mustAppend(t, p.history, scopeFromMessage(msg), user)
 				calls := []llm.ToolCall{}
 				if reaction {
 					calls = append(calls, llm.ToolCall{ID: "reaction", Name: "set_reaction", Arguments: []byte(`{"emoji":"🎉"}`)})
@@ -186,7 +186,7 @@ func TestConversationTurnIntentionalSilence(t *testing.T) {
 				if wire.callCount("sendRichMessageDraft") != beforeDrafts {
 					t.Fatal("private draft refreshed after intentional completion")
 				}
-				snapshot := p.history.Snapshot(scopeFromMessage(msg))
+				snapshot := mustSnapshot(t, p.history, scopeFromMessage(msg))
 				if len(snapshot.Messages) != 1 || snapshot.Messages[0].IsMe || (len(snapshot.Messages[0].Reactions) == 1) != reaction {
 					t.Fatalf("history changed incorrectly: %+v", snapshot.Messages)
 				}

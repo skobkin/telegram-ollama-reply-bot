@@ -4,10 +4,17 @@ import (
 	"context"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/support/errreport"
 
 	t "github.com/mymmrac/telego"
 )
+
+// ConfirmedSendRecordTimeout bounds the history writes that follow a send
+// Telegram already confirmed. They run detached from the turn context, which
+// may be canceled by then, so the confirmed message is not lost from history.
+const ConfirmedSendRecordTimeout = 5 * time.Second
 
 // OutgoingRecorder appends a bot message that Telegram has just confirmed to
 // the retained conversation history. The bot implements it so that, besides
@@ -58,6 +65,10 @@ func (r *Runtime) recordSent(ctx context.Context, callCtx CallContext, sent *t.M
 	}
 
 	scope := callCtx.Scope
+	// The turn context may already be gone after Telegram confirmed the send;
+	// the record is written on a bounded context of its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ConfirmedSendRecordTimeout)
+	defer cancel()
 	if r.recorder != nil {
 		r.recorder.RecordBotMessage(ctx, scope, msg)
 
@@ -68,5 +79,11 @@ func (r *Runtime) recordSent(ctx context.Context, callCtx CallContext, sent *t.M
 	}
 
 	msg.ChatID, msg.TopicID = scope.ChatID, scope.TopicID
-	r.history.AppendMessage(scope, msg)
+	if _, err := r.history.AppendMessage(ctx, scope, msg); err != nil {
+		// The message is on Telegram but missing from history: the same
+		// defect the bot reports for its own confirmed sends.
+		logging.FromContext(ctx, r.logger).Error("cannot record confirmed send in history",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", msg.MessageID, "error", err)
+		errreport.Capture(err)
+	}
 }

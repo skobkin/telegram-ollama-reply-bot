@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/execution"
+	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/telegram/reactionemoji"
 
@@ -394,13 +395,21 @@ func (r *Runtime) setReaction(ctx context.Context, callCtx CallContext, args jso
 	// triggering message — the authoritative local state — before the
 	// observational event. A vanished target (restart, trim, reset) stays a
 	// successful tool action; the message is never resurrected.
-	stored := r.history.SetBotReaction(callCtx.Scope, target.messageID, state.Reaction{
+	// The turn context may already be gone; the confirmed send is recorded
+	// on a bounded context of its own.
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), ConfirmedSendRecordTimeout)
+	stored, recordErr := r.history.SetBotReaction(recordCtx, callCtx.Scope, target.messageID, state.Reaction{
 		UserID:   r.config.BotIdentity.UserID,
 		Name:     r.config.BotIdentity.Name,
 		Username: r.config.BotIdentity.Username,
 		Emoji:    payload.Emoji,
 	})
-	if !stored {
+	cancelRecord()
+	switch {
+	case recordErr != nil:
+		logging.FromContext(ctx, r.logger).Warn("cannot record confirmed reaction in history",
+			"chat_id", target.chatID, "message_id", target.messageID, "error", recordErr)
+	case !stored.Resolved():
 		callCtx.Logger.Warn("confirmed reaction target missing from history",
 			"chat_id", target.chatID, "message_id", target.messageID)
 	}

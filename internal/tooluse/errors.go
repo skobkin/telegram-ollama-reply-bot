@@ -7,6 +7,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/provider"
 	"telegram-ollama-reply-bot/internal/reminders"
+	"telegram-ollama-reply-bot/internal/state"
 
 	"github.com/mymmrac/telego/telegoapi"
 )
@@ -47,6 +48,13 @@ func invalidArguments(message string) error {
 	return NewToolError("invalid_arguments", ErrorArguments, message, true, "Correct the arguments and try again.")
 }
 
+// isHistoryStoreError reports a storage failure of the conversation history:
+// the backend is unreachable, incompatible or restarted. A done context is not
+// one; it keeps its own classification.
+func isHistoryStoreError(err error) bool {
+	return errors.Is(err, state.ErrUnavailable) || errors.Is(err, state.ErrIncompatible) || errors.Is(err, state.ErrEpochChanged)
+}
+
 // ClassifyError discards raw error text. sideEffecting means dispatch may already
 // have applied an action; unknown transport failures must not invite replay.
 func ClassifyError(err error, sideEffecting bool) *ToolError {
@@ -63,6 +71,8 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 	switch {
 	case errors.As(err, &syntax), errors.As(err, &value):
 		return NewToolError("invalid_arguments", ErrorArguments, "Arguments must match the tool's JSON schema.", true, "Correct the JSON object and try again.")
+	case isHistoryStoreError(err):
+		return NewToolError("history_unavailable", ErrorUnavailable, "The conversation history cannot be read right now.", true, "Try again later, or continue without the history.")
 	case errors.Is(err, errDecisionInvalidArguments):
 		return NewToolError("invalid_arguments", ErrorArguments, err.Error(), true, "Correct the decision arguments and try again.")
 	case errors.Is(err, errDecisionRequestTooLarge):

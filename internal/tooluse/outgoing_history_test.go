@@ -40,7 +40,7 @@ func recordingCall() CallContext {
 func onlyRecorded(t *testing.T, history state.ConversationStore) state.Message {
 	t.Helper()
 
-	messages := history.Snapshot(recordingScope).Messages
+	messages := mustSnapshot(t, history, recordingScope).Messages
 	if len(messages) != 1 {
 		t.Fatalf("expected exactly one recorded message, got %d: %+v", len(messages), messages)
 	}
@@ -86,7 +86,7 @@ func TestSendPollRecordsTheConfirmedMessage(t *testing.T) {
 	}
 
 	// Scope isolation: the entry lives in the topic it was sent to only.
-	if got := history.Snapshot(state.ConversationScope{ChatID: recordingScope.ChatID}).Messages; len(got) != 0 {
+	if got := mustSnapshot(t, history, state.ConversationScope{ChatID: recordingScope.ChatID}).Messages; len(got) != 0 {
 		t.Fatalf("recorded into the wrong topic: %+v", got)
 	}
 }
@@ -195,7 +195,7 @@ func TestUnconfirmedSendsAreNotRecorded(t *testing.T) {
 		if _, err := runtime.sendPoll(context.Background(), recordingCall(), pollArgs); err == nil {
 			t.Fatal("expected the send error")
 		}
-		if got := history.Snapshot(recordingScope).Messages; len(got) != 0 {
+		if got := mustSnapshot(t, history, recordingScope).Messages; len(got) != 0 {
 			t.Fatalf("failed send must not be recorded: %+v", got)
 		}
 	})
@@ -207,7 +207,7 @@ func TestUnconfirmedSendsAreNotRecorded(t *testing.T) {
 		if _, err := runtime.sendPoll(context.Background(), recordingCall(), pollArgs); err != nil {
 			t.Fatal(err)
 		}
-		if got := history.Snapshot(recordingScope).Messages; len(got) != 0 {
+		if got := mustSnapshot(t, history, recordingScope).Messages; len(got) != 0 {
 			t.Fatalf("an unconfirmed send must not be recorded: %+v", got)
 		}
 	})
@@ -219,7 +219,7 @@ func TestUnconfirmedSendsAreNotRecorded(t *testing.T) {
 		if _, err := runtime.generateChart(context.Background(), recordingCall(), json.RawMessage(chartArgsJSON)); err != nil {
 			t.Fatal(err)
 		}
-		if got := history.Snapshot(recordingScope).Messages; len(got) != 0 {
+		if got := mustSnapshot(t, history, recordingScope).Messages; len(got) != 0 {
 			t.Fatalf("an unconfirmed chart must not be recorded: %+v", got)
 		}
 	})
@@ -231,7 +231,7 @@ func TestUnconfirmedSendsAreNotRecorded(t *testing.T) {
 		if _, err := runtime.sendPoll(context.Background(), recordingCall(), json.RawMessage(`{"question":"x","options":["only one"]}`)); err == nil {
 			t.Fatal("expected invalid arguments")
 		}
-		if got := history.Snapshot(recordingScope).Messages; len(got) != 0 {
+		if got := mustSnapshot(t, history, recordingScope).Messages; len(got) != 0 {
 			t.Fatalf("a rejected call must not be recorded: %+v", got)
 		}
 	})
@@ -274,7 +274,7 @@ func TestAttachedRecorderReceivesTheMessageInsteadOfTheHistoryFallback(t *testin
 	if got.scope != recordingScope || got.msg.MessageID != 60 || !got.msg.IsMe || got.msg.Attachment == nil {
 		t.Fatalf("recorded call = %+v", got)
 	}
-	if stored := history.Snapshot(recordingScope).Messages; len(stored) != 0 {
+	if stored := mustSnapshot(t, history, recordingScope).Messages; len(stored) != 0 {
 		t.Fatalf("the runtime must not double-write when a recorder is attached: %+v", stored)
 	}
 }
@@ -305,7 +305,7 @@ func TestReplyWithToolsRecordsASendExactlyOnce(t *testing.T) {
 		t.Fatalf("tool records = %+v", result.ToolCalls)
 	}
 
-	messages := history.Snapshot(req.Scope).Messages
+	messages := mustSnapshot(t, history, req.Scope).Messages
 	if len(messages) != 1 || messages[0].MessageID != 61 || messages[0].Attachment == nil {
 		t.Fatalf("expected exactly one recorded poll, got %+v", messages)
 	}

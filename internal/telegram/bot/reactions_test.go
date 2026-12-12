@@ -101,11 +101,11 @@ func TestReactionRecordedInHistory(t *testing.T) {
 	p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "here is the answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "here is the answer"})
 
 	p.deliver(t, reactionUpdate(100500, 777, &tg.User{ID: 42, FirstName: "Alice", Username: "alice"}, emojiReaction("👍")))
 
-	snapshot := p.store.Snapshot(scope)
+	snapshot := mustSnapshot(t, p.store, scope)
 	if len(snapshot.Messages) != 1 || len(snapshot.Messages[0].Reactions) != 1 {
 		t.Fatalf("expected one reaction on the bot message, got %+v", snapshot.Messages)
 	}
@@ -125,7 +125,7 @@ func TestReactionReplaceAndRemovalPerUser(t *testing.T) {
 	p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	// Each delivery carries a strictly increasing Telegram update ID, as in
 	// reality; the store rejects anything not newer per user and message.
@@ -133,7 +133,7 @@ func TestReactionReplaceAndRemovalPerUser(t *testing.T) {
 	p.deliver(t, reactionUpdateWithID(102, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👎")))
 	p.deliver(t, reactionUpdateWithID(103, 100500, 777, &tg.User{ID: 43, FirstName: "Bob"}, emojiReaction("🔥")))
 
-	reactions := p.store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, p.store, scope).Messages[0].Reactions
 	if len(reactions) != 2 {
 		t.Fatalf("expected Alice's replace plus Bob's reaction, got %+v", reactions)
 	}
@@ -150,7 +150,7 @@ func TestReactionReplaceAndRemovalPerUser(t *testing.T) {
 	removal.MessageReaction.OldReaction = emojiReaction("👎")
 	p.deliver(t, removal)
 
-	reactions = p.store.Snapshot(scope).Messages[0].Reactions
+	reactions = mustSnapshot(t, p.store, scope).Messages[0].Reactions
 	if len(reactions) != 1 || reactions[0].UserID != 43 {
 		t.Fatalf("removal must clear only Alice's reactions, got %+v", reactions)
 	}
@@ -211,13 +211,13 @@ func TestReactionUnmappedTargetHarmless(t *testing.T) {
 	p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	// Unknown message ID and a reaction on a user message both miss.
 	p.deliver(t, reactionUpdate(100500, 999, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 	p.deliver(t, reactionUpdate(100500, 12, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 
-	snapshot := p.store.Snapshot(scope)
+	snapshot := mustSnapshot(t, p.store, scope)
 	if len(snapshot.Messages[0].Reactions) != 0 {
 		t.Fatalf("unmapped reactions must not modify history, got %+v", snapshot.Messages[0].Reactions)
 	}
@@ -230,7 +230,7 @@ func TestReactionOutOfOrderUpdatesCannotResurrect(t *testing.T) {
 	p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	addition := reactionUpdateWithID(101, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍"))
 	removal := reactionUpdateWithID(102, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, nil)
@@ -240,7 +240,7 @@ func TestReactionOutOfOrderUpdatesCannotResurrect(t *testing.T) {
 	p.deliver(t, removal)
 	p.deliver(t, addition)
 
-	reactions := p.store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, p.store, scope).Messages[0].Reactions
 	if len(reactions) != 0 {
 		t.Fatalf("stale addition must not resurrect the removed reaction, got %+v", reactions)
 	}
@@ -249,7 +249,7 @@ func TestReactionOutOfOrderUpdatesCannotResurrect(t *testing.T) {
 	newer := reactionUpdateWithID(103, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("🔥"))
 	p.deliver(t, newer)
 
-	reactions = p.store.Snapshot(scope).Messages[0].Reactions
+	reactions = mustSnapshot(t, p.store, scope).Messages[0].Reactions
 	if len(reactions) != 1 || reactions[0].Emoji != "🔥" {
 		t.Fatalf("newer reaction must apply, got %+v", reactions)
 	}
@@ -310,14 +310,14 @@ func TestReactionHeldDuringSendWindowIsReplayedOnInsertion(t *testing.T) {
 	// The reply is already visible on Telegram (so users can react) before
 	// its send response lands and history insertion happens: no target yet.
 	p.deliver(t, reactionUpdateWithID(101, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
-	if got := p.store.Snapshot(state.ConversationScope{ChatID: 100500}).Messages; len(got) != 0 {
+	if got := mustSnapshot(t, p.store, state.ConversationScope{ChatID: 100500}).Messages; len(got) != 0 {
 		t.Fatalf("nothing must be recorded before insertion, got %+v", got)
 	}
 
 	replyTo := tg.Message{MessageID: 55, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
 	p.bot.saveBotReplyToHistory(context.Background(), replyTo, "answer", 777)
 
-	snapshot := p.store.Snapshot(state.ConversationScope{ChatID: 100500})
+	snapshot := mustSnapshot(t, p.store, state.ConversationScope{ChatID: 100500})
 	if len(snapshot.Messages) != 1 || len(snapshot.Messages[0].Reactions) != 1 || snapshot.Messages[0].Reactions[0].Emoji != "👍" {
 		t.Fatalf("held reaction must be applied when the reply lands: %+v", snapshot.Messages)
 	}
@@ -340,7 +340,7 @@ func TestReactionRemovalDuringSendCannotBeResurrected(t *testing.T) {
 	// replayed removal and must stay rejected.
 	p.deliver(t, reactionUpdateWithID(101, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 
-	reactions := p.store.Snapshot(state.ConversationScope{ChatID: 100500}).Messages[0].Reactions
+	reactions := mustSnapshot(t, p.store, state.ConversationScope{ChatID: 100500}).Messages[0].Reactions
 	if len(reactions) != 0 {
 		t.Fatalf("delayed addition must not resurrect the removed reaction, got %+v", reactions)
 	}
@@ -355,11 +355,11 @@ func TestReactionAppliedLiveLeavesNoHoldBehind(t *testing.T) {
 	p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	p.deliver(t, reactionUpdate(100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 
-	snapshot := p.store.Snapshot(scope)
+	snapshot := mustSnapshot(t, p.store, scope)
 	if len(snapshot.Messages[0].Reactions) != 1 {
 		t.Fatalf("reaction must be applied live, got %+v", snapshot.Messages[0].Reactions)
 	}
@@ -374,13 +374,13 @@ func TestReactionInGroupChatRecorded(t *testing.T) {
 	p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 	scope := state.ConversationScope{ChatID: -100999, TopicID: 5}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	update := reactionUpdate(-100999, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍"))
 	update.MessageReaction.Chat = tg.Chat{ID: -100999, Type: tg.ChatTypeSupergroup, Title: "Test Group"}
 	p.deliver(t, update)
 
-	snapshot := p.store.Snapshot(scope)
+	snapshot := mustSnapshot(t, p.store, scope)
 	if len(snapshot.Messages[0].Reactions) != 1 || snapshot.Messages[0].Reactions[0].Emoji != "👍" {
 		t.Fatalf("group reaction must be recorded on the bot message, got %+v", snapshot.Messages[0].Reactions)
 	}
@@ -416,7 +416,7 @@ func TestRichReplyCapturesSentMessageID(t *testing.T) {
 	testBot.saveBotReplyToHistory(context.Background(), message, "the answer", sent.MessageID)
 
 	scope := state.ConversationScope{ChatID: 100500}
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if len(snapshot.Messages) != 1 {
 		t.Fatalf("expected one history entry, got %d", len(snapshot.Messages))
 	}

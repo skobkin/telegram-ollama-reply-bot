@@ -77,20 +77,20 @@ func TestMaybeSummarizeHistoryDiscardsSummaryAfterReactionChange(t *testing.T) {
 		history: store,
 		stats:   statistics.NewCollector(statistics.Config{}),
 		llm: &mutatingSummarizer{history: store, mutate: func() {
-			store.SetMessageReactions(100500, 11, 42, 100, []state.Reaction{{UserID: 42, Emoji: "👍"}})
+			reactionResolved(t, store, 100500, 11, 42, 100, []state.Reaction{{UserID: 42, Emoji: "👍"}})
 		}},
 	}
 
 	scope := state.ConversationScope{ChatID: 100500}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 11, Text: "summarized answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 11, Text: "summarized answer"})
 	for i := 0; i < 4; i++ {
-		store.AppendMessage(scope, state.Message{Text: "filler", FromID: 1, MessageID: 20 + i})
+		mustAppend(t, store, scope, state.Message{Text: "filler", FromID: 1, MessageID: 20 + i})
 	}
 
 	message := tg.Message{MessageID: 24, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
 	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
 		t.Fatalf("stale in-flight summary must be discarded, got: %#v", snapshot)
 	}
@@ -115,15 +115,15 @@ func TestMaybeSummarizeHistoryCommitsWithoutInterveningChange(t *testing.T) {
 	}
 
 	scope := state.ConversationScope{ChatID: 100500}
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 11, Text: "summarized answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 11, Text: "summarized answer"})
 	for i := 0; i < 4; i++ {
-		store.AppendMessage(scope, state.Message{Text: "filler", FromID: 1, MessageID: 20 + i})
+		mustAppend(t, store, scope, state.Message{Text: "filler", FromID: 1, MessageID: 20 + i})
 	}
 
 	message := tg.Message{MessageID: 24, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
 	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.EarlierSummary != "summary built from old reactions" || snapshot.SummaryMessageCount == 0 {
 		t.Fatalf("unchanged history must accept the summary commit, got: %#v", snapshot)
 	}
@@ -149,18 +149,20 @@ func TestMaybeSummarizeHistoryRebuildsClearedSummaryInBoundedChunks(t *testing.T
 
 	scope := state.ConversationScope{ChatID: 100500}
 	// One bot message plus seven fillers: end = 8 - 2 = 6 chunked messages.
-	store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 11, Text: "summarized answer"})
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 11, Text: "summarized answer"})
 	for i := 0; i < 7; i++ {
-		store.AppendMessage(scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 20 + i})
+		mustAppend(t, store, scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 20 + i})
 	}
 
 	// A summary covering the first five messages goes stale when a reaction
 	// lands on the second message: the store clears it for a raw rebuild.
-	_ = store.SetEarlierSummary(scope, "old summary", 5, store.Snapshot(scope).Revision)
-	if !store.SetMessageReactions(100500, 11, 42, 10, []state.Reaction{{UserID: 42, Emoji: "👍"}}) {
+	if !commitSummary(t, store, scope, "old summary", 5, mustSnapshot(t, store, scope).Revision) {
+		t.Fatal("expected the summary commit to be accepted")
+	}
+	if !reactionResolved(t, store, 100500, 11, 42, 10, []state.Reaction{{UserID: 42, Emoji: "👍"}}) {
 		t.Fatalf("expected the reaction to land on the summarized bot message")
 	}
-	if snapshot := store.Snapshot(scope); snapshot.EarlierSummary != "" {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.EarlierSummary != "" {
 		t.Fatalf("expected the reaction to clear the summary, got %q", snapshot.EarlierSummary)
 	}
 
@@ -181,7 +183,7 @@ func TestMaybeSummarizeHistoryRebuildsClearedSummaryInBoundedChunks(t *testing.T
 		t.Fatalf("rebuilt input must include the reaction feedback: %q", summarizer.inputs[0])
 	}
 
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if snapshot.SummaryMessageCount != 6 || snapshot.EarlierSummary != "chunk summary" {
 		t.Fatalf("chunk progress must be committed, got: %#v", snapshot)
 	}
@@ -208,7 +210,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	// 21 unsummarized messages cross the default window by exactly one —
 	// the shape of every ordinary trigger.
 	for i := 0; i < 21; i++ {
-		store.AppendMessage(scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
+		mustAppend(t, store, scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
 	}
 
 	message := tg.Message{MessageID: 120, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
@@ -220,14 +222,14 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	if got := strings.Count(summarizer.inputs[0], "filler message"); got != 6 {
 		t.Fatalf("expected the six accumulated messages in one request, got %d: %q", got, summarizer.inputs[0])
 	}
-	if snapshot := store.Snapshot(scope); snapshot.SummaryMessageCount != 6 || snapshot.EarlierSummary != "chunk summary" {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.SummaryMessageCount != 6 || snapshot.EarlierSummary != "chunk summary" {
 		t.Fatalf("unexpected commit state: %#v", snapshot)
 	}
 
 	// The next ordinary trigger (five messages later) is again a single
 	// request folding the previous summary, not a re-split of the window.
 	for i := 21; i < 27; i++ {
-		store.AppendMessage(scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
+		mustAppend(t, store, scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
 	}
 	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
@@ -241,7 +243,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	if got := strings.Count(second, "filler message"); got != 6 {
 		t.Fatalf("second request must carry only the new messages, got %d: %q", got, second)
 	}
-	if snapshot := store.Snapshot(scope); snapshot.SummaryMessageCount != 12 {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.SummaryMessageCount != 12 {
 		t.Fatalf("unexpected second commit state: %#v", snapshot)
 	}
 }

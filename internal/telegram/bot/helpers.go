@@ -576,7 +576,7 @@ func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message 
 		return msgData
 	}
 
-	msgData := b.tgUserMessageToMessageData(message, isUserRequest)
+	msgData := b.tgUserMessageToMessageData(b.handlerContext(ctx), message, isUserRequest)
 	b.hydrateRequestImages(ctx, &msgData, resolved)
 	b.handlerLogger(ctx).Debug("message data created on the fly", "has_image", msgData.HasImage)
 

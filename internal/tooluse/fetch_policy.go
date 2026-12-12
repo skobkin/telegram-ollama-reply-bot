@@ -1,12 +1,15 @@
 package tooluse
 
 import (
+	"context"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
 )
 
@@ -90,7 +93,7 @@ func asciiLower(s string) string {
 // (tool_search_web.go, tool_read_feed.go, tool_find_feeds.go), and log the same
 // WARN (chat_id, topic_id, url_count, error) on failure. Remove this note
 // after the rebase.
-func (r *Runtime) rememberToolURLs(callCtx CallContext, rawURLs []string) {
+func (r *Runtime) rememberToolURLs(ctx context.Context, callCtx CallContext, rawURLs []string) {
 	if r.history == nil {
 		return
 	}
@@ -101,25 +104,39 @@ func (r *Runtime) rememberToolURLs(callCtx CallContext, rawURLs []string) {
 			urls = append(urls, canonical)
 		}
 	}
-	r.history.RememberSearchURLs(callCtx.Scope, urls)
+	if err := r.history.RememberSearchURLs(ctx, callCtx.Scope, urls); err != nil {
+		// The result is still returned; later known_only fetches of these
+		// URLs are refused until the model is shown them again.
+		logging.FromContext(ctx, r.logger).Warn("cannot remember tool URLs",
+			"chat_id", callCtx.Scope.ChatID, "topic_id", callCtx.Scope.TopicID, "url_count", len(urls), "error", err)
+	}
 }
 
 // knownURL reports whether a canonical URL appears in a trusted source of the
 // current chat and topic. The triggering message is checked on its own so that
-// it and what it replies to count even once they have left history.
-func (r *Runtime) knownURL(callCtx CallContext, canonical string) bool {
+// it and what it replies to count even once they have left history. A store
+// error is returned: an unreadable history is not the same as an unknown URL.
+func (r *Runtime) knownURL(ctx context.Context, callCtx CallContext, canonical string) (bool, error) {
 	if messageMentionsURL(callCtx.Requester, canonical) {
-		return true
+		return true, nil
 	}
 	if r.history == nil {
-		return false
+		return false, nil
 	}
 	mentions := func(msg state.Message) bool { return messageMentionsURL(msg, canonical) }
-	if slices.ContainsFunc(r.history.Snapshot(callCtx.Scope).Messages, mentions) {
-		return true
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return false, fmt.Errorf("read history snapshot: %w", err)
+	}
+	if slices.ContainsFunc(snapshot.Messages, mentions) {
+		return true, nil
+	}
+	searchURLs, err := r.history.SearchURLs(ctx, callCtx.Scope)
+	if err != nil {
+		return false, fmt.Errorf("read remembered search URLs: %w", err)
 	}
 
-	return slices.Contains(r.history.SearchURLs(callCtx.Scope), canonical)
+	return slices.Contains(searchURLs, canonical), nil
 }
 
 // messageMentionsURL looks at a message and the one it replies to, skipping

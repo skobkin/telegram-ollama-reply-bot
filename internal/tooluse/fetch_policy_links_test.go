@@ -20,7 +20,7 @@ func TestKnownOnlyOpensWhatListRecentLinksOffers(t *testing.T) {
 		"(https://en.wikipedia.org/wiki/Go_(game))",
 	} {
 		f := newFetchFixture(nil)
-		f.history.AppendMessage(scope, state.Message{Text: posted})
+		mustAppend(t, f.history, scope, state.Message{Text: posted})
 
 		for _, offered := range ExtractHTTPURLs(posted) {
 			if err := f.fetch(CallContext{Scope: scope}, adminconfig.URLFetchKnownOnly, offered); err != nil {
@@ -68,7 +68,7 @@ func TestKnownOnlyKeepsNonASCIIHosts(t *testing.T) {
 	const posted = "https://пример.рф/путь"
 	scope := state.ConversationScope{ChatID: 1}
 	f := newFetchFixture(nil)
-	f.history.AppendMessage(scope, state.Message{Text: posted})
+	mustAppend(t, f.history, scope, state.Message{Text: posted})
 
 	args, err := json.Marshal(map[string]string{"url": posted})
 	if err != nil {

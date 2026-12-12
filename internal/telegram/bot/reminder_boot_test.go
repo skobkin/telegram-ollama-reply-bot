@@ -132,7 +132,7 @@ func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
 	var recorded state.Message
 	deadline := time.After(5 * time.Second)
 	for {
-		if messages := history.Snapshot(scope).Messages; len(messages) > 0 {
+		if messages := mustSnapshot(t, history, scope).Messages; len(messages) > 0 {
 			recorded = messages[0]
 
 			break

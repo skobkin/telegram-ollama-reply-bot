@@ -85,7 +85,7 @@ func TestImageToolsFollowTheRunsRecognition(t *testing.T) {
 
 	runtime, analyzer, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7}
-	store.AppendMessage(scope, imageMessage(31, 7, 0, "f"))
+	mustAppend(t, store, scope, imageMessage(31, 7, 0, "f"))
 
 	for _, name := range []string{"list_recent_images", "analyze_image"} {
 		def, ok := runtime.registry.Lookup(name)
@@ -226,10 +226,10 @@ func TestListRecentImages_SnapshotOrderAndFields(t *testing.T) {
 	oldDesc := imageMessage(11, 7, 0, "f1")
 	oldDesc.Image = "a cached baseline description"
 	oldDesc.Text = "old caption"
-	store.AppendMessage(scope, oldDesc)
-	store.AppendMessage(scope, state.Message{MessageID: 12, ChatID: 7, Text: "text only", Name: "bob"})
+	mustAppend(t, store, scope, oldDesc)
+	mustAppend(t, store, scope, state.Message{MessageID: 12, ChatID: 7, Text: "text only", Name: "bob"})
 	noDesc := imageMessage(13, 7, 0, "f2")
-	store.AppendMessage(scope, noDesc)
+	mustAppend(t, store, scope, noDesc)
 
 	result := runListImages(t, runtime, imageCallContext(scope, state.Message{MessageID: 99, ChatID: 7}), `{}`)
 
@@ -287,11 +287,11 @@ func TestListRecentImages_ScopeMatrixExcludesForeignNodes(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 7, TopicID: 3}
 
 	// In-scope snapshot image.
-	store.AppendMessage(scope, imageMessage(31, 7, 3, "f-in"))
+	mustAppend(t, store, scope, imageMessage(31, 7, 3, "f-in"))
 
 	// Other-topic and other-chat snapshot images stay invisible.
-	store.AppendMessage(state.ConversationScope{ChatID: 7, TopicID: 9}, imageMessage(32, 7, 9, "f-topic"))
-	store.AppendMessage(state.ConversationScope{ChatID: 8, TopicID: 3}, imageMessage(33, 8, 3, "f-chat"))
+	mustAppend(t, store, state.ConversationScope{ChatID: 7, TopicID: 9}, imageMessage(32, 7, 9, "f-topic"))
+	mustAppend(t, store, state.ConversationScope{ChatID: 8, TopicID: 3}, imageMessage(33, 8, 3, "f-chat"))
 
 	// Requester from another chat with a same-scope chain node beneath it.
 	foreignChild := imageMessage(34, 8, 3, "f-foreign")
@@ -368,7 +368,7 @@ func TestListRecentImages_LimitClampAndEmpty(t *testing.T) {
 	runtime, _, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7}
 
-	store.AppendMessage(scope, imageMessage(1, 7, 0, "f1"))
+	mustAppend(t, store, scope, imageMessage(1, 7, 0, "f1"))
 	result := runListImages(t, runtime, imageCallContext(scope, state.Message{ChatID: 7}), `{"limit":99}`)
 	if len(listedImageIDs(t, result)) != 1 {
 		t.Fatalf("clamp must cap at available entries")
@@ -386,8 +386,8 @@ func TestAnalyzeImage_ResolutionMatrix(t *testing.T) {
 	runtime, analyzer, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7, TopicID: 3}
 
-	store.AppendMessage(scope, imageMessage(31, 7, 3, "f-snapshot"))
-	store.AppendMessage(scope, state.Message{MessageID: 35, ChatID: 7, TopicID: 3, Text: "text only"})
+	mustAppend(t, store, scope, imageMessage(31, 7, 3, "f-snapshot"))
+	mustAppend(t, store, scope, state.Message{MessageID: 35, ChatID: 7, TopicID: 3, Text: "text only"})
 
 	ancestor := imageMessage(22, 7, 3, "f-chain")
 	parent := state.Message{MessageID: 21, ChatID: 7, TopicID: 3, Text: "no image", ReplyTo: &ancestor}
@@ -427,9 +427,9 @@ func TestAnalyzeImage_MissCasesAreIndistinguishable(t *testing.T) {
 	runtime, analyzer, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7, TopicID: 3}
 
-	store.AppendMessage(scope, imageMessage(31, 7, 3, "f-snapshot"))
-	store.AppendMessage(state.ConversationScope{ChatID: 7, TopicID: 9}, imageMessage(32, 7, 9, "f-other-topic"))
-	store.AppendMessage(scope, state.Message{MessageID: 35, ChatID: 7, TopicID: 3, Text: "text only"})
+	mustAppend(t, store, scope, imageMessage(31, 7, 3, "f-snapshot"))
+	mustAppend(t, store, state.ConversationScope{ChatID: 7, TopicID: 9}, imageMessage(32, 7, 9, "f-other-topic"))
+	mustAppend(t, store, scope, state.Message{MessageID: 35, ChatID: 7, TopicID: 3, Text: "text only"})
 
 	cases := map[string]int{
 		"unknown id":      999,
@@ -458,7 +458,7 @@ func TestAnalyzeImage_MismatchedRequesterCollisionResolvesViaSnapshot(t *testing
 	runtime, analyzer, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7, TopicID: 3}
 
-	store.AppendMessage(scope, imageMessage(31, 7, 3, "f-snapshot"))
+	mustAppend(t, store, scope, imageMessage(31, 7, 3, "f-snapshot"))
 
 	// A foreign requester carrying the same message_id as a valid scoped
 	// snapshot node: the requester is skipped, the snapshot node resolves.
@@ -545,7 +545,7 @@ func TestReplyWithTools_AccountsUsageAcrossMultipleToolCalls(t *testing.T) {
 
 	store := memory.New(memory.Config{}, testLogger()).Conversations()
 	scope := state.ConversationScope{ChatID: 7}
-	store.AppendMessage(scope, imageMessage(31, 7, 0, "f1"))
+	mustAppend(t, store, scope, imageMessage(31, 7, 0, "f1"))
 
 	analyzer := &stubAnalyzer{analysis: "first analysis"}
 	runtime := New(nil, store, nil, nil, nil, nil, testLogger(), Config{})
@@ -632,7 +632,7 @@ func TestImageToolsWireResultsAreCompleteJSON(t *testing.T) {
 		msg := imageMessage(i, 7, 0, "file")
 		msg.Text = strings.Repeat(`<&>"\`+"\n", 20)
 		msg.Image = strings.Repeat("<&>", 70)
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 	}
 	analyzer.analysis = strings.Repeat("<\\>\n\"quote\"", 400)
 
@@ -693,7 +693,7 @@ func TestAnalyzeImage_WireBudgetSurvivesEscapingTorture(t *testing.T) {
 
 	runtime, analyzer, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7}
-	store.AppendMessage(scope, imageMessage(1, 7, 0, "f"))
+	mustAppend(t, store, scope, imageMessage(1, 7, 0, "f"))
 	analyzer.analysis = strings.Repeat("<\\>\n\"&", 800) // every char escapes to ~6
 
 	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}
@@ -720,7 +720,7 @@ func TestAnalyzeImage_WireFitUsesAvailableBudget(t *testing.T) {
 
 	runtime, analyzer, store := newImageToolsRuntime(t)
 	scope := state.ConversationScope{ChatID: 7}
-	store.AppendMessage(scope, imageMessage(1, 7, 0, "f"))
+	mustAppend(t, store, scope, imageMessage(1, 7, 0, "f"))
 
 	// 500 runes of '<' serialize to ~3000 wire characters; more than 300
 	// escaped runes fit the 2600 budget.
@@ -754,7 +754,7 @@ func TestListRecentImages_RetainsAllIdentitiesUnderBudget(t *testing.T) {
 		msg := imageMessage(i, 7, 0, "f")
 		msg.Text = strings.Repeat("<", 180)
 		msg.Image = strings.Repeat("<", 200)
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 	}
 
 	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}
@@ -805,7 +805,7 @@ func TestListRecentImages_IDOnlyKeepsAllIdentities(t *testing.T) {
 	for i := 1; i <= maxRecentImagesResultLimit; i++ {
 		msg := imageMessage(i, 7, 0, "f")
 		msg.Name = strings.Repeat("<", recentImagesNameCharLimit) // 40 runes × ~6 wire chars each when escaped
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 	}
 
 	req := ChatRequest{Scope: scope, RequestMessage: state.Message{ChatID: 7, MessageID: 99}, TurnConfig: llm.TurnConfig{ImageRecognitionEnabled: true}}

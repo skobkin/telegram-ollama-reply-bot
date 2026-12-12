@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"slices"
 
 	"telegram-ollama-reply-bot/internal/state"
@@ -22,15 +23,20 @@ import (
 const maxSearchURLsPerStream = 256
 
 // RememberSearchURLs records URLs returned by web search and feed tools next
-// to a conversation. See the ConversationStore interface for the contract.
-func (s *ConversationStore) RememberSearchURLs(scope state.ConversationScope, urls []string) {
+// to a conversation.
+// See the ConversationStore interface for the contract.
+func (s *ConversationStore) RememberSearchURLs(ctx context.Context, scope state.ConversationScope, urls []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	key := scopeKey(scope)
 	bucket, ok := s.streams[key]
 	if !ok {
-		return
+		return nil
 	}
 
 	var added int64
@@ -57,17 +63,23 @@ func (s *ConversationStore) RememberSearchURLs(scope state.ConversationScope, ur
 	s.touchStreamOrder(key)
 	s.evictIfNeeded()
 	s.budget.Set("conversation", s.totalBytes)
+
+	return nil
 }
 
 // SearchURLs returns the remembered tool-returned URLs, oldest first.
-func (s *ConversationStore) SearchURLs(scope state.ConversationScope) []string {
+func (s *ConversationStore) SearchURLs(ctx context.Context, scope state.ConversationScope) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	bucket, ok := s.streams[scopeKey(scope)]
 	if !ok {
-		return nil
+		return nil, nil
 	}
 
-	return slices.Clone(bucket.searchURLs)
+	return slices.Clone(bucket.searchURLs), nil
 }

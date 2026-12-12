@@ -44,7 +44,7 @@ func TestMessageDataMarksSharedSenders(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := b.tgUserMessageToMessageData(tc.message, true).SharedSender; got != tc.want {
+			if got := b.tgUserMessageToMessageData(t.Context(), tc.message, true).SharedSender; got != tc.want {
 				t.Fatalf("SharedSender = %v, want %v", got, tc.want)
 			}
 		})

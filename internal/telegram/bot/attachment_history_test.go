@@ -61,7 +61,7 @@ func TestIncomingNonTextMessagesGetAnAttachmentDescription(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := p.bot.tgUserMessageToMessageData(tt.msg, false)
+			got := p.bot.tgUserMessageToMessageData(t.Context(), tt.msg, false)
 			if got.Attachment == nil || got.Attachment.Kind != tt.wantKind || got.Attachment.Label != tt.want {
 				t.Fatalf("attachment = %+v, want {%s %q}", got.Attachment, tt.wantKind, tt.want)
 			}
@@ -71,7 +71,7 @@ func TestIncomingNonTextMessagesGetAnAttachmentDescription(t *testing.T) {
 		})
 	}
 
-	document := p.bot.tgUserMessageToMessageData(tests[3].msg, false)
+	document := p.bot.tgUserMessageToMessageData(t.Context(), tests[3].msg, false)
 	if document.Text != "the quarterly report" {
 		t.Fatalf("the caption must stay as the text: %q", document.Text)
 	}
@@ -80,8 +80,8 @@ func TestIncomingNonTextMessagesGetAnAttachmentDescription(t *testing.T) {
 func TestIncomingTextAndPhotosGetNoAttachment(t *testing.T) {
 	p := newAttachmentTestBot(t)
 
-	text := p.bot.tgUserMessageToMessageData(userMessage(func(m *tg.Message) { m.Text = "hello" }), false)
-	photo := p.bot.tgUserMessageToMessageData(userMessage(func(m *tg.Message) {
+	text := p.bot.tgUserMessageToMessageData(t.Context(), userMessage(func(m *tg.Message) { m.Text = "hello" }), false)
+	photo := p.bot.tgUserMessageToMessageData(t.Context(), userMessage(func(m *tg.Message) {
 		m.Photo = []tg.PhotoSize{{FileID: "f", FileUniqueID: "u", Width: 10, Height: 10}}
 	}), false)
 
@@ -100,7 +100,7 @@ func TestRecordBotMessageStampsAuthorshipScopeAndTime(t *testing.T) {
 	before := time.Now().UTC().Add(-time.Second)
 	p.bot.RecordBotMessage(context.Background(), scope, state.Message{MessageID: 777, Attachment: botPollAttachment()})
 
-	messages := p.store.Snapshot(scope).Messages
+	messages := mustSnapshot(t, p.store, scope).Messages
 	if len(messages) != 1 {
 		t.Fatalf("expected one recorded message, got %+v", messages)
 	}
@@ -121,7 +121,7 @@ func TestRecordBotMessageStampsAuthorshipScopeAndTime(t *testing.T) {
 	// Telegram's own timestamp is kept when the caller has one.
 	stamp := time.Unix(1700000000, 0).UTC()
 	p.bot.RecordBotMessage(context.Background(), scope, state.Message{MessageID: 778, CreatedAt: stamp, Attachment: botPollAttachment()})
-	if last := p.store.Snapshot(scope).Messages[1]; !last.CreatedAt.Equal(stamp) {
+	if last := mustSnapshot(t, p.store, scope).Messages[1]; !last.CreatedAt.Equal(stamp) {
 		t.Fatalf("explicit timestamp overwritten: %v", last.CreatedAt)
 	}
 }
@@ -133,20 +133,20 @@ func TestRecordBotMessageReplaysReactionsHeldDuringTheSend(t *testing.T) {
 	scope := state.ConversationScope{ChatID: attachmentChatID}
 
 	p.deliver(t, reactionUpdateWithID(101, attachmentChatID, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("🔥")))
-	if got := p.store.Snapshot(scope).Messages; len(got) != 0 {
+	if got := mustSnapshot(t, p.store, scope).Messages; len(got) != 0 {
 		t.Fatalf("nothing must be recorded before insertion, got %+v", got)
 	}
 
 	p.bot.RecordBotMessage(context.Background(), scope, state.Message{MessageID: 777, Attachment: botPollAttachment()})
 
-	messages := p.store.Snapshot(scope).Messages
+	messages := mustSnapshot(t, p.store, scope).Messages
 	if len(messages) != 1 || len(messages[0].Reactions) != 1 || messages[0].Reactions[0].Emoji != "🔥" {
 		t.Fatalf("held reaction must be applied to the recorded media: %+v", messages)
 	}
 
 	// And a reaction after recording applies live.
 	p.deliver(t, reactionUpdateWithID(102, attachmentChatID, 777, &tg.User{ID: 43, FirstName: "Bob"}, emojiReaction("👍")))
-	if got := len(p.store.Snapshot(scope).Messages[0].Reactions); got != 2 {
+	if got := len(mustSnapshot(t, p.store, scope).Messages[0].Reactions); got != 2 {
 		t.Fatalf("a live reaction on recorded media must be stored, got %d reactions", got)
 	}
 }
@@ -174,7 +174,7 @@ func TestReplyToRecordedBotPollResolvesTheStoredEntry(t *testing.T) {
 		m.Text = "pizza!"
 		m.ReplyToMessage = quotedBotMessage(func(q *tg.Message) { q.Poll = &tg.Poll{Question: "Dinner?"} })
 	})
-	got := p.bot.tgUserMessageToMessageData(reply, true)
+	got := p.bot.tgUserMessageToMessageData(t.Context(), reply, true)
 
 	if got.ReplyTo == nil {
 		t.Fatal("a reply to a bot poll must keep its reply link")
@@ -193,7 +193,7 @@ func TestReplyToUnstoredBotStickerKeepsItsDescription(t *testing.T) {
 		m.Text = "lol"
 		m.ReplyToMessage = quotedBotMessage(func(q *tg.Message) { q.Sticker = &tg.Sticker{Emoji: "😂", SetName: "foxes"} })
 	})
-	got := p.bot.tgUserMessageToMessageData(reply, true)
+	got := p.bot.tgUserMessageToMessageData(t.Context(), reply, true)
 
 	if got.ReplyTo == nil || !got.ReplyTo.IsMe {
 		t.Fatalf("the quote must survive as a bot message: %+v", got.ReplyTo)
@@ -211,7 +211,7 @@ func TestReplyToContentlessBotMessageIsDropped(t *testing.T) {
 		m.Text = "?"
 		m.ReplyToMessage = quotedBotMessage(func(*tg.Message) {})
 	})
-	if got := p.bot.tgUserMessageToMessageData(reply, true); got.ReplyTo != nil {
+	if got := p.bot.tgUserMessageToMessageData(t.Context(), reply, true); got.ReplyTo != nil {
 		t.Fatalf("an empty quote must not enter context: %+v", got.ReplyTo)
 	}
 }
@@ -228,7 +228,7 @@ func TestReplyToUnstoredBotChartKeepsADescriptionWithoutImageData(t *testing.T) 
 			q.Photo = []tg.PhotoSize{{FileID: "chart-file", FileUniqueID: "chart-unique", Width: 600, Height: 400}}
 		})
 	})
-	got := p.bot.tgUserMessageToMessageData(reply, true)
+	got := p.bot.tgUserMessageToMessageData(t.Context(), reply, true)
 
 	if got.ReplyTo == nil || !got.ReplyTo.IsMe {
 		t.Fatalf("the quote must survive as a bot message: %+v", got.ReplyTo)
@@ -255,9 +255,51 @@ func TestReplyToUsersPhotoKeepsTheImagePath(t *testing.T) {
 			Photo:     []tg.PhotoSize{{FileID: "f", FileUniqueID: "u", Width: 10, Height: 10}},
 		}
 	})
-	got := p.bot.tgUserMessageToMessageData(reply, true)
+	got := p.bot.tgUserMessageToMessageData(t.Context(), reply, true)
 
 	if got.ReplyTo == nil || !got.ReplyTo.HasImage || got.ReplyTo.ImageMeta == nil || got.ReplyTo.Attachment != nil {
 		t.Fatalf("a user's photo must keep the image representation: %+v", got.ReplyTo)
+	}
+}
+
+// A repeat of an already stored bot message is not an error and must not
+// duplicate it, but reactions held for it are still applied: the message the
+// users reacted to is retained either way.
+func TestRecordBotMessageReplaysReactionsWhenMessageAlreadyPresent(t *testing.T) {
+	p := newAttachmentTestBot(t)
+	scope := state.ConversationScope{ChatID: attachmentChatID}
+
+	p.deliver(t, reactionUpdateWithID(101, attachmentChatID, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("🔥")))
+	// The message lands in history without going through the replay path.
+	mustAppend(t, p.store, scope, state.Message{MessageID: 777, IsMe: true, Text: "original"})
+	if got := mustSnapshot(t, p.store, scope).Messages[0].Reactions; len(got) != 0 {
+		t.Fatalf("the reaction must still be held, got %+v", got)
+	}
+
+	p.bot.RecordBotMessage(context.Background(), scope, state.Message{MessageID: 777, Text: "duplicate"})
+
+	messages := mustSnapshot(t, p.store, scope).Messages
+	if len(messages) != 1 || messages[0].Text != "original" {
+		t.Fatalf("a duplicate must not add or replace the stored message: %+v", messages)
+	}
+	if len(messages[0].Reactions) != 1 || messages[0].Reactions[0].Emoji != "🔥" {
+		t.Fatalf("the held reaction must be replayed on an already present message: %+v", messages[0].Reactions)
+	}
+}
+
+func TestSaveChatMessageToHistoryReportsDuplicate(t *testing.T) {
+	p := newAttachmentTestBot(t)
+	msg := state.Message{ChatID: attachmentChatID, MessageID: 55, Text: "hello", FromID: 7}
+
+	first, err := p.bot.saveChatMessageToHistory(context.Background(), msg)
+	if err != nil || first.Status != state.AppendStored {
+		t.Fatalf("first save: status %v, err %v", first.Status, err)
+	}
+	second, err := p.bot.saveChatMessageToHistory(context.Background(), msg)
+	if err != nil || second.Status != state.AppendAlreadyPresent {
+		t.Fatalf("repeat save: status %v, err %v", second.Status, err)
+	}
+	if got := len(mustSnapshot(t, p.store, state.ConversationScope{ChatID: attachmentChatID}).Messages); got != 1 {
+		t.Fatalf("a repeated update must leave one message, got %d", got)
 	}
 }

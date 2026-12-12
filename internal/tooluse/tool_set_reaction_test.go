@@ -383,7 +383,7 @@ func TestSetReactionSuccessWritesHistoryAndPublishesEvent(t *testing.T) {
 
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 100, TopicID: 7}
-	store.AppendMessage(scope, state.Message{Text: "a joke", FromID: 11, MessageID: 42, Name: "alice"})
+	mustAppend(t, store, scope, state.Message{Text: "a joke", FromID: 11, MessageID: 42, Name: "alice"})
 
 	sender := &stubActionSender{}
 	runtime := newSetReactionRuntime(t, store, sender)
@@ -416,7 +416,7 @@ func TestSetReactionSuccessWritesHistoryAndPublishesEvent(t *testing.T) {
 
 	// The authoritative local record sits on the triggering user message
 	// with the real bot identity.
-	snapshot := store.Snapshot(scope)
+	snapshot := mustSnapshot(t, store, scope)
 	if len(snapshot.Messages) != 1 {
 		t.Fatalf("no message may be fabricated, got %d", len(snapshot.Messages))
 	}
@@ -466,7 +466,7 @@ func TestSetReactionEvictedTargetStillSucceeds(t *testing.T) {
 	if result.Status != execution.StatusOK {
 		t.Fatalf("confirmed send must succeed despite missing history, got %+v", result.Data)
 	}
-	if len(store.Snapshot(scope).Messages) != 0 {
+	if len(mustSnapshot(t, store, scope).Messages) != 0 {
 		t.Fatal("no message may be invented for a vanished target")
 	}
 	if got := eventsOf[execution.BotReactionSet](recorder.events); len(got) != 1 {
@@ -479,7 +479,7 @@ func TestSetReactionNoDuplicateLocalEntry(t *testing.T) {
 
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 300}
-	store.AppendMessage(scope, state.Message{Text: "thanks", FromID: 11, MessageID: 42})
+	mustAppend(t, store, scope, state.Message{Text: "thanks", FromID: 11, MessageID: 42})
 
 	sender := &stubActionSender{}
 	runtime := newSetReactionRuntime(t, store, sender)
@@ -488,7 +488,7 @@ func TestSetReactionNoDuplicateLocalEntry(t *testing.T) {
 	if first.Status != execution.StatusOK {
 		t.Fatalf("first reaction failed: %+v", first.Data)
 	}
-	before := store.Snapshot(scope)
+	before := mustSnapshot(t, store, scope)
 
 	// A second run repeats the identical reaction: Telegram is called again
 	// (each confirmed send counts), but the local record must not duplicate.
@@ -499,7 +499,7 @@ func TestSetReactionNoDuplicateLocalEntry(t *testing.T) {
 		t.Fatalf("second reaction failed: %+v", result.Data)
 	}
 
-	after := store.Snapshot(scope)
+	after := mustSnapshot(t, store, scope)
 	if len(after.Messages[0].Reactions) != 1 {
 		t.Fatalf("identical reaction must not duplicate the entry: %#v", after.Messages[0].Reactions)
 	}
@@ -518,8 +518,8 @@ func TestSetReactionTelegramAPIError(t *testing.T) {
 
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 400}
-	store.AppendMessage(scope, state.Message{Text: "question", FromID: 11, MessageID: 42})
-	baseRevision := store.Snapshot(scope).Revision
+	mustAppend(t, store, scope, state.Message{Text: "question", FromID: 11, MessageID: 42})
+	baseRevision := mustSnapshot(t, store, scope).Revision
 
 	// Telegram-rejected reaction (e.g. not allowed in this chat).
 	sender := &stubActionSender{reactionErr: &telegoapi.Error{ErrorCode: 400, Description: "Bad Request: REACTION_INVALID"}}
@@ -531,13 +531,13 @@ func TestSetReactionTelegramAPIError(t *testing.T) {
 	if code := reactionErrorCode(t, result); code != "emoji_unavailable" {
 		t.Fatalf("expected telegram_error, got %q", code)
 	}
-	if len(store.Snapshot(scope).Messages[0].Reactions) != 0 {
+	if len(mustSnapshot(t, store, scope).Messages[0].Reactions) != 0 {
 		t.Fatal("failed reaction must not write state")
 	}
 	if got := eventsOf[execution.BotReactionSet](recorder.events); len(got) != 0 {
 		t.Fatalf("failed reaction must not publish events, got %d", len(got))
 	}
-	if store.Snapshot(scope).Revision != baseRevision {
+	if mustSnapshot(t, store, scope).Revision != baseRevision {
 		t.Fatal("failed reaction must not bump the history revision")
 	}
 

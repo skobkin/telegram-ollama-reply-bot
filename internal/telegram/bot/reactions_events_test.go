@@ -75,7 +75,7 @@ func TestReactionChangedEventPopulated(t *testing.T) {
 	p.bot.events = rec
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	actor := &tg.User{ID: 42, FirstName: "Alice", LastName: "L", Username: "alice"}
 	cases := []struct {
@@ -157,7 +157,7 @@ func TestReactionChangedEventMapsGroupTarget(t *testing.T) {
 	p.bot.events = rec
 
 	scope := state.ConversationScope{ChatID: -100999, TopicID: 5}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	update := reactionUpdateWithID(101, -100999, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍"))
 	update.MessageReaction.Chat = tg.Chat{ID: -100999, Type: tg.ChatTypeSupergroup, Title: "Test Group"}
@@ -236,7 +236,7 @@ func TestReactionChangedPublishedOnceAcrossPendingReplay(t *testing.T) {
 
 	requireReactionEvents(t, rec, 1)
 
-	snapshot := store.Snapshot(state.ConversationScope{ChatID: 100500})
+	snapshot := mustSnapshot(t, store, state.ConversationScope{ChatID: 100500})
 	if len(snapshot.Messages) != 1 || len(snapshot.Messages[0].Reactions) != 1 {
 		t.Fatalf("replay must still apply the held reaction to history: %+v", snapshot.Messages)
 	}
@@ -251,10 +251,10 @@ func TestReactionProcessingIndependentOfEventDelivery(t *testing.T) {
 		p := newReactionTestBot(t, &dmCatalogSpy{}, newMemoryConversationStore())
 
 		scope := state.ConversationScope{ChatID: 100500}
-		p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+		mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 		p.deliver(t, reactionUpdate(100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 
-		snapshot := p.store.Snapshot(scope)
+		snapshot := mustSnapshot(t, p.store, scope)
 		if len(snapshot.Messages[0].Reactions) != 1 {
 			t.Fatalf("reaction must be recorded without any dispatcher: %+v", snapshot.Messages[0].Reactions)
 		}
@@ -273,10 +273,10 @@ func TestReactionProcessingIndependentOfEventDelivery(t *testing.T) {
 		p.bot.events = d
 
 		scope := state.ConversationScope{ChatID: 100500}
-		p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+		mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 		p.deliver(t, reactionUpdate(100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 
-		snapshot := p.store.Snapshot(scope)
+		snapshot := mustSnapshot(t, p.store, scope)
 		if len(snapshot.Messages[0].Reactions) != 1 {
 			t.Fatalf("reaction must be recorded with a stopped dispatcher: %+v", snapshot.Messages[0].Reactions)
 		}
@@ -297,10 +297,10 @@ func TestReactionProcessingIndependentOfEventDelivery(t *testing.T) {
 		p.bot.events = d
 
 		scope := state.ConversationScope{ChatID: 100500}
-		p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+		mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 		p.deliver(t, reactionUpdate(100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 
-		snapshot := p.store.Snapshot(scope)
+		snapshot := mustSnapshot(t, p.store, scope)
 		if len(snapshot.Messages[0].Reactions) != 1 {
 			t.Fatalf("subscriber panic must not lose the reaction: %+v", snapshot.Messages[0].Reactions)
 		}
@@ -333,14 +333,14 @@ func TestReactionProcessingIndependentOfEventDelivery(t *testing.T) {
 		d.Publish(execution.RunStarted{RunContext: execution.RunContext{RunID: "y"}, At: time.Now()})
 
 		scope := state.ConversationScope{ChatID: 100500}
-		p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+		mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 		// The reaction update must be applied synchronously; publication
 		// onto the backed-up dispatcher must not block the ingress.
 		p.deliver(t, reactionUpdateWithID(101, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 		close(release)
 
-		snapshot := p.store.Snapshot(scope)
+		snapshot := mustSnapshot(t, p.store, scope)
 		if len(snapshot.Messages[0].Reactions) != 1 {
 			t.Fatalf("overflow must not lose the authoritative update: %+v", snapshot.Messages[0].Reactions)
 		}
@@ -358,7 +358,7 @@ func TestReactionConcurrentDeliveriesPublishSafely(t *testing.T) {
 	p.bot.events = rec
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	const users = 8
 	var wg sync.WaitGroup
@@ -374,7 +374,7 @@ func TestReactionConcurrentDeliveriesPublishSafely(t *testing.T) {
 	}
 	wg.Wait()
 
-	reactions := store.Snapshot(scope).Messages[0].Reactions
+	reactions := mustSnapshot(t, store, scope).Messages[0].Reactions
 	if len(reactions) != users {
 		t.Fatalf("every concurrent reaction must be recorded, got %d: %+v", len(reactions), reactions)
 	}
@@ -405,7 +405,7 @@ func TestReactionChangedNoTelegramSideEffects(t *testing.T) {
 	p.bot.events = rec
 
 	scope := state.ConversationScope{ChatID: 100500}
-	p.store.AppendMessage(scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
+	mustAppend(t, p.store, scope, state.Message{IsMe: true, MessageID: 777, Text: "answer"})
 
 	p.deliver(t, reactionUpdateWithID(101, 100500, 777, &tg.User{ID: 42, FirstName: "Alice"}, emojiReaction("👍")))
 

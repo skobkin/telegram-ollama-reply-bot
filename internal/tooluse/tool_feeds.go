@@ -144,12 +144,12 @@ func feedFetchError(callCtx CallContext, rawURL string, err error) error {
 // feedURLArg decodes the url argument shared by both tools, checks it is an
 // http(s) URL and applies the run's URL fetch policy. It returns the URL to
 // request.
-func (r *Runtime) feedURLArg(callCtx CallContext, raw string) (string, error) {
+func (r *Runtime) feedURLArg(ctx context.Context, callCtx CallContext, raw string) (string, error) {
 	if !isValidToolURL(raw) {
 		return "", invalidArguments("url must use http or https")
 	}
 
-	return r.permittedFetchURL(callCtx, raw)
+	return r.permittedFetchURL(ctx, callCtx, raw)
 }
 
 // feedToolUnavailable is the error of a call that reaches a feed tool without

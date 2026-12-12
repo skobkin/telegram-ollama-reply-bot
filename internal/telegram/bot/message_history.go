@@ -10,7 +10,9 @@ import (
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/telegram/msgdesc"
+	"telegram-ollama-reply-bot/internal/tooluse"
 
 	t "github.com/mymmrac/telego"
 )
@@ -22,14 +24,26 @@ func scopeFromMessage(message t.Message) state.ConversationScope {
 	}
 }
 
-func (b *Bot) saveChatMessageToHistory(msg state.Message) {
-	b.history.AppendMessage(state.ConversationScope{
+// confirmedSendContext derives the bounded, cancellation-free context for the
+// history work of one confirmed send (the bot message append, the quote lookup
+// and the reaction replay). The turn context may be canceled by then, so a
+// delivered message must not vanish from history. It must be created before
+// the first store call of that work.
+func confirmedSendContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), tooluse.ConfirmedSendRecordTimeout)
+}
+
+func (b *Bot) saveChatMessageToHistory(ctx context.Context, msg state.Message) (state.AppendResult, error) {
+	return b.history.AppendMessage(ctx, state.ConversationScope{
 		ChatID:  msg.ChatID,
 		TopicID: msg.TopicID,
 	}, msg)
 }
 
 func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text string, messageID int) {
+	ctx, cancel := confirmedSendContext(ctx)
+	defer cancel()
+
 	scope := scopeFromMessage(replyTo)
 	b.loggerFromContext(ctx).Debug("saving bot reply to history", "chat_id", scope.ChatID, "topic_id", scope.TopicID, "reply_length", len(text))
 
@@ -39,12 +53,12 @@ func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text
 	}
 
 	if replyTo.ReplyToMessage != nil {
-		if replyData := b.quotedMessageData(*replyTo.ReplyToMessage); replyData != nil {
+		if replyData := b.quotedMessageData(ctx, *replyTo.ReplyToMessage); replyData != nil {
 			msg.ReplyTo = replyData
 		}
 	}
 
-	b.RecordBotMessage(ctx, scope, msg)
+	b.recordBotMessage(ctx, scope, msg)
 }
 
 // RecordBotMessage appends one message authored by the bot to the retained
@@ -53,8 +67,19 @@ func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text
 // come through here. It stamps bot authorship and the scope, defaults the
 // timestamp, and — for a message with a real Telegram ID — applies the
 // reactions that arrived during the send window. Callers pass only content
-// that Telegram confirmed; it implements tooluse.OutgoingRecorder.
+// that Telegram confirmed; it implements tooluse.OutgoingRecorder. The history
+// work runs on a bounded context detached from ctx's cancellation, and a store
+// failure is logged, not returned: the send already happened.
 func (b *Bot) RecordBotMessage(ctx context.Context, scope state.ConversationScope, msg state.Message) {
+	ctx, cancel := confirmedSendContext(ctx)
+	defer cancel()
+
+	b.recordBotMessage(ctx, scope, msg)
+}
+
+// recordBotMessage is RecordBotMessage on a context the caller already bounded
+// for a confirmed send.
+func (b *Bot) recordBotMessage(ctx context.Context, scope state.ConversationScope, msg state.Message) {
 	me := b.identity()
 	botName := strings.TrimSpace(me.FirstName)
 	if botName == "" {
@@ -70,7 +95,22 @@ func (b *Bot) RecordBotMessage(ctx context.Context, scope state.ConversationScop
 		msg.CreatedAt = time.Now().UTC()
 	}
 
-	b.history.AppendMessage(scope, msg)
+	result, err := b.history.AppendMessage(ctx, scope, msg)
+	if err != nil {
+		// Without the stored message there is nothing for held reactions to
+		// target, so the replay is skipped too.
+		b.loggerFromContext(ctx).Error("cannot record bot message in history",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", msg.MessageID, "error", err)
+		errreport.Capture(err)
+
+		return
+	}
+	if result.Status == state.AppendAlreadyPresent {
+		// The message is retained either way, so held reactions still have a
+		// target; the first stored copy is kept unchanged.
+		b.loggerFromContext(ctx).Debug("bot message already in history",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", msg.MessageID)
+	}
 
 	if msg.MessageID > 0 {
 		// Telegram delivers reactions as soon as the sent message becomes
@@ -95,7 +135,7 @@ func isSharedSender(message t.Message) bool {
 	return message.From != nil && (message.From.ID == channelBotUserID || message.From.ID == groupAnonymousBotUserID)
 }
 
-func (b *Bot) tgUserMessageToMessageData(message t.Message, isUserRequest bool) state.Message {
+func (b *Bot) tgUserMessageToMessageData(ctx context.Context, message t.Message, isUserRequest bool) state.Message {
 	msg := state.Message{
 		IsUserRequest: isUserRequest,
 		ChatID:        message.Chat.ID,
@@ -120,7 +160,7 @@ func (b *Bot) tgUserMessageToMessageData(message t.Message, isUserRequest bool) 
 	msg.SharedSender = isSharedSender(message)
 
 	if len(message.Photo) > 0 {
-		b.loggerFromContext(b.ctx).Debug("message contains photo", "message_id", message.MessageID, "photo_sizes", len(message.Photo))
+		b.loggerFromContext(ctx).Debug("message contains photo", "message_id", message.MessageID, "photo_sizes", len(message.Photo))
 
 		photo := message.Photo[len(message.Photo)-1]
 		msg.HasImage = true
@@ -134,7 +174,7 @@ func (b *Bot) tgUserMessageToMessageData(message t.Message, isUserRequest bool) 
 	}
 
 	if message.ReplyToMessage != nil {
-		msg.ReplyTo = b.quotedMessageData(*message.ReplyToMessage)
+		msg.ReplyTo = b.quotedMessageData(ctx, *message.ReplyToMessage)
 	}
 
 	return msg
@@ -151,16 +191,16 @@ func (b *Bot) tgUserMessageToMessageData(message t.Message, isUserRequest bool) 
 // (restart, reset, history eviction), the rendered wire text is used with
 // the tool-history presentation stripped, so the quote keeps its subject
 // without re-importing presentation metadata.
-func (b *Bot) quotedMessageData(quoted t.Message) *state.Message {
+func (b *Bot) quotedMessageData(ctx context.Context, quoted t.Message) *state.Message {
 	if b.previews.isPreviewMessage(quoted.Chat.ID, quoted.MessageID) {
 		return nil
 	}
 	if quoted.From != nil && quoted.From.ID == b.me.ID {
-		if stored := b.storedBotReply(scopeFromMessage(quoted), quoted.MessageID); stored != nil {
+		if stored := b.storedBotReply(ctx, scopeFromMessage(quoted), quoted.MessageID); stored != nil {
 			return stored
 		}
 
-		data := b.tgUserMessageToMessageData(quoted, false)
+		data := b.tgUserMessageToMessageData(ctx, quoted, false)
 		cleaned := stripToolHistoryPresentation(data.Text)
 		// The only caption-less photos the bot sends are generated charts.
 		// Describe one like the stored entry would be, and drop its image
@@ -184,7 +224,7 @@ func (b *Bot) quotedMessageData(quoted t.Message) *state.Message {
 		return &data
 	}
 
-	data := b.tgUserMessageToMessageData(quoted, false)
+	data := b.tgUserMessageToMessageData(ctx, quoted, false)
 
 	return &data
 }
@@ -195,9 +235,17 @@ func (b *Bot) quotedMessageData(quoted t.Message) *state.Message {
 // ReplyTo chain would re-embed the whole reply lineage, growing linearly
 // with consecutive reply-to-bot turns and reintroducing context that
 // summarization already folded away. It returns nil when history does not
-// hold that message.
-func (b *Bot) storedBotReply(scope state.ConversationScope, messageID int) *state.Message {
-	snapshot := b.history.Snapshot(scope)
+// hold that message, and also when history cannot be read: the caller then
+// falls back to the wire text, which is the same path as a message that is no
+// longer stored.
+func (b *Bot) storedBotReply(ctx context.Context, scope state.ConversationScope, messageID int) *state.Message {
+	snapshot, err := b.history.Snapshot(ctx, scope)
+	if err != nil {
+		b.loggerFromContext(ctx).Warn("cannot look up stored bot reply",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", messageID, "error", err)
+
+		return nil
+	}
 	for i := len(snapshot.Messages) - 1; i >= 0; i-- {
 		m := snapshot.Messages[i]
 		if m.IsMe && m.MessageID == messageID {
@@ -211,9 +259,12 @@ func (b *Bot) storedBotReply(scope state.ConversationScope, messageID int) *stat
 	return nil
 }
 
-func (b *Bot) ResetChatHistory(chatID int64) {
-	b.loggerFromContext(b.ctx).Info("resetting chat history", "chat_id", chatID)
-	b.history.ResetChat(chatID)
+// ResetChatHistory drops all retained history of one chat. A store error is
+// returned: the caller must not report a reset that did not happen.
+func (b *Bot) ResetChatHistory(ctx context.Context, chatID int64) error {
+	b.loggerFromContext(ctx).Info("resetting chat history", "chat_id", chatID)
+
+	return b.history.ResetChat(ctx, chatID)
 }
 
 // maxSummarizeChunksPerPass bounds the work one summarize trigger performs.
@@ -226,7 +277,12 @@ const maxSummarizeChunksPerPass = 8
 // settings snapshot.
 func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, silent bool, runtime adminconfig.RuntimeSettings, images llmcontext.ImageRecognition) {
 	scope := scopeFromMessage(message)
-	snapshot := b.history.Snapshot(scope)
+	snapshot, err := b.history.Snapshot(ctx, scope)
+	if err != nil {
+		b.logSummarizerStoreError(ctx, scope, "cannot read history for summarization", err)
+
+		return
+	}
 	if len(snapshot.Messages) == 0 {
 		return
 	}
@@ -277,6 +333,24 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 	}
 }
 
+// logSummarizerStoreError logs a store failure that ends a summarization pass.
+// A stale commit (history changed under the summary) and a done context are
+// routine and stay at debug level; any other error is a real storage failure
+// and is a warning. The pass always stops: the next turn retries from a fresh
+// read. The reply turn that follows reports the unreadable history itself, so
+// the summarizer does not capture the error a second time.
+func (b *Bot) logSummarizerStoreError(ctx context.Context, scope state.ConversationScope, msg string, err error) {
+	logger := b.loggerFromContext(ctx)
+	if errors.Is(err, state.ErrStale) || errreport.IsContextError(err) {
+		logger.Debug(msg+": history changed or context done",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "error", err)
+
+		return
+	}
+
+	logger.Warn(msg, "chat_id", scope.ChatID, "topic_id", scope.TopicID, "error", err)
+}
+
 // summarizeHistorySlice summarizes raw history range [start, end), folding
 // the cached summary into the request, and commits it against the history
 // revision it was built from. It reports whether the slice was processed;
@@ -284,7 +358,12 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 // reset, or summarizer), the LLM call failed, or the commit was invalidated
 // by a concurrent history change.
 func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.ConversationScope, start, end int, silent bool, images llmcontext.ImageRecognition) bool {
-	snapshot := b.history.Snapshot(scope)
+	snapshot, err := b.history.Snapshot(ctx, scope)
+	if err != nil {
+		b.logSummarizerStoreError(ctx, scope, "cannot read history for summarization", err)
+
+		return false
+	}
 	if start >= end || end > len(snapshot.Messages) || snapshot.SummaryMessageCount != start {
 		return false
 	}
@@ -298,7 +377,6 @@ func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.Conversatio
 
 	var summary string
 	var usage *llm.TokenUsage
-	var err error
 	if silent {
 		summary, usage, err = b.llm.SummarizeSilent(ctx, llm.PromptScope{ChatID: scope.ChatID}, text, "")
 	} else {
@@ -319,11 +397,11 @@ func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.Conversatio
 	if usage != nil {
 		b.stats.AddUsage(usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens, usage.Cost)
 	}
-	if ok := b.history.SetEarlierSummary(scope, summary, end, snapshot.Revision); !ok {
-		// History changed while the summary was being generated (reaction
-		// change, trim, reset): discard it rather than restore stale context.
-		b.loggerFromContext(ctx).Debug("discarding summary built from changed history",
-			"chat_id", scope.ChatID, "topic_id", scope.TopicID)
+	if err := b.history.SetEarlierSummary(ctx, scope, summary, end, snapshot.Revision); err != nil {
+		// A stale commit means history changed while the summary was being
+		// generated (reaction change, trim, reset): the summary is discarded
+		// rather than restoring stale context.
+		b.logSummarizerStoreError(ctx, scope, "cannot commit history summary", err)
 
 		return false
 	}

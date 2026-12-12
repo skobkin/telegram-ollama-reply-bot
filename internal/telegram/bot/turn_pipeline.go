@@ -11,6 +11,7 @@ import (
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/tooluse"
 
 	t "github.com/mymmrac/telego"
@@ -84,7 +85,16 @@ const (
 	turnFailureCancelled
 	turnFailureGeneration
 	turnFailureDelivery
+	// turnFailureHistory marks a turn that could not read the conversation
+	// history. The turn fails closed: it produced no model call and shows
+	// nothing to the chat.
+	turnFailureHistory
 )
+
+// errHistoryUnreadable tags a reply-context failure caused by the history
+// store, as opposed to cancellation or a deadline. The pipeline answers it
+// with silence instead of a generic generation error.
+var errHistoryUnreadable = errors.New("conversation history is unreadable")
 
 // turnEffects is the statistics-facing summary of one conversation turn.
 // The per-call classifications are mutually exclusive at the tool level
@@ -109,6 +119,8 @@ func turnFailureFromError(err error) turnFailure {
 	switch {
 	case err == nil:
 		return turnFailureNone
+	case errors.Is(err, errHistoryUnreadable):
+		return turnFailureHistory
 	case errors.Is(err, ErrRequestTimeout):
 		return turnFailureTimeout
 	case errors.Is(err, context.Canceled):
@@ -209,7 +221,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			}
 		}
 
-		requestContext := b.replyCtx.BuildReplyContext(ctx, llmcontext.ReplyInput{
+		requestContext, ctxErr := b.replyCtx.BuildReplyContext(ctx, llmcontext.ReplyInput{
 			Chat: llmcontext.ChatContext{
 				Title: message.Chat.Title,
 				Type:  message.Chat.Type,
@@ -224,6 +236,13 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			Window:       llmcontext.WindowFor(runtime.HistoryWindow, runtime.HistorySummaryThreshold),
 			Images:       imageRecognitionOf(resolved),
 		})
+		if ctxErr != nil {
+			if errreport.IsContextError(ctxErr) {
+				return ctxErr
+			}
+
+			return fmt.Errorf("%w: %w", errHistoryUnreadable, ctxErr)
+		}
 
 		// A captured persona freezes the character for the whole proactive
 		// operation, across every tool-loop iteration; nil keeps the
@@ -283,10 +302,29 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		err = b.withinProcessingDeadline(deadlineCtx, turnWork, func() bool { return intentionalSilence })
 	}
 
+	// A turn that never read its history never ran the model or any tool:
+	// it is a storage failure, not a tool-run observation.
+	historyFailed := errors.Is(err, errHistoryUnreadable)
+
 	// One authoritative tool-statistics observation per turn on every exit
 	// path (success, silence, failure, cancellation, timeout), recorded after
 	// the loop and before any final text delivery.
-	b.recordToolTurn(toolEpoch, message.Chat.ID, opts.trigger, resolved.ChatModel, advertisedTools, toolCalls, err)
+	if !historyFailed {
+		b.recordToolTurn(toolEpoch, message.Chat.ID, opts.trigger, resolved.ChatModel, advertisedTools, toolCalls, err)
+	}
+
+	if historyFailed {
+		// Fail closed: with unreadable history any answer would be built on
+		// partial context. The preview is removed and nothing is sent — no
+		// error notice, for explicit and proactive turns alike. The log
+		// carries the error class and identifiers only.
+		run.Fail()
+		logger.Error("cannot read history for turn",
+			"chat_id", message.Chat.ID, "topic_id", message.MessageThreadID, "error", err)
+		errreport.Capture(err)
+
+		return turnEffects{Failure: turnFailureHistory}
+	}
 
 	if err != nil {
 		effects := effectsFromCalls(toolCalls, false)

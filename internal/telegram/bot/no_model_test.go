@@ -94,7 +94,7 @@ func TestHistoryCompactionWithoutAModelIsQuiet(t *testing.T) {
 
 	scope := state.ConversationScope{ChatID: 100500}
 	for i := 0; i < 21; i++ {
-		store.AppendMessage(scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
+		mustAppend(t, store, scope, state.Message{Text: fmt.Sprintf("filler message number %d", i), FromID: 1, MessageID: 100 + i})
 	}
 
 	message := tg.Message{MessageID: 120, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}
@@ -103,7 +103,7 @@ func TestHistoryCompactionWithoutAModelIsQuiet(t *testing.T) {
 	if got := counter.events.Load(); got != 0 {
 		t.Fatalf("a missing model produced %d Sentry event(s), want 0", got)
 	}
-	if snapshot := store.Snapshot(scope); snapshot.EarlierSummary != "" || len(snapshot.Messages) != 21 {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.EarlierSummary != "" || len(snapshot.Messages) != 21 {
 		t.Fatalf("history must stay as it was: summary %q, %d messages", snapshot.EarlierSummary, len(snapshot.Messages))
 	}
 }

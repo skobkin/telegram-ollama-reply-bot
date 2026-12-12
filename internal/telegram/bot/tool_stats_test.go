@@ -22,7 +22,7 @@ func toolStatsTurn(ctx context.Context, t *testing.T, p *proactiveTestBot, trigg
 	t.Helper()
 	msg := *pipelineGroupUpdate(21, "hello").Message
 	user := state.Message{MessageID: msg.MessageID, ChatID: msg.Chat.ID, FromID: 21, Text: msg.Text}
-	p.history.AppendMessage(scopeFromMessage(msg), user)
+	mustAppend(t, p.history, scopeFromMessage(msg), user)
 	// A resolved config always carries a settings snapshot; these fixtures
 	// build theirs by hand, so they take the defaults.
 	resolved.Runtime = adminconfig.DefaultRuntimeSettings()

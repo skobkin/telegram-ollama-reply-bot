@@ -35,7 +35,7 @@ func (r *Runtime) searchWeb(ctx context.Context, callCtx CallContext, args json.
 		return toolResult{}, err
 	}
 
-	r.rememberSearchURLs(callCtx, searchResult)
+	r.rememberSearchURLs(ctx, callCtx, searchResult)
 
 	result := toolResult{
 		Status:  "ok",
@@ -49,12 +49,12 @@ func (r *Runtime) searchWeb(ctx context.Context, callCtx CallContext, args json.
 
 // rememberSearchURLs records the result URLs as ones the model may open under
 // known_only; see rememberToolURLs.
-func (r *Runtime) rememberSearchURLs(callCtx CallContext, result search.Result) {
+func (r *Runtime) rememberSearchURLs(ctx context.Context, callCtx CallContext, result search.Result) {
 	urls := make([]string, 0, len(result.Results))
 	for _, item := range result.Results {
 		urls = append(urls, item.URL)
 	}
-	r.rememberToolURLs(callCtx, urls)
+	r.rememberToolURLs(ctx, callCtx, urls)
 }
 
 // webSearchPresentation gates search_web on the run's web search permission.

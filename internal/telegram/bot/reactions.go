@@ -45,7 +45,7 @@ func (b *Bot) messageReactionHandler(ctx *th.Context, update t.Update) error {
 
 	// Synchronous and authoritative: history mutation happens here and its
 	// outcome never depends on event delivery.
-	b.applyReactionChange(change, logger)
+	b.applyReactionChange(b.handlerContext(ctx), change, logger)
 
 	// Observational: exactly once per eligible incoming update, at the
 	// ingress — regardless of whether the change applied, was rejected as
@@ -296,7 +296,14 @@ func (b *Bot) replayPendingReactions(ctx context.Context, chatID int64, messageI
 	logger.Debug("replaying reactions held during send", "updates", len(held))
 
 	for _, update := range held {
-		if !b.history.SetMessageReactions(chatID, messageID, update.userID, update.updateSeq, update.reactions) {
+		result, err := b.history.SetMessageReactions(ctx, chatID, messageID, update.userID, update.updateSeq, update.reactions)
+		if err != nil {
+			logger.Warn("cannot replay held reaction",
+				"user_id", update.userID, "update_seq", update.updateSeq, "error", err)
+
+			continue
+		}
+		if !result.Resolved() {
 			logger.Debug("held reaction target vanished before replay",
 				"user_id", update.userID, "update_seq", update.updateSeq)
 		}

@@ -240,7 +240,7 @@ func TestRuntimeReturnsGenerateErrorWhenChatToolGenerateFailsImmediately(t *test
 
 func TestRuntimeExecutesToolCallsAndReturnsFinalReply(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
-	store.AppendMessage(state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
+	mustAppend(t, store, state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
 
 	stub := &stubLLM{
 		responses: []llm.Response{
@@ -388,7 +388,7 @@ func TestRuntimeAllowsNoChoicesAfterSuccessfulSideEffectTool(t *testing.T) {
 
 func TestRuntimeRejectsEmptyFinalReplyAfterNonSideEffectTool(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
-	store.AppendMessage(state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
+	mustAppend(t, store, state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
 
 	stub := &stubLLM{
 		responses: []llm.Response{
@@ -438,7 +438,7 @@ func TestRuntimeRejectsEmptyFinalReplyAfterNonSideEffectTool(t *testing.T) {
 
 func TestRuntimeRejectsNoChoicesAfterNonSideEffectTool(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
-	store.AppendMessage(state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
+	mustAppend(t, store, state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
 
 	stub := &stubLLM{
 		responses: []llm.Response{
@@ -743,7 +743,7 @@ func TestListRecentLinksUsesScopeAndDeduplicates(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1, TopicID: 42}
 	otherScope := state.ConversationScope{ChatID: 1, TopicID: 99}
 
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Name:      "alice",
 		Username:  "alice",
 		Text:      "first https://example.com/a",
@@ -751,7 +751,7 @@ func TestListRecentLinksUsesScopeAndDeduplicates(t *testing.T) {
 		FromID:    10,
 		CreatedAt: time.Date(2026, 4, 20, 10, 0, 0, 0, time.UTC),
 	})
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Name:      "bob",
 		Username:  "bob",
 		Text:      "again https://example.com/a and https://example.com/b",
@@ -759,7 +759,7 @@ func TestListRecentLinksUsesScopeAndDeduplicates(t *testing.T) {
 		FromID:    11,
 		CreatedAt: time.Date(2026, 4, 20, 11, 0, 0, 0, time.UTC),
 	})
-	store.AppendMessage(otherScope, state.Message{
+	mustAppend(t, store, otherScope, state.Message{
 		Name:      "mallory",
 		Text:      "ignore https://example.com/c",
 		MessageID: 3,
@@ -814,7 +814,7 @@ func TestListRecentLinksUsesScopeAndDeduplicates(t *testing.T) {
 func TestListRecentLinksReturnsEmptyWhenNoLinksFound(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 1}
-	store.AppendMessage(scope, state.Message{Name: "alice", Text: "no url here"})
+	mustAppend(t, store, scope, state.Message{Name: "alice", Text: "no url here"})
 
 	runtime := New(
 		&stubLLM{},
@@ -842,19 +842,19 @@ func TestSearchHistorySupportsAnyAllAndFuzzyMatching(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1, TopicID: 9}
 	base := time.Date(2026, 4, 20, 10, 0, 0, 0, time.UTC)
 
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Name:      "alice",
 		Text:      "Need to move my appointment to Friday",
 		MessageID: 1,
 		CreatedAt: base,
 	})
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Name:      "bob",
 		Text:      "I wrote down the appaintments backlog typo on purpose",
 		MessageID: 2,
 		CreatedAt: base.Add(1 * time.Minute),
 	})
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Name:      "carol",
 		Text:      "Friday groceries only",
 		MessageID: 3,
@@ -935,7 +935,7 @@ func TestSearchHistoryLargeLimitAndValidation(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1}
 	base := time.Date(2026, 4, 20, 10, 0, 0, 0, time.UTC)
 	for i := 0; i < 25; i++ {
-		store.AppendMessage(scope, state.Message{
+		mustAppend(t, store, scope, state.Message{
 			Name:      "alice",
 			Text:      "reminder item",
 			MessageID: i + 1,
@@ -1028,7 +1028,7 @@ func TestGetMessageThreadContextBuildsChainAndAdjacentReplies(t *testing.T) {
 	}
 
 	for _, msg := range []state.Message{root, botReply, current, sideOnRoot, sideOnBot} {
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 	}
 
 	runtime := New(
@@ -1117,7 +1117,7 @@ func TestGetMessageThreadContextFallsBackToEmbeddedReplyChain(t *testing.T) {
 		},
 	}
 
-	store.AppendMessage(scope, state.Message{
+	mustAppend(t, store, scope, state.Message{
 		Name:          current.Name,
 		Text:          current.Text,
 		MessageID:     current.MessageID,
@@ -1161,7 +1161,7 @@ func TestGetMessageThreadContextFallsBackToCurrentMessageWhenNotReply(t *testing
 		IsUserRequest: true,
 		CreatedAt:     time.Date(2026, 4, 20, 13, 0, 0, 0, time.UTC),
 	}
-	store.AppendMessage(scope, current)
+	mustAppend(t, store, scope, current)
 
 	runtime := New(
 		&stubLLM{},
@@ -1209,13 +1209,13 @@ func TestGetMessageThreadContextRespectsCapsAndTopicScope(t *testing.T) {
 			replyCopy := *parent
 			msg.ReplyTo = &replyCopy
 		}
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 		parent = &msg
 		current = msg
 	}
 
 	for i := 0; i < 4; i++ {
-		store.AppendMessage(scope, state.Message{
+		mustAppend(t, store, scope, state.Message{
 			Name:      "side",
 			Text:      "adjacent",
 			MessageID: 100 + i,
@@ -1225,7 +1225,7 @@ func TestGetMessageThreadContextRespectsCapsAndTopicScope(t *testing.T) {
 		})
 	}
 	for i := 0; i < 10; i++ {
-		store.AppendMessage(otherScope, state.Message{
+		mustAppend(t, store, otherScope, state.Message{
 			Name:      "mallory",
 			Text:      "ignore",
 			MessageID: 200 + i,
@@ -1616,11 +1616,11 @@ func TestThreadContextBudgetKeepsTriggerAndReplyTarget(t *testing.T) {
 	var previous *state.Message
 	for i := 1; i <= 8; i++ {
 		msg := state.Message{MessageID: i, FromID: int64(i), Text: strings.Repeat("long preview ", 30), ReplyTo: previous}
-		store.AppendMessage(scope, msg)
+		mustAppend(t, store, scope, msg)
 		previous = &msg
 	}
 	for i := 9; i <= 11; i++ {
-		store.AppendMessage(scope, state.Message{MessageID: i, Text: strings.Repeat("adjacent ", 30), ReplyTo: previous.ReplyTo})
+		mustAppend(t, store, scope, state.Message{MessageID: i, Text: strings.Repeat("adjacent ", 30), ReplyTo: previous.ReplyTo})
 	}
 	runtime := New(&stubLLM{}, store, &stubExtractor{}, nil, &stubActionSender{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	result, err := runtime.getMessageThreadContext(context.Background(), CallContext{Scope: scope, Requester: *previous}, nil)

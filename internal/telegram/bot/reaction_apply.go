@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -43,15 +44,21 @@ type reactionChange struct {
 // by this lookup.
 //
 // It reports true when the store resolved the change against an existing
-// message — applied, or rejected as stale. The store returns true for both
-// outcomes and false only when the target message is not in history, so
-// the return value must not be read as confirmation of an actual state
-// change; it only distinguishes "resolved" from "hold for replay".
-func (b *Bot) applyReactionChange(change reactionChange, logger *slog.Logger) bool {
+// message — applied, unchanged or rejected as stale. Only a missing target
+// message (or a store error) is unresolved, so the return value must not be
+// read as confirmation of an actual state change; it only distinguishes
+// "resolved" from "hold for replay".
+func (b *Bot) applyReactionChange(ctx context.Context, change reactionChange, logger *slog.Logger) bool {
 	key := pendingReactionKey{chatID: change.chatID, messageID: change.messageID}
 	b.pendingReactions.hold(key, change.userID, change.updateSeq, change.reactions)
 
-	if b.history.SetMessageReactions(change.chatID, change.messageID, change.userID, change.updateSeq, change.reactions) {
+	result, err := b.history.SetMessageReactions(ctx, change.chatID, change.messageID, change.userID, change.updateSeq, change.reactions)
+	if err != nil {
+		logger.Warn("cannot apply reaction change to history", "error", err)
+
+		return false
+	}
+	if result.Resolved() {
 		// Applied, or rejected as stale against an existing message: drop
 		// the hold so it does not linger until the TTL. If the insertion
 		// drained it concurrently, release is a no-op and the sequence guard

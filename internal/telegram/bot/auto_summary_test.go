@@ -287,35 +287,41 @@ type autoSummaryHistorySpy struct {
 	messages []state.Message
 }
 
-func (s *autoSummaryHistorySpy) AppendMessage(_ state.ConversationScope, msg state.Message) {
+func (s *autoSummaryHistorySpy) AppendMessage(_ context.Context, _ state.ConversationScope, msg state.Message) (state.AppendResult, error) {
 	s.mu.Lock()
 	s.messages = append(s.messages, msg)
 	s.mu.Unlock()
+
+	return state.AppendResult{Status: state.AppendStored}, nil
 }
 
-func (s *autoSummaryHistorySpy) Snapshot(state.ConversationScope) state.ConversationSnapshot {
+func (s *autoSummaryHistorySpy) Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return state.ConversationSnapshot{Messages: append([]state.Message(nil), s.messages...)}
+	return state.ConversationSnapshot{Messages: append([]state.Message(nil), s.messages...)}, nil
 }
 
-func (s *autoSummaryHistorySpy) Search(state.ConversationScope, state.HistorySearchQuery) []state.HistorySearchMatch {
+func (s *autoSummaryHistorySpy) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) ([]state.HistorySearchMatch, error) {
+	return nil, nil
+}
+func (s *autoSummaryHistorySpy) SetEarlierSummary(context.Context, state.ConversationScope, string, int, int64) error {
+	return state.ErrStale
+}
+func (s *autoSummaryHistorySpy) RememberSearchURLs(context.Context, state.ConversationScope, []string) error {
 	return nil
 }
-func (s *autoSummaryHistorySpy) SetEarlierSummary(state.ConversationScope, string, int, int64) bool {
-	return false
+func (s *autoSummaryHistorySpy) SearchURLs(context.Context, state.ConversationScope) ([]string, error) {
+	return nil, nil
 }
-func (s *autoSummaryHistorySpy) RememberSearchURLs(state.ConversationScope, []string) {}
-func (s *autoSummaryHistorySpy) SearchURLs(state.ConversationScope) []string          { return nil }
-func (s *autoSummaryHistorySpy) SetMessageReactions(int64, int, int64, int64, []state.Reaction) bool {
-	return false
+func (s *autoSummaryHistorySpy) SetMessageReactions(context.Context, int64, int, int64, int64, []state.Reaction) (state.ReactionResult, error) {
+	return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 }
-func (s *autoSummaryHistorySpy) SetBotReaction(state.ConversationScope, int, state.Reaction) bool {
-	return false
+func (s *autoSummaryHistorySpy) SetBotReaction(context.Context, state.ConversationScope, int, state.Reaction) (state.ReactionResult, error) {
+	return state.ReactionResult{Status: state.ReactionTargetMissing}, nil
 }
-func (s *autoSummaryHistorySpy) Reset(state.ConversationScope) {}
-func (s *autoSummaryHistorySpy) ResetChat(int64)               {}
+func (s *autoSummaryHistorySpy) Reset(context.Context, state.ConversationScope) error { return nil }
+func (s *autoSummaryHistorySpy) ResetChat(context.Context, int64) error               { return nil }
 
 func (s *autoSummaryHistorySpy) botReplies() []state.Message {
 	s.mu.Lock()

@@ -52,7 +52,7 @@ func (r *Runtime) readFeed(ctx context.Context, callCtx CallContext, args json.R
 		limit = maxFeedItemLimit
 	}
 
-	target, err := r.feedURLArg(callCtx, payload.URL)
+	target, err := r.feedURLArg(ctx, callCtx, payload.URL)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -117,7 +117,7 @@ func (r *Runtime) readFeed(ctx context.Context, callCtx CallContext, args json.R
 			links = append(links, item.Link)
 		}
 	}
-	r.rememberToolURLs(callCtx, links)
+	r.rememberToolURLs(ctx, callCtx, links)
 
 	logToolResult(callCtx, result,
 		"url_host", urlredact.Host(page.URL),

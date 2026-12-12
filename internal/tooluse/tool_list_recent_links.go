@@ -11,7 +11,7 @@ import (
 	"telegram-ollama-reply-bot/internal/execution"
 )
 
-func (r *Runtime) listRecentLinks(_ context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
+func (r *Runtime) listRecentLinks(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var payload struct {
 		Limit int `json:"limit"`
 	}
@@ -25,7 +25,10 @@ func (r *Runtime) listRecentLinks(_ context.Context, callCtx CallContext, args j
 		payload.Limit = maxRecentLinksResultLimit
 	}
 
-	snapshot := r.history.Snapshot(callCtx.Scope)
+	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+	}
 	// Links the bot wrote cannot be opened under known_only, so they are not
 	// offered as candidates.
 	skipOwn := callCtx.urlFetchPolicy() == adminconfig.URLFetchKnownOnly

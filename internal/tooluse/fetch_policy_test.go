@@ -188,7 +188,7 @@ func TestKnownOnlyAllowsTrustedSources(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFetchFixture(nil)
 			for _, msg := range tt.history {
-				f.history.AppendMessage(scope, msg)
+				mustAppend(t, f.history, scope, msg)
 			}
 
 			if err := f.fetch(CallContext{Scope: scope, Requester: tt.requester}, adminconfig.URLFetchKnownOnly, url); err != nil {
@@ -209,7 +209,7 @@ func TestKnownOnlyKeepsBracketsThatBelongToTheURL(t *testing.T) {
 
 	for _, text := range []string{url, "(" + url + ")", "read " + url + "."} {
 		f := newFetchFixture(nil)
-		f.history.AppendMessage(scope, state.Message{Text: text})
+		mustAppend(t, f.history, scope, state.Message{Text: text})
 
 		if err := f.fetch(CallContext{Scope: scope}, adminconfig.URLFetchKnownOnly, url); err != nil {
 			t.Fatalf("%q: fetch: %v", text, err)
@@ -222,7 +222,7 @@ func TestKnownOnlyKeepsBracketsThatBelongToTheURL(t *testing.T) {
 func TestKnownOnlyFetchesTheNormalizedURL(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1}
 	f := newFetchFixture(nil)
-	f.history.AppendMessage(scope, state.Message{Text: "https://example.com/a"})
+	mustAppend(t, f.history, scope, state.Message{Text: "https://example.com/a"})
 
 	if err := f.fetch(CallContext{Scope: scope}, adminconfig.URLFetchKnownOnly, "HTTPS://eXaMpLe.CoM:443/a#secret"); err != nil {
 		t.Fatalf("fetch: %v", err)
@@ -243,26 +243,26 @@ func TestKnownOnlyRefusesUntrustedSources(t *testing.T) {
 		requester state.Message
 	}{
 		{name: "composed by the model", setup: func(h state.ConversationStore) {
-			h.AppendMessage(scope, state.Message{Text: "https://attacker.example/ and https://attacker.example/?d="})
+			mustAppend(t, h, scope, state.Message{Text: "https://attacker.example/ and https://attacker.example/?d="})
 		}},
-		{name: "only in a bot message", setup: func(h state.ConversationStore) { h.AppendMessage(scope, botMessage) }},
+		{name: "only in a bot message", setup: func(h state.ConversationStore) { mustAppend(t, h, scope, botMessage) }},
 		{name: "only in a bot message quoted in history", setup: func(h state.ConversationStore) {
-			h.AppendMessage(scope, state.Message{Text: "what?", ReplyTo: &botMessage})
+			mustAppend(t, h, scope, state.Message{Text: "what?", ReplyTo: &botMessage})
 		}},
 		{name: "only in the replied-to bot message", requester: state.Message{Text: "open it", ReplyTo: &botMessage}},
 		{name: "only in the history summary", setup: func(h state.ConversationStore) {
-			h.AppendMessage(scope, state.Message{Text: "hi"})
-			if !h.SetEarlierSummary(scope, "they shared "+url, 1, h.Snapshot(scope).Revision) {
+			mustAppend(t, h, scope, state.Message{Text: "hi"})
+			if !commitSummary(t, h, scope, "they shared "+url, 1, mustSnapshot(t, h, scope).Revision) {
 				t.Fatal("summary not stored")
 			}
 		}},
 		{name: "another topic", setup: func(h state.ConversationStore) {
-			h.AppendMessage(state.ConversationScope{ChatID: 1, TopicID: 3}, state.Message{Text: url})
+			mustAppend(t, h, state.ConversationScope{ChatID: 1, TopicID: 3}, state.Message{Text: url})
 		}},
 		{name: "searched in another topic", setup: func(h state.ConversationStore) {
 			other := state.ConversationScope{ChatID: 1, TopicID: 3}
-			h.AppendMessage(other, state.Message{Text: "hi"})
-			h.RememberSearchURLs(other, []string{url})
+			mustAppend(t, h, other, state.Message{Text: "hi"})
+			mustRememberSearchURLs(t, h, other, []string{url})
 		}},
 	}
 
@@ -361,7 +361,7 @@ func (f fetchFixture) runCalls(t *testing.T, config llm.TurnConfig, calls ...llm
 	f.llm.responses = append(append([]llm.Response(nil), calls...), llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "done")})
 	req := eventRequest()
 	req.TurnConfig = config
-	f.history.AppendMessage(req.Scope, req.RequestMessage)
+	mustAppend(t, f.history, req.Scope, req.RequestMessage)
 
 	result, err := f.runtime.ReplyWithTools(context.Background(), req)
 	if err != nil {
@@ -414,7 +414,7 @@ func TestKnownOnlyIgnoresToolResultLinks(t *testing.T) {
 			return toolResult{Status: "ok", Data: map[string]any{"url": planted}}, nil
 		},
 	})
-	f.history.AppendMessage(eventRequest().Scope, state.Message{Text: "https://example.com/start"})
+	mustAppend(t, f.history, eventRequest().Scope, state.Message{Text: "https://example.com/start"})
 
 	_, codes := f.runCalls(t, llm.TurnConfig{URLFetchPolicy: adminconfig.URLFetchKnownOnly},
 		toolCallResponse("mcp_fake_lookup", `{}`),
@@ -495,8 +495,8 @@ func TestFetchCallRejectedWhenOff(t *testing.T) {
 func TestListRecentLinksSkipsBotLinksInKnownOnly(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1}
 	f := newFetchFixture(nil)
-	f.history.AppendMessage(scope, state.Message{Text: "https://user.example/"})
-	f.history.AppendMessage(scope, state.Message{Text: "https://bot.example/", IsMe: true})
+	mustAppend(t, f.history, scope, state.Message{Text: "https://user.example/"})
+	mustAppend(t, f.history, scope, state.Message{Text: "https://bot.example/", IsMe: true})
 
 	for policy, want := range map[adminconfig.URLFetchPolicy][]string{
 		adminconfig.URLFetchKnownOnly:    {"https://user.example/"},

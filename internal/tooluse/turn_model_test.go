@@ -19,7 +19,7 @@ import (
 // placeholder no matter how many tool loops it takes.
 func TestReplyWithToolsThreadsTurnModelAcrossIterations(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
-	store.AppendMessage(state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
+	mustAppend(t, store, state.ConversationScope{ChatID: 1}, state.Message{Name: "alice", Text: "meeting tomorrow", MessageID: 10})
 
 	stub := &stubLLM{
 		responses: []llm.Response{

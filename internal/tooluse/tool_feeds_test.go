@@ -310,7 +310,7 @@ func TestReadFeedDropsItemsToFitTheBudget(t *testing.T) {
 	f := newFeedFixture()
 	f.feeds.feedPage("https://big.example/feed", numberedFeed(40, 900))
 	scope := state.ConversationScope{ChatID: 7}
-	f.history.AppendMessage(scope, state.Message{Text: "hi"})
+	mustAppend(t, f.history, scope, state.Message{Text: "hi"})
 	call := f.call(adminconfig.URLFetchUnrestricted, scope)
 
 	result, err := f.readFeed(call, map[string]any{"url": "https://big.example/feed", "limit": 30})
@@ -341,7 +341,7 @@ func TestReadFeedDropsItemsToFitTheBudget(t *testing.T) {
 		}
 	}
 
-	remembered := f.history.SearchURLs(scope)
+	remembered := mustSearchURLs(t, f.history, scope)
 	if len(remembered) != returned {
 		t.Fatalf("remembered %d links, showed %d items", len(remembered), returned)
 	}
@@ -401,7 +401,7 @@ func TestFindFeedsReturnsAdvertisedFeedsResolvedAndDeduplicated(t *testing.T) {
 <link rel="alternate" type="application/json" href="/wp-json/">
 </head></html>`)
 	scope := state.ConversationScope{ChatID: 3}
-	f.history.AppendMessage(scope, state.Message{Text: "hi"})
+	mustAppend(t, f.history, scope, state.Message{Text: "hi"})
 
 	result, err := f.findFeeds(f.call(adminconfig.URLFetchUnrestricted, scope), "https://blog.example/posts/")
 	if err != nil {
@@ -420,7 +420,7 @@ func TestFindFeedsReturnsAdvertisedFeedsResolvedAndDeduplicated(t *testing.T) {
 	if !slices.Equal(f.feeds.calls, []string{"page https://blog.example/posts/"}) {
 		t.Fatalf("calls = %v", f.feeds.calls)
 	}
-	if got := f.history.SearchURLs(scope); !slices.Equal(got, []string{"https://blog.example/posts/feed.xml", "https://blog.example/atom.xml"}) {
+	if got := mustSearchURLs(t, f.history, scope); !slices.Equal(got, []string{"https://blog.example/posts/feed.xml", "https://blog.example/atom.xml"}) {
 		t.Fatalf("remembered = %v", got)
 	}
 }
@@ -558,7 +558,7 @@ func TestFeedToolsRememberOnlyExactURLsUnderKnownOnly(t *testing.T) {
 	const page = "https://blog.example/"
 	scope := state.ConversationScope{ChatID: 5, TopicID: 6}
 	f := newFeedFixture()
-	f.history.AppendMessage(scope, state.Message{Text: "hello"})
+	mustAppend(t, f.history, scope, state.Message{Text: "hello"})
 	f.feeds.htmlPage(page, `<link rel="alternate" type="application/rss+xml" href="/feed.xml">`)
 	f.feeds.feedPage(feedURL, sampleFeed)
 	user := state.Message{Name: "alice", Text: "what is new on " + page, FromID: 1}
@@ -787,7 +787,7 @@ func TestFindFeedsRemembersExactlyTheFeedsItShows(t *testing.T) {
 	}
 	f.feeds.htmlPage("https://long.example/", page.String())
 	scope := state.ConversationScope{ChatID: 11}
-	f.history.AppendMessage(scope, state.Message{Text: "hi"})
+	mustAppend(t, f.history, scope, state.Message{Text: "hi"})
 
 	result, err := f.findFeeds(f.call(adminconfig.URLFetchUnrestricted, scope), "https://long.example/")
 	if err != nil {
@@ -805,7 +805,7 @@ func TestFindFeedsRemembersExactlyTheFeedsItShows(t *testing.T) {
 	if want := map[string]int{"data.feeds": maxFeedsFound - len(shown)}; !result.Truncated || !maps.Equal(result.Reductions, want) {
 		t.Fatalf("truncated %v reductions %v, want %v", result.Truncated, result.Reductions, want)
 	}
-	if got := f.history.SearchURLs(scope); !slices.Equal(got, shown) {
+	if got := mustSearchURLs(t, f.history, scope); !slices.Equal(got, shown) {
 		t.Fatalf("remembered %v\nshown      %v", got, shown)
 	}
 }
@@ -816,7 +816,7 @@ func TestReadFeedRemembersExactlyTheLinksItShows(t *testing.T) {
 	f := newFeedFixture()
 	f.feeds.feedPage("https://big.example/feed", numberedFeed(40, 900))
 	scope := state.ConversationScope{ChatID: 12}
-	f.history.AppendMessage(scope, state.Message{Text: "hi"})
+	mustAppend(t, f.history, scope, state.Message{Text: "hi"})
 
 	result, err := f.readFeed(f.call(adminconfig.URLFetchUnrestricted, scope), map[string]any{"url": "https://big.example/feed", "limit": 30})
 	if err != nil {
@@ -834,7 +834,7 @@ func TestReadFeedRemembersExactlyTheLinksItShows(t *testing.T) {
 	if want := map[string]int{"data.items": 30 - len(shown)}; !maps.Equal(result.Reductions, want) {
 		t.Fatalf("reductions %v, want %v", result.Reductions, want)
 	}
-	if got := f.history.SearchURLs(scope); !slices.Equal(got, shown) {
+	if got := mustSearchURLs(t, f.history, scope); !slices.Equal(got, shown) {
 		t.Fatalf("remembered %v\nshown      %v", got, shown)
 	}
 }

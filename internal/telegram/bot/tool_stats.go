@@ -16,7 +16,7 @@ func toolRunFailureOf(err error) statistics.ToolRunFailure {
 		return statistics.ToolRunTimeout
 	case turnFailureCancelled:
 		return statistics.ToolRunCancelled
-	case turnFailureGeneration, turnFailureDelivery:
+	case turnFailureGeneration, turnFailureDelivery, turnFailureHistory:
 		return statistics.ToolRunGeneration
 	case turnFailureNone:
 		return statistics.ToolRunOK

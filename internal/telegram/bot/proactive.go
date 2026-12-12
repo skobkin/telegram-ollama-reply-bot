@@ -308,7 +308,7 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 			// The target renders exactly once in the decision context: the
 			// engine excludes it from the history snapshot by chat and
 			// message ID.
-			prepared := b.tgUserMessageToMessageData(message, true)
+			prepared := b.tgUserMessageToMessageData(taskCtx, message, true)
 			// REBASE(#231): cache-only unless the "Describe images before
 			// deciding" switch is on; the action turn describes whatever
 			// is still undescribed. Remove this note after the rebase.
@@ -512,8 +512,7 @@ func (s snapshotModels) DecisionModel(_ context.Context, _ int64) (string, error
 // history source: the reply window's bounding and hydration, without a
 // system hint or a current-message slot, capped to the decision history
 // limit. Decisions see far fewer messages than replies: the decision backend
-// fails on long requests. The builder cannot fail, so the error return only
-// satisfies the interface.
+// fails on long requests. A store error is returned to the engine as is.
 type botDecisionHistory struct {
 	builder *llmcontext.ReplyBuilder
 	window  llmcontext.Window
@@ -532,7 +531,10 @@ type botDecisionHistory struct {
 // context. Remove this note after the rebase.
 func (h botDecisionHistory) DecisionHistory(ctx context.Context, scope state.ConversationScope) (interactivity.HistorySnapshot, error) {
 	hydrationCtx := h.recognition.contextFor(ctx, h.images)
-	messages, earlierSummary := h.builder.DecisionHistory(hydrationCtx, scope, h.window, h.limit, h.images)
+	messages, earlierSummary, err := h.builder.DecisionHistory(ctx, hydrationCtx, scope, h.window, h.limit, h.images)
+	if err != nil {
+		return interactivity.HistorySnapshot{}, err
+	}
 
 	return interactivity.HistorySnapshot{Messages: messages, EarlierSummary: earlierSummary}, nil
 }

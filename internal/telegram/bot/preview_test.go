@@ -1656,7 +1656,7 @@ func TestIngressExcludesPreviewReplies(t *testing.T) {
 			Text:      "🔄 Working…",
 		},
 	}
-	msg := b.tgUserMessageToMessageData(previewReply, true)
+	msg := b.tgUserMessageToMessageData(t.Context(), previewReply, true)
 	if msg.ReplyTo != nil {
 		t.Fatalf("reply to a live preview must not carry quotable content: %+v", msg.ReplyTo)
 	}
@@ -1669,7 +1669,7 @@ func TestIngressExcludesPreviewReplies(t *testing.T) {
 		From:      &tg.User{ID: 43, Username: "bob", FirstName: "Bob"},
 		Text:      "what is this about?",
 	}
-	msg = b.tgUserMessageToMessageData(normalReply, true)
+	msg = b.tgUserMessageToMessageData(t.Context(), normalReply, true)
 	if msg.ReplyTo == nil || msg.ReplyTo.Text != "what is this about?" {
 		t.Fatalf("reply to an ordinary message must keep its context, got %+v", msg.ReplyTo)
 	}
@@ -1686,7 +1686,7 @@ func TestIngressExcludesPreviewReplies(t *testing.T) {
 		From:      &tg.User{ID: b.me.ID, IsBot: true, FirstName: "Bot"},
 		Text:      "wire answer\n\nTool calls (1): ✅ search_web()",
 	}
-	msg = b.tgUserMessageToMessageData(botReply, true)
+	msg = b.tgUserMessageToMessageData(t.Context(), botReply, true)
 	if msg.ReplyTo == nil {
 		t.Fatal("quote of a bot message missing from history must keep its cleaned subject")
 	}
@@ -1697,7 +1697,7 @@ func TestIngressExcludesPreviewReplies(t *testing.T) {
 	// The MarkdownV2 fallback suffix is sanitized on the wire: its escaped
 	// form is stripped identically.
 	botReply.ReplyToMessage.Text = "wire answer\nTool calls \\(1\\): ✅ search\\_web\\(\\)"
-	msg = b.tgUserMessageToMessageData(botReply, true)
+	msg = b.tgUserMessageToMessageData(t.Context(), botReply, true)
 	if msg.ReplyTo == nil || msg.ReplyTo.Text != "wire answer" {
 		t.Fatalf("sanitized suffix must be stripped from the quoted answer, got %+v", msg.ReplyTo)
 	}
@@ -1709,7 +1709,7 @@ func TestIngressExcludesPreviewReplies(t *testing.T) {
 		Chat:      tg.Chat{ID: chatID, Type: tg.ChatTypeSupergroup},
 		From:      &tg.User{ID: 42, Username: "alice", FirstName: "Alice"},
 	}, "clean answer", 888)
-	msg = b.tgUserMessageToMessageData(botReply, true)
+	msg = b.tgUserMessageToMessageData(t.Context(), botReply, true)
 	if msg.ReplyTo == nil {
 		t.Fatal("quote of a stored bot message must resolve to the stored copy")
 	}
@@ -1720,7 +1720,7 @@ func TestIngressExcludesPreviewReplies(t *testing.T) {
 	// The authoritative reply path honors the preview exclusion.
 	b.saveBotReplyToHistory(context.Background(), previewReply, "answer", 999)
 	scope := state.ConversationScope{ChatID: chatID, TopicID: previewReply.MessageThreadID}
-	snapshot := b.history.Snapshot(scope)
+	snapshot := mustSnapshot(t, b.history, scope)
 	if len(snapshot.Messages) != 2 {
 		t.Fatalf("expected two history entries, got %d", len(snapshot.Messages))
 	}
@@ -1879,7 +1879,7 @@ func TestDeletedPreviewStaysExcludedFromHistory(t *testing.T) {
 	b.saveBotReplyToHistory(context.Background(), reply, "final answer", 999)
 
 	scope := state.ConversationScope{ChatID: info.ChatID, TopicID: reply.MessageThreadID}
-	snapshot := b.history.Snapshot(scope)
+	snapshot := mustSnapshot(t, b.history, scope)
 	if len(snapshot.Messages) != 1 {
 		t.Fatalf("expected one history entry, got %d", len(snapshot.Messages))
 	}
@@ -1990,8 +1990,8 @@ func TestStoredBotReplyDropsAncestry(t *testing.T) {
 		MessageID: 11,
 		ReplyTo:   &ancestor,
 	}
-	b.history.AppendMessage(scope, ancestor)
-	b.history.AppendMessage(scope, answer)
+	mustAppend(t, b.history, scope, ancestor)
+	mustAppend(t, b.history, scope, answer)
 
 	quoted := tg.Message{
 		MessageID: 11,
@@ -1999,7 +1999,7 @@ func TestStoredBotReplyDropsAncestry(t *testing.T) {
 		From:      &tg.User{ID: b.me.ID, IsBot: true, FirstName: "Bot"},
 		Text:      "first answer",
 	}
-	resolved := b.quotedMessageData(quoted)
+	resolved := b.quotedMessageData(t.Context(), quoted)
 	if resolved == nil {
 		t.Fatal("quote of a stored bot message must resolve")
 	}
@@ -2306,7 +2306,7 @@ func TestQuotedEvictedPreviewDropped(t *testing.T) {
 			From:      &tg.User{ID: b.me.ID, IsBot: true, FirstName: "Bot"},
 			Text:      text,
 		}
-		if resolved := b.quotedMessageData(quoted); resolved != nil {
+		if resolved := b.quotedMessageData(t.Context(), quoted); resolved != nil {
 			t.Fatalf("preview presentation must be dropped without its registry identity, got %+v", resolved)
 		}
 	}
@@ -2330,7 +2330,7 @@ func TestQuotedEvictedPreviewDropped(t *testing.T) {
 			From:      &tg.User{ID: b.me.ID, IsBot: true, FirstName: "Bot"},
 			Text:      text,
 		}
-		if resolved := b.quotedMessageData(quoted); resolved == nil || resolved.Text != text {
+		if resolved := b.quotedMessageData(t.Context(), quoted); resolved == nil || resolved.Text != text {
 			t.Fatalf("ordinary answer must keep its subject, got %+v", resolved)
 		}
 	}
