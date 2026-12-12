@@ -354,9 +354,18 @@ func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationSc
 	}
 	defer s.unlockWrite()
 
-	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID)
+	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID, true)
 	if err != nil {
 		return Reminder{}, err
+	}
+	if !reminder.State.Live() {
+		// A one-shot task whose run is in flight: done already, so there is
+		// nothing to write, only the run's settling to stop from reopening it.
+		if !s.markRemovedWhileRunning(reminderID) {
+			return Reminder{}, ErrReminderNotFound
+		}
+
+		return reminder, nil
 	}
 	if err := s.store.CancelReminder(ctx, reminderID); err != nil {
 		return Reminder{}, err
@@ -375,13 +384,19 @@ func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationSc
 
 // manageableReminder loads a live (active, paused or failed) item of the request's
 // chat that the requester may change. An item of another chat is reported as not found.
-// The caller holds writeMu.
-func (s *Service) manageableReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
+// With allowRunning a one-shot task whose run is in flight is returned too, in its
+// stored done state: its occurrence was consumed at dispatch, and removing it is
+// still possible. The caller holds writeMu.
+func (s *Service) manageableReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string, allowRunning bool) (Reminder, error) {
 	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
 	if err != nil {
 		return Reminder{}, err
 	}
-	if !ok || !reminder.State.Live() || reminder.Scope.ChatID != scope.ChatID {
+	live := ok && reminder.State.Live()
+	if ok && !live && allowRunning && reminder.Kind.OrDefault() == KindTask && s.taskRunning(reminderID) {
+		live = true
+	}
+	if !ok || !live || reminder.Scope.ChatID != scope.ChatID {
 		return Reminder{}, ErrReminderNotFound
 	}
 	if !s.CanManage(reminder, requesterUserID) {
@@ -403,7 +418,7 @@ func (s *Service) UpdateReminder(ctx context.Context, scope state.ConversationSc
 	}
 	defer s.unlockWrite()
 
-	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID)
+	reminder, err := s.manageableReminder(ctx, scope, requesterUserID, reminderID, false)
 	if err != nil {
 		return Reminder{}, err
 	}
@@ -449,6 +464,14 @@ func (s *Service) UpdateReminder(ctx context.Context, scope state.ConversationSc
 		}
 		updated.Schedule = schedule
 		updated.NextDueAt = wholeSeconds(nextDueAt)
+		if reminder.State == StateFailed {
+			// A failed one-shot task is kept only for a retry. A new schedule
+			// is always in the future, so it is what the retry becomes: the
+			// task is active again and runs at that time. Its counters are
+			// statistics and stay; the failure streak ends with its next
+			// successful run, as for any task.
+			updated.State = StateActive
+		}
 	case req.hasScheduleFields():
 		return Reminder{}, &ValidationError{Message: "schedule_type is required when changing the schedule: pass the full new schedule including schedule_type, or omit the schedule fields to keep the current one."}
 	case req.Text == nil:
@@ -580,6 +603,9 @@ func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
 func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error {
 	_, nextDue, active, err := computeDeliveryWindow(reminder, s.now())
 	if err != nil {
+		// A schedule that cannot be computed would be retried in a tight loop.
+		s.deferRetry(reminder.ID)
+
 		return err
 	}
 

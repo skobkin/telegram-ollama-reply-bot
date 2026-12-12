@@ -1002,10 +1002,11 @@ func Run(ctx context.Context) (runErr error) {
 	// ones below and are joined first, for the same reason.
 	stopScheduler()
 	joinScheduler(schedulerDone, reminderService, botService.DrainTimeout(), logger, botService.MarkShuttingDown)
-	// Proactive participation drains first: its tasks run full generation
-	// turns that register preview runs, publish events, and record history,
-	// so they must be joined while previews, the dispatcher, the tool
-	// runtime, and the stores are all still alive.
+	// Proactive participation drains right after the scheduled task runs
+	// above: its tasks run full generation turns that register preview runs,
+	// publish events, and record history, so they must be joined while
+	// previews, the dispatcher, the tool runtime, and the stores are all
+	// still alive.
 	if stopParticipation != nil {
 		stopParticipation()
 	}
@@ -1019,10 +1020,11 @@ func Run(ctx context.Context) (runErr error) {
 		logger.Error("final statistics flush failed; recently collected statistics may be lost", "error", err)
 		sentry.CaptureException(err)
 	}
-	// The history writers have been joined, except the reminder scheduler,
-	// whose appends after the outbox's Close go straight to the store: flush
-	// the outbox on a live, bounded context, then stop the monitor and the
-	// alerter.
+	// The history writers have been joined, the reminder scheduler included
+	// (joinScheduler above; only a run that outlived its drain window is
+	// still going, and its appends after the outbox's Close go straight to
+	// the store): flush the outbox on a live, bounded context, then stop the
+	// monitor and the alerter.
 	shutdown.stopHistory(ctx)
 	if runErr != nil {
 		// Bot.Run already reports the underlying failure to Sentry on every

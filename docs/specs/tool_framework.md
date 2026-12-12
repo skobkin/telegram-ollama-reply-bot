@@ -58,6 +58,14 @@ Runs carry a `Proactive` flag set from the trigger the bot derived from Telegram
 metadata (never from model output). Tools use it for limits that must not get in
 the way of an explicit request, such as the proactive-only sticker cooldown.
 
+Scheduled task runs (#175, `scheduled_tasks.md`) use the same loop with a message-free target and a fixed tool
+allowlist (`AllowedTools`): the registry minus the tools flagged `ScheduleChanging` (they create, change or remove
+scheduled items; `add_scheduled_task` and the reminder tools carry the flag). The allowlist is never nil, since a nil
+allowlist means the full registry. The run's requester identity is 0, so no tool runs with the authority of the task's
+creator, and errors are silent (the scheduler reports a failed run). `add_scheduled_task` uses a `Resolve` hook, so the
+tool is neither advertised nor dispatchable in a chat with tasks disabled or on a proactive turn; the same hook keeps
+`add_schedule_item` and `update_schedule_item` off proactive turns.
+
 ## Errors, results and authoritative execution
 
 Model-facing errors use `code`, `class`, `message`, `retryable`, optional

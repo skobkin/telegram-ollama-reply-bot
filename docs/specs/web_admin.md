@@ -38,11 +38,13 @@ database fields (see the configuration boundary in `AGENTS.md`). The UI's own st
 stored; features it manages list their tables (the schedule pages manage the reminder tables, see "Schedule" in
 section 8).
 
-**Exception: scheduled items.** The text of a reminder is model- or user-authored durable data, not chat history, and
-the schedule pages show it to administrators: trimmed to 60 characters in the list for group chats, in full on the
-item's detail page. For a private chat (a positive chat ID) the list says "Private chat" and shows no text; the detail
-page shows the full text once an admin opens it deliberately. No page prints a user ID or a private chat's ID, and
-creators are named by the catalog entry of their private chat ("Unknown user" without one).
+**Exception: scheduled items.** The text of a reminder and the title and prompt of a scheduled task (#175) are model- or
+user-authored durable data, not chat history, and the schedule pages show them to administrators: the text or title
+trimmed to 60 characters in the list for group chats, in full (a task's prompt too, which the list never shows) on the
+item's detail page. For a private chat (a positive chat ID) the list says "Private chat" and shows no text or title; the
+detail page shows the full text, title and prompt once an admin opens it deliberately. The schedule pages print no user ID and no private
+chat's ID, and creators are named by the catalog entry of their private chat ("Unknown user" without one). (The backup
+review is the other place that shows chat IDs, next to the catalog names: see "Backup" and the limits in section 10.)
 
 ## 2. Configuration (ENV)
 
@@ -126,10 +128,10 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | POST | `/access/policy` | Changes the policy, only with `confirm=1`. |
 | GET | `/access/remove/{id}` | Confirmation of removing a chat from the allowlist. |
 | POST | `/access/allowlist` | `action=add` (the chat must be known to the bot) or `action=remove` (only with `confirm=1`). |
-| GET | `/schedule` | Scheduled items of every chat (section 8, "Schedule"): filters `chat` and `status=all\|active\|paused`, 25 per page. Only with the reminder service wired; otherwise a 404. |
-| GET | `/schedule/{id}` | One item with its full text and configuration. `{id}` is a reminder ID; an unknown or removed one is a 404 that does not echo it. |
-| GET | `/schedule/{id}/{action}` | Confirmation page for `remove`, `pause` or `resume`. An action that would change nothing redirects to the list with a message. |
-| POST | `/schedule/{id}/{action}` | Runs the action, only with `confirm=1`; otherwise it changes nothing and redirects to the confirmation. Success and no-op both redirect to the list with a message. |
+| GET | `/schedule` | Scheduled reminders and tasks of every chat (section 8, "Schedule"): filters `chat`, `kind=all\|reminder\|task` and `status=all\|active\|paused\|failed`, 25 per page. Only with the reminder service wired; otherwise a 404. |
+| GET | `/schedule/{id}` | One item with its full text (a task's title and prompt) and configuration. `{id}` must have the shape of an item ID (`rem_` and letters, digits, `_` or `-`, at most 64 characters), anything else is a 404 before the store is asked; an unknown or removed item is a 404 that does not echo it. An optional `back` parameter (the list's own `chat`, `status`, `kind` and `page`, re-validated) makes the page and its actions lead back to that list. |
+| GET | `/schedule/{id}/{action}` | Confirmation page for `remove`, `pause`, `resume` or (tasks only) `run`. An action that would change nothing redirects to the list with a message. |
+| POST | `/schedule/{id}/{action}` | Runs the action, only with `confirm=1`; otherwise it changes nothing and redirects to the confirmation. Success and no-op both redirect to the list (the form's `back` filter and page) with a message. |
 | GET | `/audit` | Audit log (section 8, "Audit log"): who changed what, and when. Filters `admin` (position in the administrator list), `chat` (`global` or a group chat ID), `action`; `before=<record id>` pages to older records, 50 per page. Read-only. Only with the audit service wired (`Deps.AuditLog`); otherwise a 404. |
 | GET | `/statistics` | Overview (general counters). |
 | GET | `/statistics/participation`, `/scores`, `/latency`, `/compare` | Interaction views with the scope bar. `/compare` takes `by=profile\|model\|chat`. |
@@ -144,11 +146,14 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 `{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation has two levels. The
 primary row lists the sections: Status, Settings, Chats, Access, Statistics, Audit log. A section with children links to its first
 child, and while it is active a secondary row under the primary one lists its pages: Settings (Global settings,
-Prompts, Backup), Chats (List, Overrides, Schedule). Each row marks exactly one entry with `aria-current="page"`; a path belongs to the
+Prompts, Profiles, Backup), Chats (List, Overrides, Schedule). Each row marks exactly one entry: the secondary row with
+`aria-current="page"`, the primary row with `aria-current="page"` when the entry's own link leads to the current page and
+with `aria-current="true"` for a section whose other page is the current one (the section is current, the page is not
+its link's target). A path belongs to the
 entry with the longest matching path prefix, so `/chats/5/settings` is under Chats, List and `/statistics/tools/x` under
 Statistics. A section with children has no `Href` of its own (it takes its first child's) and is never matched by path
-itself. The navigation is built per server: an entry whose dependency is not configured is left out (Schedule, without the
-reminder service; Audit log, without the audit service).
+itself. The navigation is built per server: an entry whose dependency is not configured is left out (Profiles, without the
+profile catalog; Schedule, without the reminder service; Audit log, without the audit service).
 Prompts and the overrides overview are views inside Settings and Chats, not top-level pages.
 
 ## 4. Sign-in
@@ -261,8 +266,11 @@ Operator setup is in the README ("Web admin UI").
   sign-in; nothing runs.
 - `POST /auth/login` has no session yet, so it has only the origin check. What ties the callback to the browser that
   started it is the sealed login cookie, `state` and the PKCE verifier.
-- Confirmations (policy change, allowlist removal, chat resets) are separate pages whose POST carries `confirm=1`; a
-  POST without it changes nothing and redirects to the confirmation.
+- Confirmations (policy change, allowlist removal, chat resets, schedule actions (pause, resume, remove, run now) and
+  deleting an interaction profile) are separate pages whose POST carries `confirm=1`; a POST without it changes nothing
+  and redirects to the confirmation. Applying a backup import is confirmed on its review step the same way, except that
+  a POST without `confirm=1` imports nothing and returns to the Backup page with an error. A statistics reset has a
+  confirmation page whose POST is the reset itself and carries no `confirm` field.
 
 ## 7. Response headers
 
@@ -520,25 +528,48 @@ would refuse. A reverse proxy in front of the UI must allow request bodies of 1 
 
 ### Schedule
 
-The Schedule pages (#224) list and manage the reminders of every chat; they need the reminder service (`Deps.Schedule`,
-the narrow `ScheduleAdmin` interface) and are absent without it. Tasks join the list later. Creating and editing items
-stays with the model; the pages only remove, pause and resume.
+The Schedule pages (#224, #175) list and manage the reminders and the scheduled tasks (`scheduled_tasks.md`) of every
+chat; they need the reminder service (`Deps.Schedule`, the narrow `ScheduleAdmin` interface) and are absent without it.
+Creating and editing items stays with the model; the pages remove, pause, resume and, for tasks, run now.
 
 - **List.** A table inside the standard scroll container: chat (a group links to its page; a topic shows as `topic <n>`),
-  kind, schedule configuration, next due time (UTC, plus the item's own time zone when it has one), status pill
-  (Active, Paused) and the text on one line cut to 60 characters. Removed and completed items are not listed. The chat
-  filter offers only group chats that have items, named from the catalog; private chats are never a filter choice and a
-  `chat` value that is not an offered group is ignored. The status filter is all, active or paused. The filter bar
-  submits on change with the script and has an Apply button without it. 25 items per page with the usual pager; an empty
-  list is an empty state, and a filter without matches says so.
-- **Private chats.** Their items show "Private chat" instead of the chat and no text; only the detail link tells them
-  apart. The person is never named in the list.
-- **Detail.** Chat, topic, kind, status, creator, schedule, time zone, next due, last delivered, created and updated
-  times and the full text (line breaks kept). The buttons Pause (active), Resume (paused) and Remove lead to the
-  confirmation pages. The creator is named by the catalog entry of their private chat (display name or `@username`),
-  else "Unknown user".
-- **Actions** use the service's `AdminRemove`, `Pause` and `Resume` with the signed-in admin as actor (kept for the
-  Stage 7 audit trail, not logged). The confirmation page says what happens: removal cannot be undone; pausing is an
+  kind (Reminder or Task), schedule configuration, next due time (UTC, plus the item's own time zone when it has one),
+  status pill (Active, Paused, Paused after failures for a task the scheduler paused, Failed for a failed one-shot
+  task), the per-item counters in one line (`2 delivered, 1 silent, 1 failed, …`, zero counts left out), the last
+  outcome with its time and the text of a reminder or the title of a task on one line cut to 60 characters. The prompt
+  of a task is never in the list. Removed and completed items are not listed. The chat filter offers only group chats
+  that have items, named from the catalog; private chats are never a filter choice and a `chat` value that is not an
+  offered group is ignored. The kind filter is all kinds, reminders or tasks; the status filter is all, active, paused or
+  failed. The filter bar submits on change with the script and has an Apply button without it. 25 items per page with the
+  usual pager; an empty list is an empty state, and a filter without matches says so. Each Details link has an
+  `aria-label` that names the kind, chat, schedule and due time, because the link texts of all rows are alike.
+- **Private chats.** Their items show "Private chat" instead of the chat and no text or title; only the detail link tells
+  them apart. The person is never named in the list.
+- **Detail.** Chat, topic, kind, status, creator, schedule, time zone, next due, counters, last outcome, created and
+  updated times and, for a reminder, the last delivery and the full text; for a task, the last run, the failures in a row,
+  its title and its full prompt (line breaks kept). The buttons Pause (active, or a task paused after failures), Resume
+  (paused), Run now (tasks) and Remove lead to the confirmation pages; a failed task has Run now (the retry) and Remove
+  only. The creator is named by the catalog entry of their private chat (display name, else `@username`, else its
+  title), else "Unknown user". For an item of a private chat the detail page, which an admin opens deliberately, says
+  "Private chat with <display name or @username>" (just "Private chat" without a catalog name); the list never does.
+- **Run now.** The confirmation page (tasks only; a reminder redirects with a message) says the task runs once outside
+  its schedule with its due time kept, that the result is posted to the task's chat and topic, that a failed run posts a
+  failure notice with a Retry button there, and what a success changes (a failed one-shot completes, a task paused after
+  failures resumes, an admin's pause stays). The POST calls `RunNow` with the signed-in admin as actor. The call is
+  synchronous but belongs to the scheduler, not to the request: the page waits up to five seconds, then answers either
+  way. It reports "The task run was started" only when the scheduler accepted the run (it finished, or is still going),
+  "The run could not be started" when the wait ended before that, or why the run was refused (busy, tasks disabled for the chat, the
+  access policy, the history unavailable, the bot stopping or not ready); **it never shows a failure text**, the chat's
+  failure notice does. The run is audited as `schedule.run` (`admin_audit_log.md`).
+- **Returning to the list.** The Details link carries the list's filters and page in `back`; the detail page, the action
+  links and the confirmation form pass it on, and the redirect after an action (also a no-op or a refusal) goes back to
+  `/schedule` with exactly those filters. The value is parsed again and rebuilt from the list's own parameters, so it can
+  only lead to a list URL of this server.
+- **Actions** use the service's `AdminRemove`, `Pause` and `Resume` with the signed-in admin as actor (recorded in the
+  audit log, not logged). Pausing a task the scheduler paused after failures is allowed and makes the pause the admin's
+  (the marker is cleared, so a later successful run does not resume it); pausing or resuming a failed task is a no-op
+  that says to run it again or remove it. The confirmation page says what happens: removal cannot be undone (and a run in
+  progress finishes); pausing is an
   admin control over delivery only, not enforcement, since the creator can still remove or change the item or create a
   new one through the bot; resuming a recurring item continues with its next occurrence (missed ones are skipped) and
   resuming an overdue one-shot says it will be delivered at once. An action that changes nothing (already paused,
@@ -556,7 +587,9 @@ navigation entry, without it. Recording is separate: the web layer hands `Deps.A
   (old value, an arrow, new value) and detail. A setting is shown by its label and its values as the settings pages show
   them (`adminconfig.DisplayValue`); an unset chat override reads "not set (inherited)". A prompt or multiline value is
   shown as stored, a fingerprint (`sha256:<12 hex>, <N> bytes, <M> lines`), never text. A setting the bot no longer
-  knows keeps its stored name and values.
+  knows keeps its stored name and values. A profile change (`profile.create`, `profile.update`, `profile.delete`; the
+  "Profiles" group of the action filter) has the target "Interaction profile", never the stored `custom:` ID, and shows
+  the compact summaries as old and new value.
 - **Who.** Name of the administrator's private chat in the catalog (display name, else `@username`, else title), else
   "Administrator #N" by position in `BOT__ADMIN_IDS`, else "Former administrator". No administrator ID appears anywhere in
   the HTML, in a filter value or in a link. A former administrator cannot be selected in the filter (only the configured
@@ -662,7 +695,8 @@ Notes:
   not listed there, though its own page opens by ID.
 - A chat can be added to the allowlist only when the bot already knows it.
 - A pending backup import lives in memory: it ends with the session and when the bot restarts. A review shows chats by
-  their catalog names; one the bot has not seen is `chat <id>`.
+  their catalog name followed by the chat ID in brackets, as `Name (ID)` (private chats too, as in the file the admin
+  uploaded, as on `/chats`); one the bot has not seen is `chat <id>`.
 - Administrator IDs are read at startup, so a change of `BOT__ADMIN_IDS` needs a restart.
 - The UI is served at the root of its own host name; there is no sub-path mode.
 - The sign-in flow has not been verified against a real Telegram token: it is built from the documented protocol and

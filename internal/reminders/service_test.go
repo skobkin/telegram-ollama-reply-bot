@@ -118,6 +118,7 @@ func (s *storeStub) UpdateReminder(_ context.Context, reminder Reminder) error {
 	stored.Text = reminder.Text
 	stored.Schedule = reminder.Schedule
 	stored.NextDueAt = reminder.NextDueAt
+	stored.State = reminder.State
 	stored.UpdatedAt = reminder.UpdatedAt
 	s.items[reminder.ID] = stored
 

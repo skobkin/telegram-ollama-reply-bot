@@ -2,10 +2,11 @@
 {{define "content"}}
 {{with .Data}}
 <h1>Schedule</h1>
-<p class="muted">Scheduled items of every chat the bot serves. Items of private chats show no text here; open one to see it.</p>
+<p class="muted">Scheduled reminders and tasks of every chat the bot serves. Items of private chats show no text or title here; open one to see it.</p>
 <form class="filter-bar" method="get" action="/schedule" data-autosubmit>
   <div class="filter-bar-row">
     <label>Chat <select name="chat">{{range .Chats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label>Kind <select name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <label>Status <select name="status">{{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <button type="submit" class="button-primary" data-nojs-only>Apply</button>
     {{if .Filtered}}<a href="/schedule">Clear</a>{{end}}
@@ -15,7 +16,7 @@
   {{if .Rows}}
   <div class="scroll-x">
   <table class="table table--sticky-first schedule-table">
-    <thead><tr><th scope="col">Chat</th><th scope="col">Kind</th><th scope="col">Schedule</th><th scope="col">Next due</th><th scope="col">Status</th><th scope="col">Text</th><th scope="col"><span class="visually-hidden">Details</span></th></tr></thead>
+    <thead><tr><th scope="col">Chat</th><th scope="col">Kind</th><th scope="col">Schedule</th><th scope="col">Next due</th><th scope="col">Status</th><th scope="col">Runs</th><th scope="col">Last outcome</th><th scope="col">Title or text</th><th scope="col"><span class="visually-hidden">Details</span></th></tr></thead>
     <tbody>
       {{range .Rows}}
       <tr>
@@ -24,8 +25,10 @@
         <td>{{.Config}}</td>
         <td>{{.Due}}</td>
         <td><span class="pill {{.StatusClass}}">{{.Status}}</span></td>
+        <td>{{.Counters}}</td>
+        <td>{{.LastOutcome}}</td>
         <td class="schedule-text-cell">{{.Text}}</td>
-        <td><a href="{{.Href}}">Details</a></td>
+        <td><a href="{{.Href}}" aria-label="{{.DetailLabel}}">Details</a></td>
       </tr>
       {{end}}
     </tbody>
@@ -35,7 +38,7 @@
     {{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">&larr; Previous</a>{{end}}
     {{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next &rarr;</a>{{end}}</p>
   {{else}}
-  <div class="empty-state"><p>{{if .Filtered}}No scheduled item matches.{{else}}Nothing is scheduled. Items appear here when the bot sets a reminder in a chat.{{end}}</p></div>
+  <div class="empty-state"><p>{{if .Filtered}}No scheduled item matches.{{else}}Nothing is scheduled. Items appear here when the bot sets a reminder or a task in a chat.{{end}}</p></div>
   {{end}}
 </section>
 {{end}}

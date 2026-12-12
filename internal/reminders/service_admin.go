@@ -83,6 +83,15 @@ func (s *Service) AdminRemove(ctx context.Context, reminderID string, actorID in
 		return ActionResult{}, err
 	}
 	if !stored.State.Live() {
+		// A one-shot task whose run is in flight is done already (its
+		// occurrence was consumed at dispatch); removing it only has to keep
+		// a failed or interrupted run from reopening it.
+		if stored.Kind.OrDefault() == KindTask && s.markRemovedWhileRunning(reminderID) {
+			s.recordAudit(ctx, actorID, audit.ActionScheduleRemove, stored)
+
+			return ActionResult{Reminder: stored, Changed: true}, nil
+		}
+
 		return ActionResult{Reminder: stored}, nil
 	}
 	if err := s.store.CancelReminder(ctx, reminderID); err != nil {

@@ -6,6 +6,10 @@ photo delivery and is specified in `image_generation.md`. All follow the
 tool framework contract (`tool_framework.md`): native schema, structured errors, result budgets,
 authoritative records and automatic tool statistics (`tool_statistics.md`).
 
+All of them are available in scheduled task runs (#175, `scheduled_tasks.md`), where a chart, a poll, a quiz, a dice
+roll or a sticker is sent to the task's chat and topic without a reply target; only the schedule-changing tools are
+withheld there.
+
 ## calculate
 
 `expr` is used only as a **parser**. The parsed tree is validated and evaluated by the tool itself in

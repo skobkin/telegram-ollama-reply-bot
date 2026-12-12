@@ -49,6 +49,9 @@ type ScheduleAdmin interface {
 	// AdminGet returns one item of any state, or reminders.ErrReminderNotFound.
 	AdminGet(ctx context.Context, id string) (reminders.Reminder, error)
 	AdminRemove(ctx context.Context, id string, actorID int64) (reminders.ActionResult, error)
+	// RunNow runs a task once outside its schedule and waits for the result;
+	// it records schedule.run for the actor.
+	RunNow(ctx context.Context, id string, actorID int64) (reminders.RunResult, error)
 	Pause(ctx context.Context, id string, actorID int64) (reminders.ActionResult, error)
 	Resume(ctx context.Context, id string, actorID int64, now time.Time) (reminders.ActionResult, error)
 }
@@ -130,6 +133,9 @@ type Server struct {
 	csp    string
 	logger *slog.Logger
 	now    func() time.Time
+	// runWait is how long the schedule page waits for a manual task run before
+	// it answers "started" (see scheduleRunWait).
+	runWait time.Duration
 
 	admins   map[int64]struct{}
 	isAdmin  func(int64) bool
@@ -188,6 +194,7 @@ func newServer(deps Deps, opts Options) (*Server, error) {
 		origin:   origin,
 		logger:   deps.Logger,
 		now:      deps.Now,
+		runWait:  scheduleRunWait,
 		admins:   make(map[int64]struct{}, len(deps.AdminIDs)),
 		sessions: newSessionStore(deps.Now),
 		failures: newFailureLimiter(callbackFailureLimit, callbackFailureWindow, deps.Now),

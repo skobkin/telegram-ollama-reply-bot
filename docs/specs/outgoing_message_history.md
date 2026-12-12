@@ -42,6 +42,10 @@ tool sends and delivered reminders all use it.
 - Recording does not depend on execution events or tool history, so a send is recorded exactly once.
 - Charts, generated images and stickers carry no image metadata, so the vision model is never asked to describe the
   bot's own output.
+- Scheduled tasks (#175, `scheduled_tasks.md`): the final text of a run is posted to the task's chat and topic as an
+  ordinary non-reply message that starts with `🕛 ` and is recorded as a bot message like any other reply (after a
+  confirmed send, in the topic scope of the task). The task's prompt is never recorded. The failure notice
+  (`🕛 Scheduled task "…" failed.`) is a status message and is not recorded.
 - Reminders: `reminders.Service` records the delivered `🔔 …` text after a confirmed send only. The
   scheduler starts, and may deliver an overdue reminder, before `Bot.Run` is called, so app wiring passes the
   identity verified at startup (`Bot.SetIdentity`, guarded by a lock) before attaching the recorder: the entry always

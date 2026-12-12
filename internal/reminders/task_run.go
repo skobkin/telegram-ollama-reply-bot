@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/audit"
@@ -26,6 +27,12 @@ var (
 	ErrHistoryPaused = errors.New("conversation history is unavailable")
 	// ErrTaskNotAllowed reports that the access policy denies the task's chat.
 	ErrTaskNotAllowed = errors.New("the access policy denies the task's chat")
+	// ErrRunInProgress is returned by RunNow when the caller's context ended
+	// while the run it started was still going: the run was accepted and
+	// carries on (and records itself), only the wait for its result is over.
+	// It wraps the context's error. Any other context error from RunNow means
+	// the run was not started.
+	ErrRunInProgress = errors.New("scheduled task run is still in progress")
 	// ErrTasksDisabled reports that scheduled tasks are disabled for the chat.
 	ErrTasksDisabled = errors.New("scheduled tasks are disabled for the chat")
 )
@@ -104,17 +111,24 @@ func (f *runFault) Error() string { return f.message }
 // that succeeds is completed; a task the scheduler paused after repeated
 // failures (Reminder.PausedByFailures) and that succeeds is resumed, its next
 // run the first occurrence in the future; an admin's pause is never undone by a
-// run. An accepted run is recorded as schedule.run through the optional audit
-// recorder (SetAuditRecorder) with the actor and the interface the context
-// carries (audit.WithSource); the actor is deliberately not logged here.
+// run. An accepted run by a bot administrator is recorded as schedule.run
+// through the optional audit recorder (SetAuditRecorder) with the actor and the
+// interface the context carries (audit.WithSource); the actor is deliberately
+// not logged here. When ctx ends while the accepted run still goes on, the
+// error wraps ErrRunInProgress; a context error without it means nothing was
+// started.
 func (s *Service) RunNow(ctx context.Context, taskID string, actorID int64) (RunResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return RunResult{}, err
 	}
 	task, info, runner, lifecycle, err := s.claimManualRun(ctx, taskID)
-	if err == nil {
+	if err == nil && slices.Contains(s.adminIDs, actorID) {
 		// Recorded once the run is accepted, still under the write lock, so
-		// the record follows commit order; a refusal records nothing.
+		// the record follows commit order; a refusal records nothing. Only an
+		// administrator's run is an administrative action: the creator who
+		// presses Retry on their own task's notice is the owner acting on
+		// their own task, like removing it through the model, and is not
+		// audited either.
 		s.recordAudit(ctx, actorID, audit.ActionScheduleRun, task)
 	}
 	s.unlockWrite()
@@ -129,7 +143,7 @@ func (s *Service) RunNow(ctx context.Context, taskID string, actorID int64) (Run
 	case result := <-done:
 		return result, nil
 	case <-ctx.Done():
-		return RunResult{}, fmt.Errorf("waiting for the scheduled task run: %w", ctx.Err())
+		return RunResult{}, fmt.Errorf("waiting for the scheduled task run: %w: %w", ErrRunInProgress, ctx.Err())
 	}
 }
 
@@ -143,7 +157,16 @@ func (s *Service) claimManualRun(ctx context.Context, taskID string) (Reminder, 
 	if err != nil {
 		return Reminder{}, runInfo{}, nil, nil, err
 	}
-	if !ok || !task.State.Live() {
+	if !ok {
+		return Reminder{}, runInfo{}, nil, nil, ErrReminderNotFound
+	}
+	// A one-shot's row is already done while its run is in flight (the
+	// occurrence is consumed at dispatch), so the busy answer comes before the
+	// liveness check.
+	if s.taskRunning(taskID) {
+		return Reminder{}, runInfo{}, nil, nil, ErrTaskBusy
+	}
+	if !task.State.Live() {
 		return Reminder{}, runInfo{}, nil, nil, ErrReminderNotFound
 	}
 	if task.Kind.OrDefault() != KindTask {
@@ -188,6 +211,47 @@ func (s *Service) claimManualRun(ctx context.Context, taskID string) (Reminder, 
 	s.taskRuns.Add(1)
 
 	return task, info, runner, s.lifecycleLocked(), nil
+}
+
+// taskRunning reports whether a run of the task is in flight.
+func (s *Service) taskRunning(taskID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, running := s.inFlight[taskID]
+
+	return running
+}
+
+// markRemovedWhileRunning records that a one-shot task was removed while its
+// run is in flight and reports whether it did: the row is already done then, so
+// the removal has nothing to write, but the settling of the run must not reopen
+// the task. It is false for a task that is not running a final occurrence or
+// whose removal was already recorded. The caller holds the write lock, which
+// the settling also takes before it reads the mark (removedWhileRunning). A
+// removal that arrives after the run has settled but before the in-flight mark
+// is cleared is still reported as a removal: the task is gone either way.
+func (s *Service) markRemovedWhileRunning(taskID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	info, running := s.inFlight[taskID]
+	if !running || !info.finalOccurrence || info.removed {
+		return false
+	}
+	info.removed = true
+	s.inFlight[taskID] = info
+
+	return true
+}
+
+// removedWhileRunning reads the mark markRemovedWhileRunning sets. The caller
+// holds the write lock.
+func (s *Service) removedWhileRunning(taskID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.inFlight[taskID].removed
 }
 
 // manualRunGates reads what a manual run needs from mu, refusing early when it
@@ -275,6 +339,8 @@ func (s *Service) runTask(lifecycle context.Context, runner TaskRunner, task Rem
 //
 // Removing a task while it runs does not cancel the run: the current run
 // finishes and its message may still be posted; the removal stops later ones.
+// For a one-shot (done at dispatch) the removal is remembered in the in-flight
+// mark, so a failed or interrupted run does not bring it back.
 func (s *Service) executeTask(lifecycle context.Context, runner TaskRunner, task Reminder, occurrence time.Time, info runInfo) RunResult {
 	defer s.endRun(task.ID)
 
@@ -314,10 +380,12 @@ func (s *Service) executeTask(lifecycle context.Context, runner TaskRunner, task
 func (s *Service) callRunner(ctx context.Context, runner TaskRunner, task Reminder, occurrence time.Time, trigger RunTrigger) (outcome Outcome, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			// The stack names code, never the prompt.
+			// The stack names code, never the prompt. The panic value is
+			// deliberately not recorded anywhere: it can carry prompt or
+			// chat text, and it would end up in the run error and the log.
 			s.logger.Error("scheduled task runner panicked",
 				"task_id", task.ID, "chat_id", task.Scope.ChatID, "topic_id", task.Scope.TopicID, "stack", string(debug.Stack()))
-			outcome, err = OutcomeFailed, &runFault{message: fmt.Sprintf("scheduled task runner panicked: %v", recovered)}
+			outcome, err = OutcomeFailed, &runFault{message: "scheduled task runner panicked"}
 		}
 	}()
 
@@ -379,6 +447,11 @@ func (s *Service) settleInterrupted(ctx context.Context, task Reminder, info run
 	}
 	defer s.unlockWrite()
 
+	if s.removedWhileRunning(task.ID) {
+		// Removed while it ran: the removal wins, nothing to reopen.
+		return result
+	}
+
 	s.reopenOneShot(ctx, &result, StateActive)
 
 	return result
@@ -389,11 +462,13 @@ func (s *Service) settleInterrupted(ctx context.Context, task Reminder, info run
 // or, when recording failed, the dispatch copy.
 //
 //   - a one-shot dispatched by the scheduler is done already; a failure reopens
-//     it as failed, so it is kept for a retry;
+//     it as failed, so it is kept for a retry, unless it was removed while the
+//     run was in flight (no reopening and no notice);
 //   - a manual run of a failed one-shot completes it on success;
 //   - any other failure pauses an active task once its failure streak reaches
 //     the scheduled_tasks_pause_after_failures setting (0 = never), judged from
-//     the stored row, never from the possibly stale in-memory copy;
+//     the stored row, never from the possibly stale in-memory copy; a task
+//     whose stored row is done (removed while it ran) gets no notice;
 //   - a manual run that succeeds resumes a task the scheduler paused after
 //     failures (an admin's pause stays); a one-shot completes instead.
 func (s *Service) applyRunState(ctx context.Context, result *RunResult, info runInfo, rowRead bool) {
@@ -401,7 +476,13 @@ func (s *Service) applyRunState(ctx context.Context, result *RunResult, info run
 
 	switch {
 	case info.finalOccurrence:
-		if failed && !s.reopenOneShot(ctx, result, StateFailed) {
+		switch {
+		case !failed:
+		case s.removedWhileRunning(result.Task.ID):
+			// Removed while it ran: nothing to keep for a retry, and a notice
+			// would promise a Retry that cannot load the task.
+			result.unretryable = true
+		case !s.reopenOneShot(ctx, result, StateFailed):
 			result.unretryable = true
 		}
 	case info.fromFailed:
@@ -409,7 +490,13 @@ func (s *Service) applyRunState(ctx context.Context, result *RunResult, info run
 			s.completeTask(ctx, result)
 		}
 	case failed:
-		if rowRead {
+		switch {
+		case !rowRead:
+		case result.Task.State == StateDone:
+			// Removed while it ran (a recurring task, or a manual run of a
+			// one-shot): nothing is left to retry, so no notice either.
+			result.unretryable = true
+		default:
 			s.pauseAfterFailures(ctx, result)
 		}
 	case result.Task.State == StatePaused && result.Task.PausedByFailures:

@@ -4,6 +4,10 @@
 
 Measure frequency and performance of proactive decisions without recording conversations. Statistics are aggregate only and **persistent** (#182, superseding the original volatility requirement): the accumulated aggregates survive restarts and container updates in the existing SQLite database (§6). No per-decision trace, message text, prompt, user attribution, message IDs, raw model response or timestamped activity series; the only persisted timestamps are the observation-period start and the snapshot save time. Do not reconstruct history from metrics. No per-event rows and no time buckets. Export is an explicit admin action.
 
+Scheduled task runs (#175, `scheduled_tasks.md`) are not interaction decisions and are never recorded here: no
+System One decision is made, no execution is dispatched, and the scheduled turn does not touch these datasets. Their
+generation is visible in the LLM request metrics (origin `scheduled`) and the tool statistics (mode `scheduled`).
+
 ## 2. Collection
 
 Maintain concurrency-safe counters and bounded histograms in process memory, grouped by chat and effective decision model/profile (and optional fixed rubric/preset version). Do not group by senders or free-form persona/instructions. Bound cardinality (chats, profiles, decision models, generation models; overflow keys are explicit tags, never labels); follow existing admin authorization and chat-scoping rules. Counters are restored on startup and reset only by the explicit, independent admin reset. Distinguish live and optional shadow observations so dry runs do not contaminate actual participation frequencies. When shadow observation is explicitly enabled for an opted-in chat/profile, evaluate as usual with all proactive side effects suppressed; explicit invocations remain unchanged. No text trace even for shadow mode.

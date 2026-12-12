@@ -249,14 +249,18 @@ RETURNING `+reminderColumns+`
 }
 
 // UpdateReminder rewrites the editable fields of a live (active, paused or
-// failed) item and keeps its state. A reminder that is missing or already done
+// failed) item and keeps its state, with one exception: a failed item whose
+// caller passes StateActive becomes active (an edit that gives a failed one-shot
+// task a new schedule brings it back). is_active needs no change for that,
+// since only tasks are ever failed and a task's mirror is always 0. A reminder that is missing or already done
 // matches no row and is reported as reminders.ErrReminderNotFound, so a change
 // can never revive or recreate it.
 func (s *Store) UpdateReminder(ctx context.Context, reminder reminders.Reminder) error {
 	result, err := s.db.ExecContext(ctx, `
 UPDATE reminders
 SET text = ?, title = ?, prompt = ?, schedule_type = ?, timezone = ?, next_due_at = ?, interval_value = ?,
-    weekday_mask = ?, day_of_month = ?, time_of_day_minutes = ?, updated_at = ?
+    weekday_mask = ?, day_of_month = ?, time_of_day_minutes = ?,
+    state = CASE WHEN state = 'failed' AND ? = 'active' THEN 'active' ELSE state END, updated_at = ?
 WHERE id = ? AND state IN ('active', 'paused', 'failed')
 `,
 		reminder.Text,
@@ -269,6 +273,7 @@ WHERE id = ? AND state IN ('active', 'paused', 'failed')
 		int(reminder.Schedule.WeekdayMask),
 		reminder.Schedule.DayOfMonth,
 		reminder.Schedule.TimeOfDayMinutes,
+		string(reminder.State),
 		formatSQLiteTime(reminder.UpdatedAt),
 		reminder.ID,
 	)

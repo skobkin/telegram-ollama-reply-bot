@@ -403,6 +403,8 @@ func newRegistry(runtime *Runtime) *Registry {
 			SideEffecting:    true,
 			ScheduleChanging: true,
 			Handler:          runtime.removeScheduleItem,
+			// Hidden on proactive turns like every schedule-changing tool.
+			Resolve: scheduleItemPresentation,
 		},
 		{
 			Name:             "update_schedule_item",
@@ -414,6 +416,7 @@ func newRegistry(runtime *Runtime) *Registry {
 			SideEffecting:    true,
 			ScheduleChanging: true,
 			Handler:          runtime.updateScheduleItem,
+			Resolve:          scheduleItemPresentation,
 		},
 		runtime.scheduledTaskDefinition(),
 	}

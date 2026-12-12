@@ -437,3 +437,31 @@ func TestStoreReopeningAOneShotClearsTheFailurePauseMark(t *testing.T) {
 		t.Fatalf("reopened = %+v, %v; want no mark", reopened, err)
 	}
 }
+
+// An edit that brings a failed one-shot task back to active writes the state,
+// and the is_active mirror stays 0 for a task (an older binary never sees it).
+func TestStoreUpdateReminderCanReactivateAFailedTask(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	due := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
+	addTask(t, store, "task_failed", reminders.StateFailed, due)
+
+	task, _, err := store.GetReminder(ctx, "task_failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.State = reminders.StateActive
+	task.NextDueAt = due.Add(48 * time.Hour)
+	task.UpdatedAt = due.Add(time.Hour)
+	if err := store.UpdateReminder(ctx, task); err != nil {
+		t.Fatalf("UpdateReminder() = %v", err)
+	}
+
+	got, _, err := store.GetReminder(ctx, "task_failed")
+	if err != nil || got.State != reminders.StateActive || !got.NextDueAt.Equal(task.NextDueAt) {
+		t.Fatalf("stored = %+v, %v; want active at the new time", got, err)
+	}
+	if ids := legacyActiveIDs(t, store); len(ids) != 0 {
+		t.Fatalf("is_active = 1 returned %v for a task", ids)
+	}
+}

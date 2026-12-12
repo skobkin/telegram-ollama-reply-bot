@@ -25,7 +25,8 @@
 - Opt-in interactive participation: when a chat's interaction profile enables it, a System One decision engine evaluates ordinary group messages that did not explicitly trigger the bot and reacts or replies when the profile finds them suitable (private chats are never evaluated proactively)
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
-- Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
+- Named custom interaction profiles: copies of a built-in profile with their own actions and thresholds, created and edited in the web admin UI and assigned globally or per chat
+- Optional web admin UI (off by default): settings review and save, prompts with a diff, interaction profiles, chats, access, a schedule page for reminders and scheduled tasks, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
 - Optional `historyd` daemon that keeps conversation history and image descriptions in RAM across bot restarts and updates (see [External history daemon](docs/external_history.md))
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 
@@ -127,6 +128,10 @@ no longer read.
 | 🛠 Tools ▸ 🖼 Images ▸ Generation cooldown        | `IMAGE_GENERATION__CHAT_COOLDOWN`                 | `1m`                     |
 | 🛠 Tools ▸ 🖼 Images ▸ Generation timeout         | `IMAGE_GENERATION__TIMEOUT`                       | `1m`                     |
 | 🛠 Tools ▸ 🖼 Images ▸ Parallel generations       | `IMAGE_GENERATION__MAX_CONCURRENT`                | `2`                      |
+| 🛠 Tools ▸ 🕛 Scheduled tasks ▸ Scheduled tasks   | — (new; also per chat)                            | off                      |
+| 🛠 Tools ▸ 🕛 Scheduled tasks ▸ Tasks per chat     | — (new)                                           | `5`                      |
+| 🛠 Tools ▸ 🕛 Scheduled tasks ▸ Pause after failures | — (new)                                         | `3` failed runs (`0` never) |
+| 🛠 Tools ▸ 🕛 Scheduled tasks ▸ Scheduled task timeout | — (new)                                       | same as the processing timeout |
 | ⚙ System ▸ Log level                              | `LOG__LEVEL`                                      | `info`                   |
 | ⚙ System ▸ Audit log retention                    | — (new)                                           | `180` days (`0` keeps everything) |
 
@@ -231,7 +236,7 @@ Ordinary chat replies always use the tool-capable chat workflow. The generation 
 - `send_quiz` for explicit quiz and trivia requests
 - `send_dice` for explicit dice-roll and mini-game requests
 - `list_chat_schedule`, `add_schedule_item`, `update_schedule_item`, `remove_schedule_item` for durable chat reminders
-- `add_scheduled_task` for scheduled model runs (a stored prompt run on a schedule), offered only in chats where scheduled tasks are enabled; `list_chat_schedule` and `remove_schedule_item` cover both reminders and tasks
+- `add_scheduled_task` for scheduled model runs (a stored prompt run on a schedule), offered only in chats where scheduled tasks are enabled (off by default; see "Scheduled tasks" below); `list_chat_schedule`, `update_schedule_item` (schedule only for a task) and `remove_schedule_item` cover both reminders and tasks
 
 ### Sticker catalog
 
@@ -321,6 +326,24 @@ Reminder behavior in the first implementation slice:
   paused reminder can still be updated (it stays paused) or removed
 - messages sent anonymously or on behalf of a channel identify no user, so they can neither create, update nor remove
   reminders
+- a delivered reminder starts with `🔔 ` (it used to start with `Reminder: `)
+
+### Scheduled tasks
+
+A scheduled task is a stored prompt that the bot runs as a full model turn when it is due, in the chat and topic where it
+was created, with the retained history, the persona and the usual tools, and posts the result with a `🕛 ` prefix (or
+stays silent through `say_nothing`). Examples: a morning digest, a daily chat summary, "anything new on X?". Tasks are
+off by default; turn them on in the admin menu (Tools ▸ Scheduled tasks) or the web settings, globally or per chat.
+
+- the model creates a task with `add_scheduled_task` (title, self-contained prompt, the schedule fields of
+  `add_schedule_item`) when asked explicitly; the creator or a bot admin removes it; a chat may hold
+  `scheduled_tasks_max_per_chat` tasks (active and paused ones count)
+- a run cannot change schedules, has no requester identity (an admin's task never runs with admin authority) and is
+  bounded by `scheduled_task_timeout`
+- a failed run posts `🕛 Scheduled task "…" failed.` with a Retry button (creator or admin); after
+  `scheduled_tasks_pause_after_failures` failures in a row the task is paused
+- administrators see counters and outcomes, can run a task now and remove or pause it on the web schedule page
+- details, limits and the persistence statement for stored prompts: `docs/specs/scheduled_tasks.md`
 
 `/summarize` still uses the direct extractor-plus-summary workflow and does not depend on the tool loop.
 
@@ -542,7 +565,10 @@ in forward passes without token generation; the bot uses it in two ways:
 Both share the backend configured via the `SYSTEMONE__*` environment variables, or the main LLM backend when
 `SYSTEMONE__BASE_URL` is empty (it must serve `/v1/systemone`); the decision model is selected globally or per chat in
 the admin UI (`🧠 Interactivity` or `🤖 Models` section). Profiles range from `non_interactive` (the default —
-nothing proactive ever happens) through reactions-only presets to talk-enabled ones with different thresholds.
+nothing proactive ever happens) through reactions-only presets to talk-enabled ones with different thresholds. In the web
+admin UI (`Settings ▸ Profiles`) an administrator can also keep any number of named custom profiles, created as copies of a
+built-in or another custom profile and tuned there; the Telegram menu assigns them (see
+[`docs/specs/custom_interaction_profiles.md`](docs/specs/custom_interaction_profiles.md)).
 Proactive evaluation serializes per chat (at most one decision or action in flight per chat); explicit triggers
 never wait behind it. Decision requests contain the persona prompt, bounded recent history, and the evaluated
 message; nothing content-bearing is logged. Calling the bot by its character name is not an explicit trigger: such a
@@ -654,6 +680,7 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
   | `🛠 Tools ▸ ⚙ General` | tool-call rounds, keep tool history, sticker cooldown | keep tool history |
   | `🛠 Tools ▸ 🔍 Web` | web search, search providers, URL fetching, fetch timeout, size limit, redirects, user agent, extractors | web search, URL fetching |
   | `🛠 Tools ▸ 🖼 Images` | image recognition, image recognizer, image generation, generation cooldown, timeout, parallel generations | image recognition, image generation |
+  | `🛠 Tools ▸ 🕛 Scheduled tasks` | scheduled tasks, tasks per chat, pause after failures, scheduled task timeout | scheduled tasks |
   | `⚙ System` | log level, audit log retention | — |
   | `📝 Prompts` | chat, summarize, image recognition, decision instructions | same |
 
@@ -697,7 +724,7 @@ all chats and never reach the model.
 
 Every change an administrator makes to the stored configuration, from the Telegram menu or the web UI, is recorded in a
 persistent audit log in the SQLite database: who (shown as a display name, never a user ID), when, through which
-interface, what changed (settings, chat overrides, prompts, the access policy and allowlist, configuration imports and
+interface, what changed (settings, chat overrides, prompts, the access policy and allowlist, interaction profiles, configuration imports and
 exports, statistics resets, scheduled-item actions) and the old and new values. Prompt texts are never stored, only a
 fingerprint with the size, and a failed audit write never undoes the change. Records are kept for the `Audit log
 retention` setting (`⚙ System`, default 180 days, `0` keeps everything). The log is read in the web admin UI, under
@@ -708,7 +735,7 @@ retention` setting (`⚙ System`, default 180 days, `0` keeps everything). The l
 
 The bot can also serve a web admin UI from the same binary: the settings of the Telegram menu on one page with a
 review step before saving, prompts with a diff, chats and an overrides overview, access, a status page and statistics
-views, the audit log, and an encrypted backup of the settings, prompts and allowlist (export to a `.torbak` file, import with a review
+views, the audit log, the Schedule page (reminders and scheduled tasks of every chat: pause, resume, remove, run a task now), named interaction profiles, and an encrypted backup of the settings, prompts, allowlist and custom profiles (export to a `.torbak` file, import with a review
 that replaces the whole configuration; the file holds chat IDs, including private chats, and no environment values). It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
 Telegram and are the users listed in `BOT__ADMIN_IDS`. The full contract (routes, sign-in, sessions, headers,
 statistics rules, limits) is in [`docs/specs/web_admin.md`](docs/specs/web_admin.md).

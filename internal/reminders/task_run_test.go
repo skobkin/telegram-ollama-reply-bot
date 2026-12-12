@@ -985,3 +985,28 @@ func TestFailedOneShotThatCannotBeKeptIsNotAnnounced(t *testing.T) {
 		t.Fatalf("the reopen failure is not logged:\n%s", logs.String())
 	}
 }
+
+func TestRecurringTaskRemovedDuringAFailedRunIsNotAnnounced(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	notifier := &failureNotifierStub{}
+	h.svc.AttachFailureNotifier(notifier)
+	gate := make(chan struct{})
+	h.runner.gate = gate
+	h.failing()
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(-time.Hour)))
+
+	h.svc.processDue(context.Background())
+	waitStarted(t, h.runner)
+	if res, err := h.svc.AdminRemove(context.Background(), "task_a", 99); err != nil || !res.Changed {
+		t.Fatalf("AdminRemove() during the run = %+v, %v", res, err)
+	}
+	close(gate)
+	h.svc.taskRuns.Wait()
+
+	if len(notifier.all()) != 0 {
+		t.Fatalf("a notice promised a Retry for a removed task: %+v", notifier.all())
+	}
+	if got := h.store.items["task_a"]; got.State != StateDone || got.Counters.Failed != 1 {
+		t.Fatalf("stored task = %+v, want it done with the failure counted", got)
+	}
+}

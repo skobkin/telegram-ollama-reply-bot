@@ -262,6 +262,10 @@ func listField(spec FieldSpec, member func(*RuntimeSettings) *[]string) runtimeF
 
 func ms(d time.Duration) int64 { return d.Milliseconds() }
 
+// MaxScheduledTaskTimeout is the largest value of the scheduled_task_timeout
+// setting. The scheduler derives its run backstop from it.
+const MaxScheduledTaskTimeout = 30 * time.Minute
+
 // RecognizerEnumOptions lists the image recognizers.
 func RecognizerEnumOptions() []EnumOption {
 	return []EnumOption{
@@ -425,7 +429,7 @@ var runtimeFields = []runtimeField{
 	durationField(FieldSpec{
 		Name: "scheduled_task_timeout", Label: "Scheduled task timeout",
 		Help: "The longest one scheduled task run may take, including model calls and tools, before it is reported as failed. 0 uses the processing timeout.",
-		Min:  0, Max: ms(30 * time.Minute), ZeroLabel: "Same as processing timeout", Default: "0s", Presets: []string{"0s", "1m", "5m", "15m"},
+		Min:  0, Max: ms(MaxScheduledTaskTimeout), ZeroLabel: "Same as processing timeout", Default: "0s", Presets: []string{"0s", "1m", "5m", "15m"},
 	}, func(s *RuntimeSettings) *time.Duration { return &s.ScheduledTaskTimeout }),
 
 	textField(FieldSpec{

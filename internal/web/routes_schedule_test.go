@@ -46,7 +46,7 @@ func newScheduleEnv(t *testing.T) *scheduleEnv {
 
 	t.Cleanup(func() { _ = store.Close() })
 
-	service := reminders.NewService(store, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	service := reminders.NewService(store, nil, []int64{testAdminID}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	env := &scheduleEnv{store: store, service: service}
 	env.settingsEnv = newChatEnvWith(t, func(d *Deps) { d.Schedule = service })
 
@@ -112,6 +112,12 @@ func (e *scheduleEnv) page(path string) string {
 	}
 
 	return rec.Body.String()
+}
+
+// listsItem reports whether a list page links to the item's detail page, with
+// or without the back parameter that carries the list's filter.
+func listsItem(body, id string) bool {
+	return strings.Contains(body, `href="/schedule/`+id+`"`) || strings.Contains(body, `href="/schedule/`+id+`?back=`)
 }
 
 func TestScheduleListShowsGroupItemsWithTrimmedText(t *testing.T) {
@@ -194,13 +200,13 @@ func TestScheduleListFilters(t *testing.T) {
 	} {
 		body := env.page("/schedule" + tc.query)
 		for _, want := range tc.want {
-			if !strings.Contains(body, `href="/schedule/`+want+`"`) {
+			if !listsItem(body, want) {
 				t.Errorf("%s: list lacks %s", tc.name, want)
 			}
 		}
 
 		for _, no := range tc.not {
-			if strings.Contains(body, `href="/schedule/`+no+`"`) {
+			if listsItem(body, no) {
 				t.Errorf("%s: list shows %s", tc.name, no)
 			}
 		}

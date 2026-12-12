@@ -1,7 +1,7 @@
 {{define "title"}}Scheduled item{{end}}
 {{define "content"}}
 {{with .Data}}
-<p class="crumbs"><a href="/schedule">&larr; Schedule</a></p>
+<p class="crumbs"><a href="{{.ListHref}}">&larr; Schedule</a></p>
 <h1>Scheduled item</h1>
 <section class="card">
   <dl class="facts">
@@ -12,14 +12,27 @@
     <dt>Schedule</dt><dd>{{.Config}}</dd>
     {{with .Timezone}}<dt>Time zone</dt><dd>{{.}}</dd>{{end}}
     <dt>Next due</dt><dd>{{.Due}}</dd>
+    {{if .Task}}
+    <dt>Last run</dt><dd>{{.LastRun}}</dd>
+    <dt>Failures in a row</dt><dd>{{.Failures}}</dd>
+    {{else}}
     <dt>Last delivered</dt><dd>{{.LastDelivered}}</dd>
+    {{end}}
+    <dt>Runs</dt><dd>{{.Counters}}</dd>
+    <dt>Last outcome</dt><dd>{{.LastOutcome}}</dd>
     <dt>Created</dt><dd>{{.Created}}</dd>
     <dt>Updated</dt><dd>{{.Updated}}</dd>
+    {{if .Task}}
+    <dt>Title</dt><dd class="schedule-text">{{.Title}}</dd>
+    <dt>Prompt</dt><dd class="schedule-text">{{.Prompt}}</dd>
+    {{else}}
     <dt>Text</dt><dd class="schedule-text">{{.Text}}</dd>
+    {{end}}
   </dl>
   <p class="actions">
     {{with .PauseHref}}<a class="button-link" href="{{.}}">Pause</a>{{end}}
     {{with .ResumeHref}}<a class="button-link button-primary" href="{{.}}">Resume</a>{{end}}
+    {{with .RunHref}}<a class="button-link" href="{{.}}">Run now</a>{{end}}
     <a class="button-link button-danger" href="{{.RemoveHref}}">Remove</a>
   </p>
 </section>

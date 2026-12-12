@@ -2,6 +2,43 @@
 
 ## 0.36.0 — changes since 0.35.0
 
+### Scheduled tasks (#175)
+
+The database is migrated automatically (schema v24). No configuration change is needed.
+
+- **New**: besides reminders, the model can create **scheduled tasks**: a stored prompt that the bot runs as a full
+  model turn when it is due, in the chat and topic where it was created, and posts the result (or stays silent). The
+  model creates them with `add_scheduled_task` when asked explicitly. **Tasks are off by default**: turn them on with
+  *Tools ▸ Scheduled tasks* in the admin menu or in the web settings, globally or per chat (the switch
+  `scheduled_tasks_enabled`); off, the tool is not offered and existing tasks are kept and skipped. Four new runtime
+  settings (stored in the database, not in ENV): the switch, `scheduled_tasks_max_per_chat` (default 5; active and
+  paused tasks count), `scheduled_tasks_pause_after_failures` (default 3, 0 never) and `scheduled_task_timeout`
+  (default 0 = the processing timeout). A failed run posts a notice with a Retry button for the creator or an admin;
+  with `WEB__ENABLED=true` the `Chats ▸ Schedule` page lists tasks too (kind and failed filters, counters, the full
+  prompt on the detail page, a run-now action). An administrator's run-now and Retry are recorded in the audit log as `schedule.run`. See
+  `docs/specs/scheduled_tasks.md`.
+- **Changed**: a delivered reminder now starts with `🔔 ` instead of `Reminder: `. Anything that matched the old
+  prefix (a filter, a user habit) needs the new one.
+- **Privacy**: the title and the model-written prompt of a task are stored in the database like reminder text
+  (durable, visible to administrators on the web schedule page, never logged at normal log levels or recorded in history). Chat history and
+  what a task reads stay volatile.
+- **Limits worth knowing**: a task sees only the retained in-memory history (bounded, lost on restart); the shortest
+  schedule is daily; a run interrupted by a restart is lost for a recurring task, while an interrupted one-time task
+  runs again after the restart (it may repeat a post in rare cases); removing a task during its run lets that run
+  finish; with the default `known_only` URL fetch policy a URL that appears only in the task prompt is not a trusted
+  source, so the task cannot fetch it directly (use web search, a feed, or the `unrestricted` policy).
+- **Downgrade**: schema v24 adds columns, which an older version ignores. A task row is always stored with the legacy
+  `is_active` flag at 0 and only its title in the legacy `text` column, so an older version neither loads a task nor
+  posts its prompt: **tasks never fire on an older version** (and its paused or failed items are ignored as well). The
+  tool statistics gain the scheduled mode (payload version unchanged); an older version that finds scheduled runs in the
+  stored tool dataset quarantines it, which loses the tool statistics. Reminders sent by an older version start with
+  `Reminder: ` again.
+- **Intermediate builds**: this applies to unreleased development builds only, not to 0.35.0 or earlier releases. A
+  build at schema 21 to 23 reads items by their `state`, not by `is_active`, so run against a database that already has
+  tasks it would load them as reminders and post a task's title (never its prompt). A development database that was
+  already migrated to v24 before the `paused_by_failures` column existed (v24 was edited in place while unreleased) must
+  be recreated.
+
 ### Named custom interaction profiles (#163)
 
 The database is migrated automatically (schema v23). No configuration change is needed.
@@ -77,6 +114,17 @@ No configuration change and no database change are needed. Only with `WEB__ENABL
 - It does not contain chat history, statistics, stickers, reminders, the audit log or anything from the environment
   (endpoints, tokens). A reverse proxy in front of the UI must allow request bodies of 1 MiB for the upload.
 - **Downgrade**: nothing to undo; an older version has no backup page.
+
+### LLM request statistics (#194)
+
+No configuration change and no database migration are needed.
+
+- **New**: a persistent statistics dataset, `llm_requests`, counts the requests sent to a language model by kind, origin
+  and model: latency, tokens, timeouts and failures (aggregates only, no prompts, answers or identifiers). It is kept in
+  the existing `statistics_snapshots` table as one more row and restored on start. With the web admin UI enabled it is
+  shown at `Statistics ▸ LLM`, with a JSON download and a confirmed reset; the Telegram menu has no screen for it.
+- **Downgrade**: nothing to undo. An older version ignores the `llm_requests` row and leaves it in place; upgrading
+  again picks it up.
 
 ## 0.35.0 — changes since 0.34.0
 

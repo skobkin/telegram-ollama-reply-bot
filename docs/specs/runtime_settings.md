@@ -113,8 +113,7 @@ Notes:
   checks. Only the lines before that use info. While it is debug, the
   dashboard warns: debug logs may contain private details.
 
-- **Scheduled tasks** (#175; see `docs/specs/scheduled_tasks.md` once it
-  lands): the switch is off globally and a chat may override it either way. Off
+- **Scheduled tasks** (#175; see `docs/specs/scheduled_tasks.md`): the switch is off globally and a chat may override it either way. Off
   hides the creation tool; existing tasks are kept and skipped. **Tasks per
   chat** caps the scheduled tasks of one chat (active and paused ones
   count; failed and finished ones do not; lowering it never removes tasks). **Pause after failures** pauses a task

@@ -520,6 +520,33 @@ func TestScheduleCreationToolsAreOffProactiveTurns(t *testing.T) {
 	}
 }
 
+// All four schedule-changing tools are off proactive turns, not only the two
+// that create items.
+func TestEveryScheduleChangingToolIsOffProactiveTurns(t *testing.T) {
+	t.Parallel()
+
+	for _, proactive := range []bool{false, true} {
+		stub := &stubLLM{responses: []llm.Response{{Message: llm.TextMessage(llm.RoleAssistant, "done")}}}
+		runtime, _ := scheduledTaskRuntime(stub)
+		req := scheduledTaskRequest(true)
+		req.Proactive = proactive
+
+		result, err := runtime.ReplyWithTools(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := runtime.ScheduleChangingToolNames()
+		if len(names) != 4 {
+			t.Fatalf("schedule-changing tools = %v, want four", names)
+		}
+		for _, name := range names {
+			if advertised := slices.Contains(result.AdvertisedTools, name); advertised == proactive {
+				t.Errorf("%s proactive=%v: advertised = %v", name, proactive, advertised)
+			}
+		}
+	}
+}
+
 func TestScheduleCreationHandlersRefuseProactiveRuns(t *testing.T) {
 	t.Parallel()
 

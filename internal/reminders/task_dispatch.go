@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/adminconfig"
 )
 
 // RunTrigger says why a scheduled task is running. The runner may frame the
@@ -63,10 +65,10 @@ const (
 	// overdue task, and the history gate is polled at this interval.
 	taskDeferInterval = 30 * time.Second
 	// taskRunBackstop ends a run whose runner ignored its own timeout. It is
-	// the largest value of the scheduled_task_timeout setting (30 minutes).
-	// Shutdown waits for in-flight runs, so a run must not be able to outlive
-	// it forever.
-	taskRunBackstop = 30 * time.Minute
+	// the largest value of the scheduled_task_timeout setting plus a margin, so
+	// the runner's own timeout always fires first. Shutdown waits for in-flight
+	// runs, so a run must not be able to outlive it forever.
+	taskRunBackstop = adminconfig.MaxScheduledTaskTimeout + 5*time.Minute
 	// taskRecordTimeout bounds recording a finished run: the wait for the write
 	// lock (a reminder delivery may hold it for up to reminderDeliveryTimeout)
 	// plus the store writes. It is detached from the shutdown cancellation: the
@@ -106,8 +108,10 @@ func (s *Service) AttachTaskGates(gate HistoryGate, settings TaskSettings) {
 	s.signalWake()
 }
 
-// RunningTasks reports how many task runs are in flight. The app's shutdown
-// accounting adds it to the running handlers it reports.
+// RunningTasks reports how many task runs are in flight (claimed and not yet
+// settled). The app joins the runs through the scheduler's own Run, which waits
+// for them for the task drain window; the count is only what the shutdown log
+// lines report when a run outlives it.
 func (s *Service) RunningTasks() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,6 +152,12 @@ type runInfo struct {
 	// consumed at dispatch (the task is done), so a failed or interrupted run
 	// reopens it.
 	finalOccurrence bool
+	// removed is set when the one-shot task was removed while its run was in
+	// flight (the creator through the tool, or an admin): the removal wins, so
+	// a failed or interrupted run does not reopen it and posts no failure
+	// notice. It is written under the write lock and mu, and read under the
+	// write lock when the run settles.
+	removed bool
 	// fromFailed marks a manual run of a failed one-shot task, which a success
 	// completes.
 	fromFailed bool

@@ -129,9 +129,9 @@ func TestARecorderFailureNeitherFailsNorUndoesTheAction(t *testing.T) {
 	}
 }
 
-// RunNow records schedule.run for an accepted run, with the actor, the
-// interface of the context, the task's chat and its ID; a refused run (a
-// reminder, a busy task) records nothing.
+// RunNow records schedule.run for an accepted run by an administrator, with
+// the actor, the interface of the context, the task's chat and its ID; a
+// refused run (a reminder, a busy task) records nothing.
 func TestRunNowRecordsOneScheduleRunEvent(t *testing.T) {
 	h, _ := newTaskHarness(t, &senderStub{})
 	spy := &auditSpy{}
@@ -139,10 +139,10 @@ func TestRunNowRecordsOneScheduleRunEvent(t *testing.T) {
 	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(6*time.Hour)))
 	seed(h.svc, h.store, oneShot("rem_r", stateNow.Add(time.Hour), StateActive))
 
-	if _, err := h.svc.RunNow(audit.WithSource(context.Background(), audit.SourceTelegram), "task_a", 77); err != nil {
+	if _, err := h.svc.RunNow(audit.WithSource(context.Background(), audit.SourceTelegram), "task_a", updateAdminID); err != nil {
 		t.Fatalf("RunNow() = %v", err)
 	}
-	if _, err := h.svc.RunNow(audit.WithSource(context.Background(), audit.SourceWeb), "task_a", 78); err != nil {
+	if _, err := h.svc.RunNow(audit.WithSource(context.Background(), audit.SourceWeb), "task_a", updateAdminID); err != nil {
 		t.Fatalf("RunNow() = %v", err)
 	}
 	if _, err := h.svc.RunNow(context.Background(), "rem_r", 79); !errors.Is(err, ErrNotATask) {
@@ -158,7 +158,7 @@ func TestRunNowRecordsOneScheduleRunEvent(t *testing.T) {
 	for i, want := range []struct {
 		actor  int64
 		source audit.Source
-	}{{77, audit.SourceTelegram}, {78, audit.SourceWeb}} {
+	}{{updateAdminID, audit.SourceTelegram}, {updateAdminID, audit.SourceWeb}} {
 		got := spy.events[i]
 		if got.Action != audit.ActionScheduleRun || got.Target != "task_a" || got.ActorID != want.actor ||
 			got.Scope != audit.ScopeChat || got.ChatID != -100 || got.OldValue != "" || got.NewValue != "" || got.Detail != "" {
@@ -183,4 +183,49 @@ func TestOnlyManualRunsAreAudited(t *testing.T) {
 	if len(spy.events) != 0 {
 		t.Fatalf("a scheduled run recorded %+v", spy.events)
 	}
+}
+
+// A creator's Retry is the owner acting on their own task, like removing it
+// through the model: it is not audited. An administrator's run is, whoever
+// created the task.
+func TestOnlyAnAdministratorsRunIsAudited(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	spy := &auditSpy{}
+	h.svc.SetAuditRecorder(spy)
+	task := scheduledTask("task_a", stateNow.Add(6*time.Hour))
+	seed(h.svc, h.store, task)
+	ctx := audit.WithSource(context.Background(), audit.SourceTelegram)
+
+	if _, err := h.svc.RunNow(ctx, "task_a", task.CreatorUserID); err != nil {
+		t.Fatalf("creator's RunNow() = %v", err)
+	}
+	if h.runner.calls == nil || len(spy.events) != 0 {
+		t.Fatalf("the creator's run must happen and record nothing: runs %d, events %+v", len(h.runner.calls), spy.events)
+	}
+
+	if _, err := h.svc.RunNow(ctx, "task_a", updateAdminID); err != nil {
+		t.Fatalf("admin's RunNow() = %v", err)
+	}
+	if len(spy.events) != 1 || spy.events[0].ActorID != updateAdminID || spy.events[0].Action != audit.ActionScheduleRun {
+		t.Fatalf("events = %+v, want one schedule.run by the admin", spy.events)
+	}
+}
+
+// A caller whose context ends during the wait learns the run was accepted and
+// goes on: the error wraps ErrRunInProgress and the context's error.
+func TestRunNowWaitEndingReportsTheRunInProgress(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	gate := make(chan struct{})
+	h.runner.gate = gate
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(6*time.Hour)))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	_, err := h.svc.RunNow(ctx, "task_a", updateAdminID)
+	if !errors.Is(err, ErrRunInProgress) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunNow() = %v, want ErrRunInProgress wrapping the deadline", err)
+	}
+
+	close(gate)
+	h.svc.taskRuns.Wait()
 }

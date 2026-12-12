@@ -75,6 +75,7 @@ stages add codes (scheduled-item runs).
 | `stats.reset` | global | dataset (`interaction`, `tools`, `general`, `llm`) | — |
 | `profile.create`, `profile.update`, `profile.delete` | global | profile ID (`custom:` and 8 hex digits) | compact summary `name; react on, reply off; thresholds 0.35/0.45`: new only on create, old and new on update, old only on delete; an update that changes nothing records nothing |
 | `schedule.pause`, `schedule.resume`, `schedule.remove` | chat (the item's chat) | item ID | no item text; only when the action changed the item |
+| `schedule.run` | chat (the task's chat) | item ID | a scheduled task started now by a bot administrator: run-now on the web schedule page or the Retry button of a failure notice (`source` `web` or `telegram`); no task text or prompt; recorded when the run is accepted, so a refused run (busy, tasks disabled, history unavailable) records nothing. A creator who is not an administrator and presses Retry on their own task is not audited (the owner acting on their own task, like removing it through the model), and runs started by the schedule are not recorded |
 
 A settings save that changes several fields records one event per changed field. The secrets of the deployment (tokens,
 keys, endpoints) are not runtime settings and never pass through the log.
@@ -100,9 +101,11 @@ with keyset paging (`before=<id>`).
 - **Chat** is "Global", a group chat by its catalog name (linked to its page; `chat <id>` when unknown), or "Private
   chat" for a positive chat ID, which is never named, numbered or linked. The chat filter offers "Global" and the
   catalog's group chats.
-- **Action** is a grouped select (settings, chat overrides, prompts, access, backup, statistics, schedule).
+- **Action** is a grouped select (settings, chat overrides, prompts, access, backup, profiles, statistics, schedule, with the run of a scheduled task among the schedule actions).
 - **Change** shows a setting by its label and its values as the settings pages show them; an unset chat override reads
-  "not set (inherited)". Fingerprints and detail text are shown as stored.
+  "not set (inherited)". A profile change (`profile.create`, `profile.update`, `profile.delete`) has the target
+  "Interaction profile", never the stored `custom:` ID, and shows the compact summaries as old and new value (they
+  carry the profile's name). Fingerprints and detail text are shown as stored.
 - Malformed filter values and cursors are ignored. With no audit service wired the page and its navigation entry are
   absent.
 
