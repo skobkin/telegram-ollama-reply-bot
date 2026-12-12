@@ -1,0 +1,73 @@
+{{define "title"}}{{.Data.Title}} — interaction profile{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/global/profiles">&larr; Profiles</a></p>
+<h1>{{.Title}} <span class="muted">— {{if .Custom}}custom profile{{else}}built-in profile{{end}}</span></h1>
+{{if .Notice}}<p class="flash flash-warn" role="alert">{{.Notice}}</p>{{end}}
+{{if .Errors}}<div class="flash flash-error" role="alert"><p>The profile was not saved:</p><ul>{{range .Errors}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<section class="card">
+  <h2>Where the bot acts</h2>
+  <p class="muted">Used by: {{.Used}}.</p>
+  {{template "profile-bands" .Bands}}
+</section>
+{{if .Custom}}
+<form method="post" action="{{.Action}}" class="profile-form" data-profile-editor>
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="revision" value="{{.Revision}}">
+  <section class="card">
+    <h2>Profile</h2>
+    <div class="profile-grid">
+      <div class="profile-field">
+        <label for="profile-name">Name</label>
+        <input type="text" id="profile-name" name="name" value="{{.Name}}" maxlength="80" required autocomplete="off">
+        <p class="muted">1 to 40 characters, different from every other profile.</p>
+      </div>
+      <div class="profile-field">
+        <label class="check-row"><input type="checkbox" name="allow_react" value="1" data-allow="react"{{if .AllowReact}} checked{{end}}> Allow reactions</label>
+        <label class="check-row"><input type="checkbox" name="allow_reply" value="1" data-allow="reply"{{if .AllowReply}} checked{{end}}> Allow replies</label>
+        <p class="muted">With both off the bot never acts on its own under this profile.</p>
+      </div>
+      {{range .Fields}}
+      <div class="profile-field">
+        <label for="profile-{{.Key}}">{{.Label}}</label>
+        <input type="number" id="profile-{{.Key}}" name="{{.Key}}" value="{{.Value}}" min="0" max="1" step="any" inputmode="decimal" required data-coefficient="{{.Key}}">
+        <p class="muted">{{.Help}}{{if eq .Key "relevance_weight"}} Contribution weight: <output data-contribution>{{$.Data.Contribution}}</output> (1 minus the relevance weight).{{end}}</p>
+      </div>
+      {{end}}
+    </div>
+    <p class="actions">
+      <button type="submit" class="button-primary">Save</button>
+      <a class="button-link" href="{{.Action}}">Reset</a>
+      <a href="/global/profiles">Cancel</a>
+    </p>
+  </section>
+</form>
+<section class="card">
+  <h2>Delete</h2>
+  <p>A profile that the global default or a chat uses cannot be deleted.</p>
+  <p><a class="button-link button-danger" href="{{.DeleteHref}}">Delete profile…</a></p>
+</section>
+{{else}}
+<section class="card">
+  <h2>Settings</h2>
+  <dl class="profile-values">
+    <dt>Reactions</dt><dd>{{if .AllowReact}}on{{else}}off{{end}}</dd>
+    <dt>Replies</dt><dd>{{if .AllowReply}}on{{else}}off{{end}}</dd>
+    {{range .Fields}}<dt>{{.Label}}</dt><dd>{{.Value}}{{if eq .Key "relevance_weight"}} <span class="muted">(contribution weight {{$.Data.Contribution}})</span>{{end}}</dd>
+    {{end}}
+  </dl>
+  <p class="muted">Built-in profiles cannot be changed.</p>
+</section>
+<section class="card">
+  <h2>Copy</h2>
+  <form method="post" action="/global/profiles" class="inline-form">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="copy_from" value="{{.ID}}">
+    <label for="copy-name">New name</label>
+    <input type="text" id="copy-name" name="name" maxlength="80" required autocomplete="off">
+    <button type="submit" class="button-primary">Copy</button>
+  </form>
+</section>
+{{end}}
+{{end}}
+{{end}}

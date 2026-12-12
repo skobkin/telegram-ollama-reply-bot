@@ -92,6 +92,11 @@ type ScreenState struct {
 	// once per "list models" press and selected by index (model IDs overflow
 	// the callback-data limit). Only read after being set under the lock.
 	Models []string
+	// Profiles snapshots the custom interaction profiles a profile field
+	// editor lists, taken when the editor opens or refreshes; the profile
+	// buttons carry an index into it, never the profile ID. A press
+	// re-resolves the entry against the current catalog.
+	Profiles []adminconfig.InteractionProfile
 	// StatsProfile and StatsModel carry the interaction-statistics filters
 	// of the statistics screen (empty = unfiltered). ChatID doubles as the
 	// statistics scope there: 0 = global, otherwise the chat's ID.

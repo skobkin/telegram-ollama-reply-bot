@@ -308,7 +308,7 @@ func TestValidateSnapshotListsEveryFailure(t *testing.T) {
 		SnapshotPrompt{Scope: "chat", ChatID: -8, Feature: PromptFeatureImageRecognition, Body: strings.Repeat("x", PromptBodyLimit+1)},
 	)
 	snap.Access = SnapshotAccess{Policy: "open", Allowlist: []int64{5, 0, 5}}
-	snap.CustomProfiles = []json.RawMessage{json.RawMessage(`{}`)}
+	snap.CustomProfiles = []SnapshotProfile{{ID: "custom:zz", Name: "Bad id"}}
 
 	err := svc.ValidateSnapshot(snap)
 	var invalid *SnapshotInvalidError
@@ -331,7 +331,7 @@ func TestValidateSnapshotListsEveryFailure(t *testing.T) {
 
 	for _, want := range []key{
 		{ProblemSnapshot, 0, "schema"},
-		{ProblemCustomProfiles, 0, "custom_profiles"},
+		{ProblemCustomProfiles, 0, "custom:zz"},
 		{ProblemGlobal, 0, "nope"},
 		{ProblemGlobal, 0, "language"},
 		{ProblemGlobal, 0, "history_window"},

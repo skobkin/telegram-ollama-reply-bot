@@ -12,6 +12,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/interactivity"
 
 	tg "github.com/mymmrac/telego"
 )
@@ -132,6 +133,15 @@ func TestEnforceBotSettingsSurvivesAnswerWithoutError(t *testing.T) {
 func TestPrivacyModeBlocksParticipation(t *testing.T) {
 	t.Parallel()
 
+	const (
+		customLively adminconfig.InteractionProfile = "custom:aaaaaaaa"
+		customInert  adminconfig.InteractionProfile = "custom:bbbbbbbb"
+	)
+	customProfiles := map[adminconfig.InteractionProfile]interactivity.Profile{
+		customLively: {ID: customLively, DisplayName: "Lively", Enabled: true, AllowReact: true},
+		customInert:  {ID: customInert, DisplayName: "Inert"},
+	}
+
 	tests := []struct {
 		name       string
 		readsAll   bool
@@ -140,6 +150,7 @@ func TestPrivacyModeBlocksParticipation(t *testing.T) {
 		model      string
 		needsModel bool
 		unwired    bool
+		custom     map[adminconfig.InteractionProfile]interactivity.Profile
 		want       bool
 	}{
 		{name: "participation configured", profile: adminconfig.ProfileTalkLow, mode: adminconfig.InteractivityMentionsOnly, want: true},
@@ -149,6 +160,9 @@ func TestPrivacyModeBlocksParticipation(t *testing.T) {
 		{name: "no decision model", profile: adminconfig.ProfileTalkLow, mode: adminconfig.InteractivityMentionsOnly, needsModel: true},
 		{name: "decision model selected", profile: adminconfig.ProfileTalkLow, mode: adminconfig.InteractivityMentionsOnly, needsModel: true, model: "d1", want: true},
 		{name: "no decision backend", profile: adminconfig.ProfileTalkLow, mode: adminconfig.InteractivityMentionsOnly, unwired: true},
+		{name: "custom profile with an action on", profile: customLively, mode: adminconfig.InteractivityMentionsOnly, custom: customProfiles, want: true},
+		{name: "custom profile with both actions off", profile: customInert, mode: adminconfig.InteractivityMentionsOnly, custom: customProfiles},
+		{name: "custom profile the catalog does not know", profile: "custom:00000000", mode: adminconfig.InteractivityMentionsOnly, custom: customProfiles},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,6 +173,15 @@ func TestPrivacyModeBlocksParticipation(t *testing.T) {
 				store.DefaultInteractivityMode = tc.mode
 				store.SystemOneModel = tc.model
 			})
+			if tc.custom != nil {
+				p.bot.SetProfileLookup(func(id adminconfig.InteractionProfile) (interactivity.Profile, bool) {
+					if profile, ok := tc.custom[id]; ok {
+						return profile, true
+					}
+
+					return interactivity.ProfileByID(id)
+				})
+			}
 			if !tc.unwired {
 				p.wireFakeEngine(t)
 			}

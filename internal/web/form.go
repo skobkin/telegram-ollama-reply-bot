@@ -499,10 +499,16 @@ func (f fieldView) Options() []optionView {
 		}
 	}
 
-	options := make([]optionView, 0, len(f.Spec.Enum)+1)
+	enum := f.Spec.Enum
+	if adminconfig.IsProfileField(f.Spec.Name) {
+		// The built-in profiles, then the custom ones by name (#163).
+		enum = adminconfig.ProfileEnumOptions()
+	}
+
+	options := make([]optionView, 0, len(enum)+1)
 	found := false
 
-	for _, option := range f.Spec.Enum {
+	for _, option := range enum {
 		view := optionView{Value: option.Value, Label: option.Label, Selected: option.Value == f.Current}
 		found = found || view.Selected
 
@@ -517,7 +523,7 @@ func (f fieldView) Options() []optionView {
 
 	if !found {
 		// A stored value outside the catalogue stays visible and unchanged.
-		label := f.Current
+		label := f.Spec.EnumLabel(f.Current)
 		if label == "" {
 			label = adminconfig.UnsetValue
 		}

@@ -117,12 +117,11 @@ func (s *Service) ValidateSnapshot(snap Snapshot) error {
 	if snap.Schema != SnapshotSchema {
 		problems.add(ProblemSnapshot, 0, "schema", "unsupported schema %d; this version reads schema %d", snap.Schema, SnapshotSchema)
 	}
-	if len(snap.CustomProfiles) > 0 {
-		problems.add(ProblemCustomProfiles, 0, "custom_profiles", "custom profiles are not supported by this version")
-	}
 
-	validateSnapshotValues(&problems, ProblemGlobal, 0, snap.Global, globalSpecsByName(), "global")
-	s.validateSnapshotChats(&problems, snap.Chats)
+	profileIDs := validateSnapshotProfiles(&problems, snap.CustomProfiles)
+
+	validateSnapshotValues(&problems, ProblemGlobal, 0, snap.Global, globalSpecsByName(), "global", profileIDs)
+	s.validateSnapshotChats(&problems, snap.Chats, profileIDs)
 	s.validateSnapshotPrompts(&problems, snap.Prompts)
 	validateSnapshotAccess(&problems, snap.Access)
 
@@ -131,7 +130,7 @@ func (s *Service) ValidateSnapshot(snap Snapshot) error {
 
 // validateSnapshotValues checks the values of one settings map, sorted by
 // name so the problems list in a stable order.
-func validateSnapshotValues(problems *problemCollector, section string, chatID int64, values map[string]string, specs map[string]FieldSpec, scope string) {
+func validateSnapshotValues(problems *problemCollector, section string, chatID int64, values map[string]string, specs map[string]FieldSpec, scope string, profileIDs map[InteractionProfile]bool) {
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)
@@ -150,11 +149,56 @@ func validateSnapshotValues(problems *problemCollector, section string, chatID i
 		}
 		if _, err := spec.ParseAndValidate(values[name]); err != nil {
 			problems.add(section, chatID, name, "%s", err.Error())
+
+			continue
+		}
+		if IsProfileField(name) && IsCustomProfileID(InteractionProfile(values[name])) && !profileIDs[InteractionProfile(values[name])] {
+			// The file is the whole configuration after a restore, so a
+			// reference to a profile it does not carry could never resolve.
+			problems.add(section, chatID, name, "refers to custom profile %s, which the file does not contain", values[name])
 		}
 	}
 }
 
-func (s *Service) validateSnapshotChats(problems *problemCollector, chats []SnapshotChat) {
+// validateSnapshotProfiles checks the custom profiles of a snapshot with the
+// rules a profile written in the web admin meets, and returns the IDs found
+// (the ones the settings may refer to).
+func validateSnapshotProfiles(problems *problemCollector, profiles []SnapshotProfile) map[InteractionProfile]bool {
+	ids := make(map[InteractionProfile]bool, len(profiles))
+	names := make(map[string]bool, len(profiles))
+
+	for _, profile := range profiles {
+		id := string(profile.ID)
+
+		switch {
+		case !IsCustomProfileID(profile.ID):
+			problems.add(ProblemCustomProfiles, 0, id, "profile id must be custom: and eight lowercase hex digits")
+
+			continue
+		case ids[profile.ID]:
+			problems.add(ProblemCustomProfiles, 0, id, "profile appears more than once")
+
+			continue
+		}
+		ids[profile.ID] = true
+
+		if err := profile.customProfile().Validate(); err != nil {
+			problems.add(ProblemCustomProfiles, 0, id, "%s", err.Error())
+
+			continue
+		}
+
+		folded := profileNameKey(profile.Name)
+		if names[folded] {
+			problems.add(ProblemCustomProfiles, 0, id, "profile name %q is used by another profile", clipText(profile.Name))
+		}
+		names[folded] = true
+	}
+
+	return ids
+}
+
+func (s *Service) validateSnapshotChats(problems *problemCollector, chats []SnapshotChat, profileIDs map[InteractionProfile]bool) {
 	specs := chatSpecsByName()
 	seen := make(map[int64]bool, len(chats))
 	for _, chat := range chats {
@@ -166,7 +210,7 @@ func (s *Service) validateSnapshotChats(problems *problemCollector, chats []Snap
 		}
 		seen[chat.ChatID] = true
 
-		validateSnapshotValues(problems, ProblemChat, chat.ChatID, chat.Settings, specs, "chat")
+		validateSnapshotValues(problems, ProblemChat, chat.ChatID, chat.Settings, specs, "chat", profileIDs)
 	}
 }
 

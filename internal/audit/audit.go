@@ -66,7 +66,7 @@ const (
 	ScopeChat Scope = "chat"
 )
 
-// Action codes. The set is open: later stages add profile.* and schedule.run.
+// Action codes. The set is open: later stages add further codes.
 const (
 	ActionSettingSet          = "setting.set"
 	ActionSettingClear        = "setting.clear"
@@ -85,6 +85,9 @@ const (
 	ActionSchedulePause       = "schedule.pause"
 	ActionScheduleResume      = "schedule.resume"
 	ActionScheduleRemove      = "schedule.remove"
+	ActionProfileCreate       = "profile.create"
+	ActionProfileUpdate       = "profile.update"
+	ActionProfileDelete       = "profile.delete"
 )
 
 // Event is one audit record.

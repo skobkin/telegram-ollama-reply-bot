@@ -46,6 +46,10 @@ const (
 	AnswerMenuGone = "This menu is no longer active — open /admin"
 )
 
+// msgProfileGone is the acknowledgement and notice for a pick of a custom
+// profile that was deleted after the picker was drawn.
+const msgProfileGone = "This profile no longer exists"
+
 // Feedback messages for consumed admin inputs (never reach the LLM).
 const (
 	msgInputInactive      = "This input request is no longer active. Open /admin to continue."
@@ -141,6 +145,9 @@ type Outcome struct {
 // fx accumulates the side effects a verb handler requests; it is discarded
 // when the handler fails.
 type fx struct {
+	// answer is the callback acknowledgement text (a toast); empty answers
+	// silently.
+	answer     string
 	input      *InputRequest
 	picker     *PickerRequest
 	document   *DocumentPayload
@@ -154,6 +161,7 @@ type fx struct {
 
 func (f fx) outcome() Outcome {
 	return Outcome{
+		Answer:       f.answer,
 		Input:        f.input,
 		Picker:       f.picker,
 		Document:     f.document,
@@ -264,6 +272,10 @@ type ControllerOptions struct {
 	// Stickers manages the sticker catalog. Nil hides the Stickers entry
 	// and makes every sticker verb inert.
 	Stickers StickerAdmin
+	// Profiles resolves built-in and custom interaction profiles (the
+	// interactivity catalog). Nil serves the built-ins only, so no custom
+	// profile is offered or accepted.
+	Profiles ProfileCatalog
 	// PrivacyModeBlocks reports whether Telegram's privacy mode keeps the
 	// configured proactive participation from seeing group messages. Nil
 	// never warns.
@@ -339,6 +351,21 @@ func WithImageGenerationDiscovery(discovery ModelDiscovery) ControllerOption {
 func WithStatsReport(render StatsReportRenderer) ControllerOption {
 	return func(o *ControllerOptions) {
 		o.StatsReport = render
+	}
+}
+
+// ProfileCatalog is the interaction profile catalog the menu reads
+// (*interactivity.Catalog): the profile picker lists the custom profiles it
+// holds, and confirmations re-check a pick against it.
+type ProfileCatalog interface {
+	Lookup(id adminconfig.InteractionProfile) (interactivity.Profile, bool)
+	List() []interactivity.Profile
+}
+
+// WithProfileCatalog wires the interaction profile catalog (#163).
+func WithProfileCatalog(catalog ProfileCatalog) ControllerOption {
+	return func(o *ControllerOptions) {
+		o.Profiles = catalog
 	}
 }
 
@@ -881,7 +908,11 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 		if err != nil {
 			return err
 		}
-		s.PushScreen(ScreenState{Kind: ScreenFieldEditor, Field: name, ChatID: scopeFromScreen(s)})
+		editor := ScreenState{Kind: ScreenFieldEditor, Field: name, ChatID: scopeFromScreen(s)}
+		if adminconfig.IsProfileField(name) {
+			editor.Profiles = c.customProfileIDs()
+		}
+		s.PushScreen(editor)
 		s.MarkRerender()
 
 		return nil
@@ -1339,6 +1370,9 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 	case VerbModelPick:
 		return c.handleModelPick(ctx, adminID, s, action)
 
+	case VerbProfilePick:
+		return c.handleProfilePick(ctx, adminID, s, action, fx)
+
 	case VerbListToggle, VerbListUp, VerbListDown:
 		return c.handleListVerb(ctx, adminID, s, action)
 
@@ -1570,7 +1604,7 @@ func (c *Controller) handleValueVerb(ctx context.Context, adminID int64, s *Sess
 	// a scope confirmation: every chat inheriting the default starts
 	// participating proactively. Returning to non_interactive and per-chat
 	// overrides apply directly.
-	if scope == 0 && name == "default_interaction_profile" && value != string(adminconfig.ProfileNonInteractive) {
+	if scope == 0 && name == "default_interaction_profile" && c.profileEnablesParticipation(adminconfig.InteractionProfile(value)) {
 		return c.beginGlobalProfileConfirmation(ctx, s, adminconfig.InteractionProfile(value))
 	}
 
@@ -1754,11 +1788,25 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 		}
 		notice = "Built-in template restored."
 	case ConfirmGlobalProfile:
-		if !adminconfig.IsValidInteractionProfile(confirm.Profile) || confirm.Profile == adminconfig.ProfileNonInteractive {
-			return errInvalidArg
+		// The profile was valid when the confirmation was built; a custom
+		// one may have been deleted since (in the web admin).
+		// A profile made inert since (both actions turned off in the web
+		// admin) is applied all the same: an inert default is harmless.
+		_, found := c.lookupProfile(confirm.Profile)
+		if found {
+			err := c.service.SetGlobalSetting(ctx, "default_interaction_profile", string(confirm.Profile), adminID)
+			if errors.Is(err, adminconfig.ErrProfileNotFound) {
+				// Deleted between the catalog check and the write.
+				found = false
+			} else if err != nil {
+				return err
+			}
 		}
-		if err := c.service.SetGlobalSetting(ctx, "default_interaction_profile", string(confirm.Profile), adminID); err != nil {
-			return err
+		if !found {
+			kind, notice = NoticeWarning, msgProfileGone
+			afterPop = func() { c.refreshProfilePicker(s) }
+
+			break
 		}
 		notice = "Default interaction profile set to " + adminconfig.InteractionProfileLabel(confirm.Profile) + "."
 	case ConfirmStatsInteraction:
@@ -2549,9 +2597,13 @@ func (c *Controller) handleStatsExport(s *Session, fx *fx) error {
 	// JSON must never disagree.
 	input := pngreport.Report{Snapshot: snapshot, Scope: scope, Filters: filters}
 	if filters.Profile != "" {
+		// Custom profile IDs are opaque: the report names the profile.
+		if adminconfig.IsCustomProfileID(adminconfig.InteractionProfile(filters.Profile)) {
+			input.ProfileLabel = adminconfig.InteractionProfileLabel(adminconfig.InteractionProfile(filters.Profile))
+		}
 		// Markers reflect the CURRENT preset values; historical presets are
 		// not reconstructible and are not pretended to be.
-		if profile, ok := interactivity.ProfileByID(adminconfig.InteractionProfile(filters.Profile)); ok {
+		if profile, ok := c.lookupProfile(adminconfig.InteractionProfile(filters.Profile)); ok {
 			input.Annotations = &pngreport.ThresholdAnnotations{
 				ProfileID:         string(profile.ID),
 				ReactionThreshold: profile.ReactionThreshold,

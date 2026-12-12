@@ -58,7 +58,7 @@ as a duplicate of this work).
 | `detail` | Counts and similar context; never chat or prompt text. |
 
 Indexes: the primary key (keyset paging) and `(chat_id, id)` for the per-chat filter. The action set is open: later
-stages add codes (profile actions, scheduled-item runs).
+stages add codes (scheduled-item runs).
 
 ## 3. What is recorded per action
 
@@ -70,9 +70,10 @@ stages add codes (profile actions, scheduled-item runs).
 | `prompt.set`, `prompt.reset` | global or chat | prompt feature | fingerprints of the old and new text; a reset has no new value |
 | `access.policy` | global | `access_policy` | old and new policy |
 | `access.allowlist.add`, `access.allowlist.remove` | chat | `allowlist` | — |
-| `backup.import` | global | `configuration` | detail `global fields changed: N; snapshot holds A chats with overrides, B prompts, C allowlist entries`: N counts what changed, the rest are totals in the file |
+| `backup.import` | global | `configuration` | detail `global fields changed: N; snapshot holds A chats with overrides, B prompts, C allowlist entries, D custom profiles`: N counts what changed, the rest are totals in the file |
 | `backup.export` | global | `configuration` | detail `encrypted: yes\|no` |
 | `stats.reset` | global | dataset (`interaction`, `tools`, `general`, `llm`) | — |
+| `profile.create`, `profile.update`, `profile.delete` | global | profile ID (`custom:` and 8 hex digits) | compact summary `name; react on, reply off; thresholds 0.35/0.45`: new only on create, old and new on update, old only on delete; an update that changes nothing records nothing |
 | `schedule.pause`, `schedule.resume`, `schedule.remove` | chat (the item's chat) | item ID | no item text; only when the action changed the item |
 
 A settings save that changes several fields records one event per changed field. The secrets of the deployment (tokens,

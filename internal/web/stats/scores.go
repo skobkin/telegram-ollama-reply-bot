@@ -3,6 +3,7 @@ package stats
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/statistics"
@@ -101,8 +102,31 @@ func Scores(snap statistics.InteractionSnapshot, q Query, thresholds ThresholdFu
 	return p
 }
 
+// profileLabel names a profile for the statistics pages. A custom profile the
+// catalog no longer knows reads "Deleted profile (<8 hex>)": statistics outlive
+// profiles, and several deleted ones must stay tell-apart in a select, a
+// compare table and a chart title. The shared adminconfig label stays without
+// the suffix for the settings screens.
 func profileLabel(profile string) string {
-	return adminconfig.InteractionProfileLabel(adminconfig.InteractionProfile(profile))
+	id := adminconfig.InteractionProfile(profile)
+
+	if adminconfig.IsCustomProfileID(id) && !knownProfile(profile) {
+		return adminconfig.DeletedProfileLabel + " (" + strings.TrimPrefix(profile, adminconfig.CustomProfileIDPrefix) + ")"
+	}
+
+	return adminconfig.InteractionProfileLabel(id)
+}
+
+// knownProfile reports whether the catalog holds the profile: decided by the
+// lookup, not by its label (a live profile may be named "Deleted profile").
+func knownProfile(profile string) bool {
+	for _, option := range adminconfig.ProfileEnumOptions() {
+		if option.Value == profile {
+			return true
+		}
+	}
+
+	return false
 }
 
 // componentsFigure draws the five component scores as small multiples.

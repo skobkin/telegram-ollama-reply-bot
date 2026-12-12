@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -133,6 +135,39 @@ func TestSettingsColumnsAreCoveredByFieldSpecsOrIgnored(t *testing.T) {
 			if !slices.Contains(columns, column) {
 				t.Errorf("ignore list names %s.%s, which does not exist", tc.table, column)
 			}
+		}
+	}
+}
+
+// Every column of the custom profile table is a field of the backup's profile
+// record, or is bookkeeping the backup leaves out (an import stamps it).
+func TestProfileColumnsAreCarriedByTheBackupOrIgnored(t *testing.T) {
+	store := openTestStore(t)
+
+	carried := map[string]bool{}
+	recordType := reflect.TypeFor[adminconfig.SnapshotProfile]()
+	for i := range recordType.NumField() {
+		carried[strings.Split(recordType.Field(i).Tag.Get("json"), ",")[0]] = true
+	}
+
+	ignored := map[string]string{
+		"revision":   "stamped by the import",
+		"created_at": "stamped by the import",
+		"updated_at": "stamped by the import",
+		"updated_by": "admin ID, never exported",
+	}
+
+	columns := tableColumns(t, store, "interaction_profiles")
+	for _, column := range columns {
+		if _, skip := ignored[column]; !carried[column] && !skip {
+			t.Errorf("column interaction_profiles.%s is not in the backup's profile record and not on the ignore list: "+
+				"add it to adminconfig.SnapshotProfile, or list it here with the reason", column)
+		}
+	}
+
+	for field := range carried {
+		if !slices.Contains(columns, field) {
+			t.Errorf("the backup's profile record carries %q, which is no column of interaction_profiles", field)
 		}
 	}
 }

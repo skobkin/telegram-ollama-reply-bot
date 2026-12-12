@@ -17,6 +17,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/audit"
+	"telegram-ollama-reply-bot/internal/interactivity"
 	"telegram-ollama-reply-bot/internal/reminders"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/web/ui"
@@ -52,6 +53,15 @@ type ScheduleAdmin interface {
 	Resume(ctx context.Context, id string, actorID int64, now time.Time) (reminders.ActionResult, error)
 }
 
+// ProfileCatalog is the read side of the interaction profile catalog
+// (*interactivity.Catalog).
+type ProfileCatalog interface {
+	// Lookup resolves a built-in or custom profile.
+	Lookup(id adminconfig.InteractionProfile) (interactivity.Profile, bool)
+	// List returns the built-in profiles, then the custom ones by name.
+	List() []interactivity.Profile
+}
+
 // BuildInfo identifies the running build.
 type BuildInfo struct {
 	AppName string
@@ -65,6 +75,12 @@ type Deps struct {
 	AdminIDs   []int64
 	Deployment adminconfig.Deployment
 	Stats      *statistics.Collector
+	// Profiles is the interaction profile catalog: it resolves built-in and
+	// custom profiles for the statistics threshold markers and lists them on
+	// the profile pages. Nil resolves the built-ins only for statistics,
+	// leaves the navigation entry out and answers every profile page with the
+	// not-found page (the routes stay registered; each handler checks).
+	Profiles ProfileCatalog
 	// StatsPersistence acknowledges statistics resets; nil keeps them
 	// in-memory notices.
 	StatsPersistence StatsResetter
@@ -250,6 +266,7 @@ func (s *Server) routes() {
 	s.registerStatusRoutes()
 	s.registerGlobalRoutes()
 	s.registerPromptRoutes()
+	s.registerProfileRoutes()
 	s.registerChatRoutes()
 	s.registerAccessRoutes()
 	s.registerBackupRoutes()

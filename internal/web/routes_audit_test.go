@@ -289,7 +289,17 @@ func TestAuditValuesAreShownAsTheSettingsPagesShowThem(t *testing.T) {
 	env.record(testAdminID, audit.SourceWeb, audit.Event{Action: audit.ActionSettingSet, Scope: audit.ScopeGlobal, Target: "retired_field", OldValue: "a", NewValue: "b"})
 	env.record(testAdminID, audit.SourceWeb, audit.Event{Action: audit.ActionBackupImport, Scope: audit.ScopeGlobal, Target: "configuration", Detail: "global fields changed: 3; snapshot holds 2 chats with overrides, 5 prompts, 4 allowlist entries"})
 
+	env.record(testAdminID, audit.SourceWeb, audit.Event{Action: audit.ActionProfileUpdate, Scope: audit.ScopeGlobal, Target: "custom:0a1b2c3d", OldValue: "Lively; react on, reply on; thresholds 0.35/0.45", NewValue: "Lively; react on, reply off; thresholds 0.35/0.45"})
+
 	body := env.page("/audit")
+
+	// A profile change is worded as such: never the stored ID, always the
+	// summaries, and filterable by its own action.
+	mustContain(t, body, "Interaction profile changed", "Interaction profile", "Lively; react on, reply off; thresholds 0.35/0.45")
+	mustNotContain(t, body, "custom:0a1b2c3d")
+	mustContain(t, env.page("/audit?action="+audit.ActionProfileUpdate), "Lively; react on, reply off")
+	mustNotContain(t, env.page("/audit?action="+audit.ActionSettingSet), "Lively; react on, reply off")
+	mustContain(t, body, "Interaction profile created", "Interaction profile deleted") // filter options
 
 	mustContain(t, body,
 		// A global bool shows as On/Off, the label is the setting's label.

@@ -221,8 +221,11 @@ func isValidInteractivityMode(mode adminconfig.InteractivityMode) bool {
 	return false
 }
 
+// isValidInteractionProfile accepts the built-in profiles and the shape of a
+// custom profile ID (#163). Whether the custom profile exists is checked by
+// adminconfig.Service under its write lock, before the write reaches here.
 func isValidInteractionProfile(profile adminconfig.InteractionProfile) bool {
-	return adminconfig.IsValidInteractionProfile(profile)
+	return adminconfig.IsValidInteractionProfile(profile) || adminconfig.IsCustomProfileID(profile)
 }
 
 func formatInteractionProfiles() string {

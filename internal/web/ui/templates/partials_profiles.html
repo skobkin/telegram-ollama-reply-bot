@@ -1,0 +1,20 @@
+{{/* The band bar of a profile (routes_profiles.go bandsView): where the base
+     score leads to ignoring, reacting and replying. Markup contract: with
+     data-profile-bands app.js turns the handles into draggable controls that
+     write into the number inputs; without it the bar is a picture with a text
+     alternative. */}}
+{{define "profile-bands"}}
+<svg class="bands" viewBox="0 0 1000 64" role="img" aria-label="{{.Label}}" focusable="false"{{if .Editable}} data-profile-bands{{end}}>
+  {{range .Segments}}<rect class="band band-{{.Key}}" data-band="{{.Key}}" x="{{.X}}" y="18" width="{{.Width}}" height="28"/>
+  {{end}}
+  {{range .Handles}}<g class="band-handle{{if .Off}} is-off{{end}}" data-handle="{{.Field}}" aria-hidden="true"><rect class="band-hit" x="{{.HitX}}" y="0" width="{{.HitWidth}}" height="64"/><line class="band-pin" x1="{{.X}}" x2="{{.X}}" y1="6" y2="58"/><circle class="band-knob" cx="{{.X}}" cy="32" r="14"/></g>
+  {{end}}
+</svg>
+<p class="band-axis" aria-hidden="true"><span>0</span><span>1</span></p>
+<p class="band-summary" data-band-summary>{{.Summary}}</p>
+<ul class="band-legend" aria-hidden="true">
+  <li><span class="swatch swatch-ignore"></span> Ignore</li>
+  <li><span class="swatch swatch-react"></span> React</li>
+  <li><span class="swatch swatch-reply"></span> Reply</li>
+</ul>
+{{end}}

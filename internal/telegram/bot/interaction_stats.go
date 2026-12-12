@@ -166,11 +166,22 @@ func decisionScoresOf(profile interactivity.Profile, decision interactivity.Acti
 	}
 }
 
-// profileOf resolves the built-in policy profile of an operation snapshot.
-// Unknown values resolve to the zero profile — the engine treats unknown
-// profiles as disabled, and score extraction never runs for those.
-func profileOf(id adminconfig.InteractionProfile) interactivity.Profile {
-	profile, _ := interactivity.ProfileByID(id)
+// resolveProfile resolves a built-in or custom policy profile (through the
+// installed profile lookup, built-ins only without one). ok is false for an
+// unknown ID: the engine treats such a profile as disabled and score
+// extraction never runs for it.
+func (b *Bot) resolveProfile(id adminconfig.InteractionProfile) (interactivity.Profile, bool) {
+	if b.profileLookup != nil {
+		return b.profileLookup(id)
+	}
+
+	return interactivity.ProfileByID(id)
+}
+
+// profileOf is resolveProfile without the found flag: unknown values resolve
+// to the zero profile.
+func (b *Bot) profileOf(id adminconfig.InteractionProfile) interactivity.Profile {
+	profile, _ := b.resolveProfile(id)
 
 	return profile
 }

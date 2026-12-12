@@ -66,7 +66,7 @@ The built-in profile thresholds and suitability minimums were recalibrated for D
 
 ## 5. Deterministic policy
 
-Each preset is a validated data structure, not a switch statement containing scattered logic. Stable identifiers, display names and immutable built-in defaults. Example fields: enabled, allowReact, allowReply, reactionThreshold, replyThreshold, relevanceWeight, contributionWeight, intrusionPenalty, reactionSuitabilityMin, replySuitabilityMin, maxIntrusion. No custom profile UI or persisted custom coefficients in MVP.
+Each preset is a validated data structure, not a switch statement containing scattered logic. Stable identifiers, display names and immutable built-in defaults. Example fields: enabled, allowReact, allowReply, reactionThreshold, replyThreshold, relevanceWeight, contributionWeight, intrusionPenalty, reactionSuitabilityMin, replySuitabilityMin, maxIntrusion. The MVP has the five built-in presets only; named custom profiles with persisted coefficients, edited in the web admin and assignable from the Telegram menu, came later (`custom_interaction_profiles.md`). A custom profile builds the same validated structure, and an unknown profile ID resolves to Ignore through the same unknown-profile branch.
 
 Current values (experimental D1 2B calibration, #238; treat as starting points that need further real-world calibration):
 
@@ -150,4 +150,4 @@ Do not persist model requests/responses, message text, IDs tied to decisions, pe
 
 ## 10. Deferred
 
-Cooldown, activity budgets, debounce, advanced batching, automatic model selection, shadow mode and statistics, charts, custom profiles and Telegram widget, optional System One emoji selection, and separate Decision Persona are follow-ups. `say_nothing` is an independent generation tool; the MVP does not depend on it. No mandatory benchmark campaign before implementation; choose any configured compatible System One model and calibrate in real use.
+Cooldown, activity budgets, debounce, advanced batching, automatic model selection, shadow mode and statistics, charts, optional System One emoji selection, and separate Decision Persona are follow-ups. `say_nothing` is an independent generation tool; the MVP does not depend on it. No mandatory benchmark campaign before implementation; choose any configured compatible System One model and calibrate in real use.

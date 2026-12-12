@@ -114,6 +114,14 @@ Effective: English (inherited from global)
   logging is on.
 - Choosing an interactive profile as the global default asks for confirmation
   and shows how many chats inherit it.
+- The interaction profile editor lists the built-in profiles, then the named
+  custom profiles (#163, created and edited in the web admin; see
+  `custom_interaction_profiles.md`) by name, up to 24 buttons with a note when
+  more exist. A button carries a short index into the list drawn on screen,
+  never the profile ID; a profile deleted since the list was drawn answers
+  "This profile no longer exists" and redraws it. The coefficients are not
+  editable here. The statistics profile filter still cycles the built-in
+  profiles only.
 
 ### Prompts
 

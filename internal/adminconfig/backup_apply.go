@@ -17,8 +17,8 @@ import (
 var ErrSnapshotStale = errors.New("configuration changed since the snapshot was reviewed")
 
 // ExportSnapshot reads the whole current configuration: every global field,
-// every chat override, every stored prompt, the access policy and the
-// allowlist. It reads under the settings write lock, so it never sees half of
+// every chat override, every stored prompt, the access policy, the allowlist
+// and every custom interaction profile. It reads under the settings write lock, so it never sees half of
 // a write. The result is in canonical form: exporting an unchanged
 // configuration twice gives the same bytes apart from ExportedAt. AppVersion
 // is left for the caller to set.
@@ -100,11 +100,17 @@ func (s *Service) exportLocked(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 
+	profiles, err := s.exportProfiles(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+
 	snap := Snapshot{
-		Schema:     SnapshotSchema,
-		ExportedAt: s.now().UTC().Truncate(time.Second),
-		Global:     exportGlobal(global),
-		Access:     SnapshotAccess{Policy: policy, Allowlist: append([]int64{}, allowlist...)},
+		Schema:         SnapshotSchema,
+		CustomProfiles: profiles,
+		ExportedAt:     s.now().UTC().Truncate(time.Second),
+		Global:         exportGlobal(global),
+		Access:         SnapshotAccess{Policy: policy, Allowlist: append([]int64{}, allowlist...)},
 	}
 
 	for _, row := range chatRows {
@@ -125,6 +131,27 @@ func (s *Service) exportLocked(ctx context.Context) (Snapshot, error) {
 	}
 
 	return normalizeSnapshot(snap), nil
+}
+
+// exportProfiles reads the custom profiles. A store without a profile catalog
+// has none.
+func (s *Service) exportProfiles(ctx context.Context) ([]SnapshotProfile, error) {
+	store, ok := s.store.(ProfileStore)
+	if !ok {
+		return nil, nil
+	}
+
+	stored, err := store.ListCustomProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	profiles := make([]SnapshotProfile, 0, len(stored))
+	for _, profile := range stored {
+		profiles = append(profiles, snapshotProfileOf(profile))
+	}
+
+	return profiles, nil
 }
 
 // exportGlobal returns the canonical value of every global field. A stored
@@ -158,15 +185,20 @@ func exportChatSettings(chat ChatSettings) map[string]string {
 
 // ReplaceConfiguration makes the stored configuration exactly the snapshot:
 // global fields absent from it return to their defaults, chats and prompts
-// not in it are removed, and the access policy and allowlist are replaced.
-// The chat catalog and everything outside the configuration stay as they are.
+// not in it are removed, the access policy and allowlist are replaced, and so
+// is the set of custom interaction profiles. The chat catalog and everything
+// outside the configuration stay as they are.
 //
 // fingerprint is the value Fingerprint returned when the snapshot was
 // reviewed. Under the write lock it is recomputed, and a mismatch returns
 // ErrSnapshotStale without writing. An invalid snapshot returns a
-// *SnapshotInvalidError without writing. The write is one transaction.
-// The global change hook then fires once for each global field whose value
-// changed. Rows written get actorID as their updater and the current time.
+// *SnapshotInvalidError without writing. The write is one transaction that
+// writes the custom profiles first, so every profile the settings refer to
+// exists when they are written. The custom profile catalog then reloads (under
+// the write lock, as after a profile edit, and before any hook below runs), so
+// the decision engine sees the restored profiles. The global change hook then
+// fires once for each global field whose value changed. Rows written get
+// actorID as their updater and the current time.
 func (s *Service) ReplaceConfiguration(ctx context.Context, snap Snapshot, fingerprint string, actorID int64) error {
 	if err := s.ValidateSnapshot(snap); err != nil {
 		return err
@@ -192,18 +224,23 @@ func (s *Service) ReplaceConfiguration(ctx context.Context, snap Snapshot, finge
 			return fmt.Errorf("replace configuration: %w", err)
 		}
 
+		// Committed: the rest runs even when the request was canceled.
+		postCtx, cancel := postCommitContext(ctx)
+		defer cancel()
+
 		before := resolvedGlobal(current)
 		for _, spec := range GlobalFieldSpecs() {
 			if before[spec.Name] != incoming[spec.Name] {
 				changed = append(changed, StoredChange{Field: spec.Name, Value: incoming[spec.Name]})
 			}
 		}
-		s.recordAudit(ctx, actorID, audit.Event{
+		s.recordAudit(postCtx, actorID, audit.Event{
 			Action: audit.ActionBackupImport,
 			Scope:  audit.ScopeGlobal,
 			Target: "configuration",
 			Detail: importDetail(len(changed), snap),
 		})
+		s.notifyProfilesChanged(postCtx)
 
 		return nil
 	})
@@ -220,8 +257,8 @@ func (s *Service) ReplaceConfiguration(ctx context.Context, snap Snapshot, finge
 
 // importDetail is the audit detail of a configuration import: how many global
 // fields it changed, then what the snapshot holds in total (chats with
-// overrides, prompts, allowlist entries; not how many of those changed), never
-// its content.
+// overrides, prompts, allowlist entries, custom profiles; not how many of those
+// changed), never its content.
 func importDetail(globalChanged int, snap Snapshot) string {
 	chats := 0
 	for _, chat := range snap.Chats {
@@ -230,8 +267,8 @@ func importDetail(globalChanged int, snap Snapshot) string {
 		}
 	}
 
-	return fmt.Sprintf("global fields changed: %d; snapshot holds %d chats with overrides, %d prompts, %d allowlist entries",
-		globalChanged, chats, len(snap.Prompts), len(snap.Access.Allowlist))
+	return fmt.Sprintf("global fields changed: %d; snapshot holds %d chats with overrides, %d prompts, %d allowlist entries, %d custom profiles",
+		globalChanged, chats, len(snap.Prompts), len(snap.Access.Allowlist), len(snap.CustomProfiles))
 }
 
 // replacementOf converts a validated, normalized snapshot to the store form.
@@ -240,6 +277,10 @@ func replacementOf(snap Snapshot, global map[string]string) ConfigurationReplace
 		Global:       global,
 		AccessPolicy: snap.Access.Policy,
 		Allowlist:    append([]int64{}, snap.Access.Allowlist...),
+	}
+
+	for _, profile := range snap.CustomProfiles {
+		replacement.Profiles = append(replacement.Profiles, profile.customProfile())
 	}
 
 	for _, chat := range snap.Chats {

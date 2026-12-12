@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -140,7 +141,10 @@ func (s *Server) handleChatReview(w http.ResponseWriter, r *http.Request, chatID
 		return
 	}
 
-	if failures := validateChanges(sections, changes); len(failures) > 0 {
+	failures := validateChanges(sections, changes)
+	maps.Copy(failures, s.missingProfileFailures(r.Context(), changes))
+
+	if len(failures) > 0 {
 		overlaySubmitted(r, sections)
 		markErrors(sections, failures)
 		s.renderChatSettings(w, r, info, sections)

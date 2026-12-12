@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	_image "image/png"
+	"strings"
 	"testing"
 	"time"
 
@@ -357,5 +358,25 @@ func TestHumanMsAndTrimFloat(t *testing.T) {
 	}
 	if got := trimFloat(0.75); got != "0.75" {
 		t.Fatalf("trimFloat(0.75) = %q", got)
+	}
+}
+
+// A custom profile ID is opaque: the report names the profile instead, and an
+// unlabelled filter keeps showing its value.
+func TestScopeLineNamesTheProfileFilter(t *testing.T) {
+	t.Parallel()
+
+	input := Report{Filters: statistics.InteractionFilters{Profile: "custom:aaaaaaaa"}}
+	if got := scopeLine(input); !strings.Contains(got, "profile: custom:aaaaaaaa") {
+		t.Fatalf("unlabelled scope line = %q", got)
+	}
+
+	input.ProfileLabel = "Lively"
+	if got := scopeLine(input); !strings.Contains(got, "profile: Lively") || strings.Contains(got, "custom:") {
+		t.Fatalf("labelled scope line = %q", got)
+	}
+
+	if got := scopeLine(Report{ProfileLabel: "Lively"}); !strings.Contains(got, "profile: All") {
+		t.Fatalf("a label without a filter must not name a profile: %q", got)
 	}
 }

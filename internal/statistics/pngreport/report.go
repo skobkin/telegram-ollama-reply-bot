@@ -31,7 +31,8 @@ const (
 
 // ThresholdAnnotations carries the decision-profile thresholds the report
 // marks on the score charts. The admin UI resolves them from the CURRENT
-// preset values (interactivity.ProfileByID) for a single-profile view;
+// profile values (the interactivity catalog: built-in or custom) for a
+// single-profile view;
 // historical presets are not reconstructible and are not pretended to be.
 type ThresholdAnnotations struct {
 	ProfileID         string
@@ -48,6 +49,10 @@ type Report struct {
 	Scope       statistics.InteractionScope
 	Filters     statistics.InteractionFilters
 	Annotations *ThresholdAnnotations
+	// ProfileLabel is the display name of Filters.Profile, for the report
+	// text; empty shows the filter value (the ID) itself. Custom profile IDs
+	// are opaque, so the admin UI passes the name.
+	ProfileLabel string
 }
 
 // Render produces the PNG report. Annotations are marked on the score
@@ -89,7 +94,7 @@ func Render(input Report) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	top, err = renderBaseScore(painter, snapshot, input.Annotations, top)
+	top, err = renderBaseScore(painter, snapshot, input.Annotations, input.ProfileLabel, top)
 	if err != nil {
 		return nil, err
 	}
@@ -231,10 +236,19 @@ func scopeLine(input Report) string {
 	if input.Scope.ChatSpecified {
 		scope = fmt.Sprintf("chat %d", input.Scope.ChatID)
 	}
-	line := "Scope: " + scope + " · profile: " + filterValue(input.Filters.Profile) +
+	line := "Scope: " + scope + " · profile: " + filterValue(profileText(input)) +
 		" · model: " + filterValue(input.Filters.DecisionModel)
 
 	return line
+}
+
+// profileText is the profile filter as the report names it.
+func profileText(input Report) string {
+	if input.Filters.Profile != "" && input.ProfileLabel != "" {
+		return input.ProfileLabel
+	}
+
+	return input.Filters.Profile
 }
 
 // filterValue renders a filter value (empty = unfiltered).
@@ -359,12 +373,16 @@ func horizontalCountChart(p *charts.Painter, box charts.Box, title string, entri
 // renderBaseScore draws the base-score histogram with threshold markers for
 // a single-profile view; returns the new top offset. The ruler is its own
 // band BELOW the chart — overlaying it would hide the histogram's axis.
-func renderBaseScore(p *charts.Painter, snapshot statistics.InteractionSnapshot, annotations *ThresholdAnnotations, top int) (int, error) {
+func renderBaseScore(p *charts.Painter, snapshot statistics.InteractionSnapshot, annotations *ThresholdAnnotations, profileLabel string, top int) (int, error) {
 	box := charts.NewBox(24, top, reportWidth-24, top+300)
 
 	title := "Base score"
 	if annotations != nil {
-		title += " — profile " + annotations.ProfileID
+		name := annotations.ProfileID
+		if profileLabel != "" {
+			name = profileLabel
+		}
+		title += " — profile " + name
 	}
 	if err := histogramChart(p, box, title, snapshot.Decision.Totals.ScoreHistograms.Base); err != nil {
 		return box.Bottom, err

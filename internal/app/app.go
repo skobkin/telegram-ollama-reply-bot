@@ -385,6 +385,19 @@ func Run(ctx context.Context) (runErr error) {
 	}, llm.ValidatePromptTemplate)
 	adminService.OnGlobalSettingChanged(followLogLevel(ctx, adminService, logManager, logger))
 
+	// Named custom interaction profiles (#163): the catalog caches them for
+	// the decision engine and reloads after every profile write.
+	profileCatalog := interactivity.NewCatalog(persistentStore, logManager.Logger("interactivity"))
+	if err := profileCatalog.Reload(ctx); err != nil {
+		return fmt.Errorf("load custom interaction profiles: %w", err)
+	}
+	adminService.SetBuiltinProfileSource(interactivity.BuiltinProfileDefinition)
+	adminconfig.RegisterProfileCatalog(profileCatalog)
+	adminService.OnProfilesChanged(profileCatalog.Reload)
+	// A reload that failed twice leaves the engine on the old profiles; the
+	// error is a store failure and carries no profile content.
+	adminService.OnProfilesReloadFailed(errreport.Capture)
+
 	// The audit log is durable operator data kept for audit_retention_days;
 	// the pruner trims it at start and daily. It is joined before the store
 	// closes, and stops with the runtime context or when Run returns.
@@ -837,6 +850,8 @@ func Run(ctx context.Context) (runErr error) {
 		controllerOpts = append(controllerOpts, core.WithImageGenerationDiscovery(imageGenDiscovery))
 	}
 	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
+	// The profile picker lists the custom profiles and re-checks a pick against the catalog.
+	controllerOpts = append(controllerOpts, core.WithProfileCatalog(profileCatalog))
 	controllerOpts = append(controllerOpts, core.WithLiveStatus(liveStatus))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
@@ -858,6 +873,9 @@ func Run(ctx context.Context) (runErr error) {
 			AdminIDs:   cfg.Bot.AdminIDs,
 			Deployment: adminDeployment,
 			Stats:      statsCollector,
+			// Custom profiles get their statistics threshold markers and
+			// the web editor's pages.
+			Profiles: profileCatalog,
 			// Statistics resets and backup exports are audited from the web layer.
 			Audit: auditService,
 			// The audit log page reads the same service.
@@ -898,6 +916,9 @@ func Run(ctx context.Context) (runErr error) {
 	// only while the System One backend is configured; unconfigured keeps
 	// the feature entirely off.
 	var stopParticipation func()
+	// The lookup also serves the privacy mode check, so it is installed
+	// whether or not decisions are configured.
+	botService.SetProfileLookup(profileCatalog.Lookup)
 	if systemOneClient.Configured() {
 		stopParticipation = botService.SetProactiveDecisions(
 			systemOneDecisions,

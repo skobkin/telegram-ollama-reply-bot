@@ -13,6 +13,7 @@ import (
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/content/extractor"
 	"telegram-ollama-reply-bot/internal/execution"
+	"telegram-ollama-reply-bot/internal/interactivity"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
@@ -122,6 +123,9 @@ type Bot struct {
 	// participationNeedsModel keeps messages of a scope without a decision
 	// model out of the proactive pipeline altogether.
 	participationNeedsModel bool
+	// profileLookup resolves custom interaction profiles for the proactive
+	// decision engine; nil resolves the built-ins only.
+	profileLookup func(id adminconfig.InteractionProfile) (interactivity.Profile, bool)
 	// meMu guards me for the history recorders (reminder delivery), which run
 	// on their own goroutines and may read it while Run's privacy mode check
 	// updates it. App wiring sets the identity before Run, so Run and the

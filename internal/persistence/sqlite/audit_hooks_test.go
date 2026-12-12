@@ -12,6 +12,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/audit"
+	"telegram-ollama-reply-bot/internal/interactivity"
 )
 
 // eventRecorder collects the events the configuration service reports.
@@ -523,7 +524,7 @@ func TestReplaceConfigurationRecordsOneImportEventWithCounts(t *testing.T) {
 	if event.Action != audit.ActionBackupImport || event.Scope != audit.ScopeGlobal || event.ActorID != 7 {
 		t.Fatalf("import event = %+v", event)
 	}
-	wantDetail := fmt.Sprintf("global fields changed: 1; snapshot holds 2 chats with overrides, %d prompts, 3 allowlist entries", len(snap.Prompts))
+	wantDetail := fmt.Sprintf("global fields changed: 1; snapshot holds 2 chats with overrides, %d prompts, 3 allowlist entries, 0 custom profiles", len(snap.Prompts))
 	if event.Detail != wantDetail {
 		t.Fatalf("detail = %q, want %q", event.Detail, wantDetail)
 	}
@@ -588,6 +589,18 @@ func TestEveryConfigurationWriteIsAudited(t *testing.T) {
 	}
 	recorder.take()
 
+	svc.SetBuiltinProfileSource(interactivity.BuiltinProfileDefinition)
+	// newProfile creates the profile an update or delete acts on; its own
+	// event is not the one under test.
+	newProfile := func(name string) adminconfig.CustomProfile {
+		profile, err := svc.CreateProfile(ctx, adminconfig.ProfileTalkLow, name, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder.take()
+
+		return profile
+	}
 	writes := map[string]func() error{
 		"SetGlobalSetting":                     func() error { return svc.SetGlobalSetting(ctx, "language", "Latin", 1) },
 		"ClearGlobalSetting":                   func() error { return svc.ClearGlobalSetting(ctx, "chat_model", 1) },
@@ -609,6 +622,19 @@ func TestEveryConfigurationWriteIsAudited(t *testing.T) {
 		"RestoreBuiltinGlobalPrompt": func() error { return svc.RestoreBuiltinGlobalPrompt(ctx, adminconfig.PromptFeatureChat, 1) },
 		"SetAccessPolicy":            func() error { return svc.SetAccessPolicy(ctx, adminconfig.AccessPolicyAllowlist, 1) },
 		"SetAllowlist":               func() error { return svc.SetAllowlist(ctx, 12, false, 1) },
+		"CreateProfile": func() error {
+			_, err := svc.CreateProfile(ctx, adminconfig.ProfileTalkLow, "Audited create", 1)
+
+			return err
+		},
+		"UpdateProfile": func() error {
+			edit := newProfile("Audited update")
+			edit.ReplyThreshold = 0.9
+			_, err := svc.UpdateProfile(ctx, edit, edit.Revision, 1)
+
+			return err
+		},
+		"DeleteProfile": func() error { return svc.DeleteProfile(ctx, newProfile("Audited delete").ID, 1) },
 	}
 
 	names := make([]string, 0, len(writes))

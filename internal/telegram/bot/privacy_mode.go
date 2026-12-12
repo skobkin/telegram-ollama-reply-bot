@@ -56,7 +56,7 @@ func (b *Bot) PrivacyModeBlocksParticipation(ctx context.Context) bool {
 	}
 
 	configured, err := b.admin.AnyGroupConfig(ctx, func(resolved adminconfig.ResolvedChatConfig) bool {
-		return resolved.InteractionProfile != adminconfig.ProfileNonInteractive && b.participationEnabled(resolved)
+		return b.profileParticipates(resolved.InteractionProfile) && b.participationEnabled(resolved)
 	})
 	if err != nil {
 		b.loggerFromContext(ctx).Warn("cannot check whether privacy mode blocks participation", "error", err)
@@ -65,6 +65,16 @@ func (b *Bot) PrivacyModeBlocksParticipation(ctx context.Context) bool {
 	}
 
 	return configured
+}
+
+// profileParticipates reports whether the profile can act proactively. A
+// custom profile with both actions off is as inert as the built-in
+// non-interactive one, and an unknown ID decides Ignore in the engine, so
+// neither needs the bot to see ordinary group messages.
+func (b *Bot) profileParticipates(id adminconfig.InteractionProfile) bool {
+	profile, ok := b.resolveProfile(id)
+
+	return ok && profile.Enabled
 }
 
 func (b *Bot) warnAboutPrivacyMode(ctx context.Context) {

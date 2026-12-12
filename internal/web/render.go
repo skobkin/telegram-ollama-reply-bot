@@ -47,13 +47,18 @@ func (s *Server) navItems() []NavItem {
 		chats = append(chats, NavItem{Key: "chats-schedule", Label: "Schedule", Href: "/schedule"})
 	}
 
+	settings := []NavItem{
+		{Key: "global-settings", Label: "Global settings", Href: "/global/settings"},
+		{Key: "global-prompts", Label: "Prompts", Href: "/global/prompts"},
+	}
+	if s.deps.Profiles != nil {
+		settings = append(settings, NavItem{Key: "global-profiles", Label: "Profiles", Href: profilesPath})
+	}
+	settings = append(settings, NavItem{Key: "global-backup", Label: "Backup", Href: "/global/backup"})
+
 	items := []NavItem{
 		{Key: "status", Label: "Status", Href: "/status"},
-		{Key: "settings", Label: "Settings", Children: []NavItem{
-			{Key: "global-settings", Label: "Global settings", Href: "/global/settings"},
-			{Key: "global-prompts", Label: "Prompts", Href: "/global/prompts"},
-			{Key: "global-backup", Label: "Backup", Href: "/global/backup"},
-		}},
+		{Key: "settings", Label: "Settings", Children: settings},
 		{Key: "chats", Label: "Chats", Children: chats},
 		{Key: "access", Label: "Access", Href: "/access"},
 		{Key: "statistics", Label: "Statistics", Href: "/statistics"},

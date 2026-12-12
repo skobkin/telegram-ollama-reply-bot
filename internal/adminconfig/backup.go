@@ -37,9 +37,52 @@ type Snapshot struct {
 	Chats   []SnapshotChat    `json:"chats"`
 	Prompts []SnapshotPrompt  `json:"prompts"`
 	Access  SnapshotAccess    `json:"access"`
-	// CustomProfiles is reserved and must stay empty until custom
-	// interaction profiles exist.
-	CustomProfiles []json.RawMessage `json:"custom_profiles"`
+	// CustomProfiles holds every named custom interaction profile (#163). A
+	// file made before they existed carries an empty list, which imports as
+	// "no custom profiles".
+	CustomProfiles []SnapshotProfile `json:"custom_profiles"`
+}
+
+// SnapshotProfile is one custom interaction profile of a backup: its ID, name
+// and coefficients. The revision and the author are bookkeeping of one
+// database and stay out of the file (updated_by names an admin); an import
+// stamps them.
+type SnapshotProfile struct {
+	ID                     InteractionProfile `json:"id"`
+	Name                   string             `json:"name"`
+	AllowReact             bool               `json:"allow_react"`
+	AllowReply             bool               `json:"allow_reply"`
+	ReactionThreshold      float64            `json:"reaction_threshold"`
+	ReplyThreshold         float64            `json:"reply_threshold"`
+	RelevanceWeight        float64            `json:"relevance_weight"`
+	ContributionWeight     float64            `json:"contribution_weight"`
+	IntrusionPenalty       float64            `json:"intrusion_penalty"`
+	ReactionSuitabilityMin float64            `json:"reaction_suitability_min"`
+	ReplySuitabilityMin    float64            `json:"reply_suitability_min"`
+	MaxIntrusion           float64            `json:"max_intrusion"`
+}
+
+// snapshotProfileOf drops the bookkeeping fields of a stored profile.
+func snapshotProfileOf(p CustomProfile) SnapshotProfile {
+	return SnapshotProfile{
+		ID: p.ID, Name: p.Name, AllowReact: p.AllowReact, AllowReply: p.AllowReply,
+		ReactionThreshold: p.ReactionThreshold, ReplyThreshold: p.ReplyThreshold,
+		RelevanceWeight: p.RelevanceWeight, ContributionWeight: p.ContributionWeight,
+		IntrusionPenalty: p.IntrusionPenalty, ReactionSuitabilityMin: p.ReactionSuitabilityMin,
+		ReplySuitabilityMin: p.ReplySuitabilityMin, MaxIntrusion: p.MaxIntrusion,
+	}
+}
+
+// customProfile is the stored form; the revision and timestamps are the
+// store's to set.
+func (p SnapshotProfile) customProfile() CustomProfile {
+	return CustomProfile{
+		ID: p.ID, Name: p.Name, AllowReact: p.AllowReact, AllowReply: p.AllowReply,
+		ReactionThreshold: p.ReactionThreshold, ReplyThreshold: p.ReplyThreshold,
+		RelevanceWeight: p.RelevanceWeight, ContributionWeight: p.ContributionWeight,
+		IntrusionPenalty: p.IntrusionPenalty, ReactionSuitabilityMin: p.ReactionSuitabilityMin,
+		ReplySuitabilityMin: p.ReplySuitabilityMin, MaxIntrusion: p.MaxIntrusion,
+	}
 }
 
 // SnapshotChat holds the overrides of one chat: only the fields the chat
@@ -115,6 +158,11 @@ type ConfigurationReplacement struct {
 	Prompts      []PromptTemplate
 	AccessPolicy AccessPolicy
 	Allowlist    []int64
+	// Profiles is every custom interaction profile after the replace: the
+	// store writes it before anything that refers to a profile, and a profile
+	// not listed is removed. The revision, timestamps and author of each row
+	// are the store's to set.
+	Profiles []CustomProfile
 }
 
 // EncodeSnapshot encodes a snapshot as the payload JSON, for the backup file.
@@ -174,7 +222,7 @@ func withEmptyLists(snap Snapshot) Snapshot {
 		snap.Access.Allowlist = []int64{}
 	}
 	if snap.CustomProfiles == nil {
-		snap.CustomProfiles = []json.RawMessage{}
+		snap.CustomProfiles = []SnapshotProfile{}
 	}
 
 	return snap
@@ -193,7 +241,7 @@ func normalizeSnapshot(snap Snapshot) Snapshot {
 		Chats:          make([]SnapshotChat, 0, len(snap.Chats)),
 		Prompts:        append([]SnapshotPrompt{}, snap.Prompts...),
 		Access:         SnapshotAccess{Policy: snap.Access.Policy, Allowlist: append([]int64{}, snap.Access.Allowlist...)},
-		CustomProfiles: append([]json.RawMessage{}, snap.CustomProfiles...),
+		CustomProfiles: append([]SnapshotProfile{}, snap.CustomProfiles...),
 	}
 
 	chatSpecs := chatSpecsByName()
@@ -214,6 +262,7 @@ func normalizeSnapshot(snap Snapshot) Snapshot {
 		return a.Feature < b.Feature
 	})
 	sort.Slice(out.Access.Allowlist, func(i, j int) bool { return out.Access.Allowlist[i] < out.Access.Allowlist[j] })
+	sort.SliceStable(out.CustomProfiles, func(i, j int) bool { return out.CustomProfiles[i].ID < out.CustomProfiles[j].ID })
 
 	return out
 }

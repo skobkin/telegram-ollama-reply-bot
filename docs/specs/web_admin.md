@@ -98,6 +98,11 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/global/prompts/{feature}` | Editor with the diff against the built-in text (instructions: against no instructions). |
 | POST | `/global/prompts/{feature}` | Saves one prompt (section 8). |
 | POST | `/global/prompts/{feature}/reset` | Restores the built-in template, or clears the decision instructions. |
+| GET | `/global/profiles` | Interaction profiles: built-in and named custom ones, with actions, thresholds, where each is used, and a copy form per row. Present only when the profile catalog is wired. |
+| POST | `/global/profiles` | Creates a custom profile as a copy (`copy_from`, `name`); a refused name is re-rendered with 422. |
+| GET | `/global/profiles/{id}` | Editor of a custom profile (numbers, band bar), or the read-only view of a built-in one. |
+| POST | `/global/profiles/{id}` | Saves a custom profile with its `revision`: 422 keeps the input, a stale revision gives 409 with the current values; built-in IDs answer 405. |
+| GET, POST | `/global/profiles/{id}/delete` | Confirmation (`confirm=1`); a profile that the global default or a chat uses is refused with 409 and the list of where. |
 | GET | `/global/backup` | Backup page: the export form and the import form (section 8, "Backup"). |
 | POST | `/global/backup/export` | Validates the passphrase rules and answers with the backup file as a download; a refused form is re-rendered with 422. |
 | POST | `/global/backup/import` | Multipart upload. Decodes and validates the file, keeps it as the session's pending import and shows the review; refusals are 422 (413 for an oversize file) and change nothing. |
@@ -402,6 +407,29 @@ paused.
   global instructions, as the Telegram menu does. Saves and resets log one Info line each (the feature and the chat ID,
   0 for global), never the prompt text.
 
+### Profiles
+
+`/global/profiles`, under Settings between Prompts and Backup, manages the **named custom interaction profiles**
+(`custom_interaction_profiles.md`). The page and its routes exist only while the profile catalog is wired.
+
+- The list shows the built-in profiles (read-only) and the custom ones by name: actions, thresholds, and where each is
+  used (the global default and/or chats), with a copy form per row. A custom profile is created only as a **copy** of a
+  built-in or custom profile under a new name (1 to 40 characters, unique among custom profiles ignoring case, not a
+  built-in's name or ID); a refused name re-renders the list with 422.
+- The editor of a custom profile has the name, the two action checkboxes, and one number input per coefficient (the
+  contribution weight is shown as 1 minus the relevance weight), above a band bar of the Ignore, React and Reply score
+  regions. Without JavaScript the numbers are the whole interface; the script adds draggable threshold handles that write
+  into the inputs. Nothing is sent before Save. A built-in profile opens a read-only view with a copy form.
+- Save carries the `revision` it was rendered from. A stale revision (also when the input had other errors) gives 409 and
+  the current values; invalid numbers or a name clash give 422 with the typed input kept; a save that changes nothing
+  says "Nothing changed." and records nothing. Built-in IDs answer 405 on every write.
+- Delete is a confirmation page (`confirm=1`). A profile that the global default or a chat override uses is refused with
+  409 and the list of where, so it cannot be left dangling; unassign it first (the settings pages and the Telegram menu
+  both offer custom profiles).
+- Writes are audited (`profile.create`, `profile.update`, `profile.delete`; `admin_audit_log.md`) and log one Info line
+  with the profile ID, never its content. The settings forms list custom profiles after the built-ins, and a review of a
+  global default that enables participation (an inert custom profile does not) says how many chats inherit it.
+
 ### Backup
 
 One file holds the configuration, so it can be restored after a lost database or copied to another bot. The page is
@@ -411,8 +439,8 @@ XChaCha20-Poly1305 under an Argon2id key). The payload is the JSON of `adminconf
 schema 1).
 
 **What a backup holds:** every global setting, every chat's overrides (the decision instructions are settings, so they
-travel with them), the stored prompt templates (global and per chat), the access policy and the allowlist, and a
-reserved empty list for custom interaction profiles. `updated_by` and `updated_at` are not exported (they name
+travel with them), the stored prompt templates (global and per chat), the access policy and the allowlist, and
+every custom interaction profile (ID, name, actions and coefficients; no revision). `updated_by` and `updated_at` are not exported (they name
 administrators); an import stamps what it writes with the importing admin and the time.
 
 **What it does not hold:** chat history, statistics, the sticker catalog, reminders and tasks, the audit log, sign-in
@@ -431,20 +459,22 @@ build's version.
 
 **Import is a full replace.** Restoring a backup makes the configuration exactly what the file describes: a global
 setting the file does not mention returns to its default (the value of a fresh installation, never a migration seed),
-chats, prompts and allowlist entries that are not in the file are removed, and the chat catalog is left alone (a chat
+chats, prompts, allowlist entries and custom profiles that are not in the file are removed, and the chat catalog is left alone (a chat
 unknown to the catalog shows as `chat <id>`). It happens in these steps, and nothing is written before the last:
 
 1. `POST /global/backup/import` reads the upload (at most 960 KiB, the listener's body limit being 1 MiB with the
    multipart overhead; the upload's temporary files are removed when the request ends), decodes it with the passphrase,
    decodes the payload strictly (unknown fields and a newer schema are refused) and validates every value with the same
-   rules as the settings pages. A refusal lists every problem (up to 200) and changes nothing. A wrong passphrase and a
+   rules as the settings pages and the profile editor. Every custom profile the global default or a chat override of
+   the file refers to must be in the file, or the file is refused. A refusal lists every problem (up to 200) and changes nothing. A wrong passphrase and a
    damaged file get one message, "The passphrase is wrong or the file is damaged." (the codec cannot tell them apart). A
    passphrase typed for a file that is not encrypted is refused with "This file is not encrypted. Clear the passphrase
    to import it.", so a believed-protected file is not silently accepted.
 2. The review page shows whether the file was encrypted (a warning when not), when it was exported and by which
    version, the settings old to new with the display formatting of the settings pages, chat override changes, the
    prompts added, changed and removed (a removed prompt reads "removed — falls back to the built-in prompt", or to the
-   global prompt for a chat's), the access policy and allowlist changes, the chats that lose every override, the
+   global prompt for a chat's), the custom profiles added, changed and removed (one line each with every coefficient; the
+   settings that use a profile of the file show its name), the access policy and allowlist changes, the chats that lose every override, the
    options the file selects that this deployment cannot use (imported as they are, marked on the settings pages), a
    link to export the current state first, and what a backup does not hold.
 3. The review is kept as the session's **pending import**: at most one per session (a new upload replaces it), only the
@@ -455,7 +485,9 @@ unknown to the catalog shows as `chat <id>`). It happens in these steps, and not
    or a spent one is a 404 and changes nothing. Under the settings write lock the service recomputes the fingerprint; if
    the configuration changed since the review, nothing is written and the answer is 409 with a fresh review of the same
    snapshot against what is stored now (the old token is spent and the fresh review carries a new one, so a repeated submit of the old confirmation is refused). Otherwise one transaction
-   replaces the configuration, the settings hooks fire for the global fields that changed, and the admin is redirected
+   replaces the configuration (the custom profiles first, so the settings that refer to them find them; the decision
+   engine's profile catalog reloads under the lock before any hook), the settings hooks fire for the global fields that
+   changed, and the admin is redirected
    to `/global/settings` with the message "Configuration restored from backup.".
 
 **Passphrase handling.** The passphrase is user input for one request: it is never logged, stored, put in an error
@@ -602,6 +634,13 @@ Notes:
   acknowledges the reset generation with the persister like the interaction and tools resets.
 - The tool dataset has no profile or decision-model dimension, so the tools views have a chat select only. Model
   attribution is not kept per chat, so the by-model view says it is unavailable under a chat selection.
+- Custom interaction profiles (#163) are keyed by their ID like the built-ins, under one profile cap of 8
+  (`statistics.MaxTrackedProfiles`; the built-ins share it, further profiles fold into the disclosed overflow bucket;
+  a slot is held until the interaction statistics are reset, a deleted profile's included). The scope bar, the Compare rows and the Scores titles label them from the catalog by name, after the built-ins;
+  a custom profile that was deleted but still has counts reads "Deleted profile (<8 hex>)" (the hex part of its ID, so
+  several deleted profiles stay apart) and stays selectable. The query parser accepts any ID of the custom shape without
+  checking that the profile exists, on purpose: statistics outlive profiles. The Scores markers come from the catalog
+  and are the profile's current thresholds; with no catalog entry there are none.
 - The JSON exports are the downloads the Telegram menu offers, from the same exporters, and carry the same data. That
   data can include chat IDs, among them those of private chats (which are user IDs); they are administrator-only
   downloads. The pages themselves never print or link a private chat ID, and the query parser ignores a positive chat ID.

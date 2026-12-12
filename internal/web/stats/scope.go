@@ -23,6 +23,17 @@ type Query struct {
 // maxModelIDBytes mirrors the collector's bound on a model identifier.
 const maxModelIDBytes = 128
 
+// IsKnownProfileID reports whether a URL's profile value can name an
+// interaction profile: a built-in one or one of the custom shape. A custom ID
+// need not exist any more: statistics outlive a deleted profile and still read
+// as "Deleted profile". The collector only matches the string, so an ID that
+// never existed selects nothing.
+func IsKnownProfileID(profile string) bool {
+	id := adminconfig.InteractionProfile(profile)
+
+	return adminconfig.IsValidInteractionProfile(id) || adminconfig.IsCustomProfileID(id)
+}
+
 // ParseQuery reads the selection from URL parameters. Unknown profiles,
 // oversized or malformed values are ignored (the page falls back to All),
 // so a hand-edited URL cannot reach the collector with garbage.
@@ -37,7 +48,7 @@ func ParseQuery(v url.Values) Query {
 		}
 	}
 
-	if p := v.Get("profile"); p != "" && adminconfig.IsValidInteractionProfile(adminconfig.InteractionProfile(p)) {
+	if p := v.Get("profile"); p != "" && IsKnownProfileID(p) {
 		q.Profile = p
 	}
 
@@ -176,12 +187,7 @@ func NewScopeBar(global, snap statistics.InteractionSnapshot, q Query, action st
 		})
 	}
 
-	bar.Profiles = []Choice{{Value: "", Label: "All profiles", Selected: q.Profile == ""}}
-	for _, p := range adminconfig.InteractionProfiles() {
-		bar.Profiles = append(bar.Profiles, Choice{
-			Value: string(p), Label: adminconfig.InteractionProfileLabel(p), Selected: q.Profile == string(p),
-		})
-	}
+	bar.Profiles = profileChoices(global, q)
 
 	bar.Models = []Choice{{Value: "", Label: "All decision models", Selected: q.Model == ""}}
 
@@ -200,6 +206,67 @@ func NewScopeBar(global, snap statistics.InteractionSnapshot, q Query, action st
 	return bar
 }
 
+// profileChoices lists "All profiles", the built-in profiles, the custom
+// profiles by name, then the custom profiles the dataset still holds
+// statistics for although they were deleted (labelled "Deleted profile"), and
+// the selected profile when it is none of those.
+func profileChoices(global statistics.InteractionSnapshot, q Query) []Choice {
+	choices := []Choice{{Value: "", Label: "All profiles", Selected: q.Profile == ""}}
+	listed := map[string]bool{}
+
+	for _, option := range adminconfig.ProfileEnumOptions() {
+		listed[option.Value] = true
+		choices = append(choices, Choice{Value: option.Value, Label: option.Label, Selected: q.Profile == option.Value})
+	}
+
+	extra := observedCustomProfiles(global)
+	if q.Profile != "" && adminconfig.IsCustomProfileID(adminconfig.InteractionProfile(q.Profile)) && !slices.Contains(extra, q.Profile) {
+		extra = append(extra, q.Profile)
+		slices.Sort(extra)
+	}
+
+	for _, id := range extra {
+		if listed[id] {
+			continue
+		}
+
+		choices = append(choices, Choice{
+			Value: id, Label: profileLabel(id), Selected: q.Profile == id,
+		})
+	}
+
+	return choices
+}
+
+// observedCustomProfiles lists the tracked custom profile IDs of a snapshot.
+// The overflow bucket has no ID.
+func observedCustomProfiles(snap statistics.InteractionSnapshot) []string {
+	seen := map[string]struct{}{}
+
+	add := func(profile string, overflow bool) {
+		if !overflow && adminconfig.IsCustomProfileID(adminconfig.InteractionProfile(profile)) {
+			seen[profile] = struct{}{}
+		}
+	}
+
+	for _, b := range snap.Decision.Buckets {
+		add(b.Profile, b.ProfileOverflow)
+	}
+
+	for _, b := range snap.Execution.Buckets {
+		add(b.Profile, b.ProfileOverflow)
+	}
+
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
 func selectionLabel(q Query) string {
 	parts := []string{"All chats"}
 	if q.ChatSet {
@@ -207,7 +274,7 @@ func selectionLabel(q Query) string {
 	}
 
 	if q.Profile != "" {
-		parts = append(parts, "profile "+adminconfig.InteractionProfileLabel(adminconfig.InteractionProfile(q.Profile)))
+		parts = append(parts, "profile "+profileLabel(q.Profile))
 	}
 
 	if q.Model != "" {

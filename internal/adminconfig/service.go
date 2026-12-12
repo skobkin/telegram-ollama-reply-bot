@@ -32,6 +32,15 @@ type Service struct {
 	recognizerAvailable func(name string) bool
 	// globalChanged is notified after a global setting is stored.
 	globalChanged func(ctx context.Context, field, value string, actorID int64)
+	// builtinProfiles supplies the coefficients of the built-in profiles a new
+	// custom profile can be copied from; nil refuses copying a built-in.
+	builtinProfiles BuiltinProfileSource
+	// profilesChanged is notified after each stored change of the custom
+	// profile catalog.
+	profilesChanged func(ctx context.Context) error
+	// profilesReloadFailed receives the error of a catalog reload that failed
+	// after a retry.
+	profilesReloadFailed func(err error)
 	// auditor receives one event per stored configuration change; nil means
 	// no auditing.
 	auditor audit.Recorder

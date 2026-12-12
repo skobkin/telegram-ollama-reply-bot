@@ -20,7 +20,7 @@ func (s *Server) registerStatsRoutes() {
 		}))
 	s.handle("GET "+statsPath+"/scores", s.interactionView(statsPath+"/scores",
 		func(snap statistics.InteractionSnapshot, q stats.Query, _ *http.Request) (stats.Page, map[string]string) {
-			return stats.Scores(snap, q, stats.BuiltinThresholds), nil
+			return stats.Scores(snap, q, stats.ThresholdsFrom(s.profileLookup())), nil
 		}))
 	s.handle("GET "+statsPath+"/latency", s.interactionView(statsPath+"/latency",
 		func(snap statistics.InteractionSnapshot, q stats.Query, _ *http.Request) (stats.Page, map[string]string) {
@@ -278,4 +278,14 @@ func persistenceReason(state statistics.PersistState) string {
 	default:
 		return string(state)
 	}
+}
+
+// profileLookup is the catalog's Lookup for the statistics markers; nil
+// (built-ins only) without a catalog.
+func (s *Server) profileLookup() stats.ProfileLookup {
+	if s.deps.Profiles == nil {
+		return nil
+	}
+
+	return s.deps.Profiles.Lookup
 }

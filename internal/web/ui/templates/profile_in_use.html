@@ -1,0 +1,14 @@
+{{define "title"}}Profile in use{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="{{.EditHref}}">&larr; {{.Name}}</a></p>
+<h1>The profile is in use</h1>
+<section class="card">
+  <p class="flash flash-error" role="alert">The profile {{.Name}} cannot be deleted while settings use it. Choose another profile there first.</p>
+  <ul>
+    {{if .Global}}<li>The <a href="{{.SettingsAt}}">global default</a> interaction profile</li>{{end}}
+    {{range .Chats}}<li>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}

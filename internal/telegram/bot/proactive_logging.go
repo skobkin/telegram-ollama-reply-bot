@@ -20,6 +20,7 @@ func logProactiveDecision(
 	ctx context.Context,
 	logger *slog.Logger,
 	resolved adminconfig.ResolvedChatConfig,
+	profile interactivity.Profile,
 	decision interactivity.ActionDecision,
 	duration time.Duration,
 ) {
@@ -32,7 +33,7 @@ func logProactiveDecision(
 		slog.String("duration", duration.Round(time.Millisecond).String()),
 	}
 
-	if scores := decisionScoresOf(profileOf(resolved.InteractionProfile), decision); scores != nil {
+	if scores := decisionScoresOf(profile, decision); scores != nil {
 		level = slog.LevelInfo
 		rounded := func(key string, value float64) slog.Attr {
 			return slog.Float64(key, math.Round(value*1000)/1000)

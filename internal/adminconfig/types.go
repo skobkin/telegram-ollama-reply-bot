@@ -87,6 +87,10 @@ func InteractionProfileLabel(profile InteractionProfile) string {
 	case ProfileTalkHigh:
 		return "Talk (high)"
 	default:
+		if IsCustomProfileID(profile) {
+			return customProfileLabel(profile)
+		}
+
 		return string(profile)
 	}
 }
@@ -511,4 +515,30 @@ type Store interface {
 	// transaction: all-or-nothing, any failure leaves everything as it was.
 	// It never touches the chat catalog or any non-configuration data.
 	ReplaceConfiguration(ctx context.Context, replacement ConfigurationReplacement, actorID int64) error
+}
+
+// ProfileStore is the persistence of the custom interaction profile catalog
+// (#163). The SQLite store implements it next to Store; the service reaches it
+// through the Store it was built with.
+type ProfileStore interface {
+	// ListCustomProfiles returns every custom interaction profile, ordered by
+	// name (case-insensitively).
+	ListCustomProfiles(ctx context.Context) ([]CustomProfile, error)
+	// GetCustomProfile returns one custom profile; found is false for an
+	// unknown ID.
+	GetCustomProfile(ctx context.Context, id InteractionProfile) (CustomProfile, bool, error)
+	// InsertCustomProfile stores a new profile at revision 1 and returns
+	// ErrProfileNameTaken when another profile has the name.
+	InsertCustomProfile(ctx context.Context, profile CustomProfile) error
+	// UpdateCustomProfile replaces the editable content of a profile and
+	// increments its revision, provided the stored revision still equals
+	// expectedRevision: ErrProfileStale otherwise, ErrProfileNotFound for an
+	// unknown ID, ErrProfileNameTaken when another profile has the name.
+	UpdateCustomProfile(ctx context.Context, profile CustomProfile, expectedRevision int64) error
+	// DeleteCustomProfile removes a profile; ErrProfileNotFound for an unknown
+	// ID. It does not check references: the service does, under its lock.
+	DeleteCustomProfile(ctx context.Context, id InteractionProfile) error
+	// ProfileReferences reports whether the global default profile and which
+	// chat overrides are the profile.
+	ProfileReferences(ctx context.Context, id InteractionProfile) (global bool, chatIDs []int64, err error)
 }

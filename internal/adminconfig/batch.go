@@ -152,6 +152,9 @@ func (s *Service) applyLocked(ctx context.Context, chatID int64, changes []Setti
 	if len(applied) == 0 {
 		return nil, nil
 	}
+	if err := s.checkAppliedProfiles(ctx, applied); err != nil {
+		return nil, err
+	}
 
 	if err := s.store.ApplySettingChanges(ctx, chatID, applied, actorID); err != nil {
 		return nil, err

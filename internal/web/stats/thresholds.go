@@ -24,10 +24,31 @@ type Thresholds struct {
 // reports false for an unknown or disabled profile, which gets no markers.
 type ThresholdFunc func(profile string) (Thresholds, bool)
 
+// ProfileLookup resolves a built-in or custom profile (the interactivity
+// catalog's Lookup).
+type ProfileLookup func(adminconfig.InteractionProfile) (interactivity.Profile, bool)
+
 // BuiltinThresholds reads the thresholds of the built-in profiles from the
 // interactivity engine, so the markers can never drift from the policy.
 func BuiltinThresholds(profile string) (Thresholds, bool) {
-	p, ok := interactivity.ProfileByID(adminconfig.InteractionProfile(profile))
+	return ThresholdsFrom(nil)(profile)
+}
+
+// ThresholdsFrom reads thresholds through lookup, so custom profiles get
+// their markers too and a deleted one gets none. A nil lookup serves the
+// built-ins only.
+func ThresholdsFrom(lookup ProfileLookup) ThresholdFunc {
+	if lookup == nil {
+		lookup = interactivity.ProfileByID
+	}
+
+	return func(profile string) (Thresholds, bool) {
+		return thresholdsOf(lookup, profile)
+	}
+}
+
+func thresholdsOf(lookup ProfileLookup, profile string) (Thresholds, bool) {
+	p, ok := lookup(adminconfig.InteractionProfile(profile))
 	if !ok || !p.Enabled {
 		return Thresholds{}, false
 	}

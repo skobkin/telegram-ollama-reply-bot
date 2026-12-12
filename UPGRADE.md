@@ -2,6 +2,30 @@
 
 ## 0.36.0 — changes since 0.35.0
 
+### Named custom interaction profiles (#163)
+
+The database is migrated automatically (schema v23). No configuration change is needed.
+
+- **New**: besides the five built-in interaction profiles you can keep any number of **named custom profiles** (a
+  copy of a built-in or custom profile, with its own thresholds, weights and action switches). With `WEB__ENABLED=true`
+  they are created, edited and deleted under `Settings ▸ Profiles` in the web admin, and assigned as the global default
+  or per chat in the web settings and in the Telegram admin menu's interaction profile editor (which lists them by
+  name after the built-ins; the coefficients are only editable in the web admin). A profile that the global default or a
+  chat uses cannot be deleted; a profile with both actions off never acts on its own. The statistics pages label
+  custom profiles by name ("Deleted profile (…)" for one removed since). Profile changes are in the audit log
+  (`profile.create`, `profile.update`, `profile.delete`).
+- **Backup** (see the settings backup entry below): the backup file includes the custom profiles, and an import
+  replaces them with the file's. A file made before profiles existed has an empty list and still imports, leaving you
+  without custom profiles (the file is the whole configuration). A file whose settings use a custom profile must contain
+  that profile or it is refused.
+- **Statistics**: the interaction statistics still track up to 8 profiles individually, and the five built-ins and
+  the custom profiles share those slots. The counts of any further profile go to the overflow bucket. A slot is held
+  until the interaction statistics are reset, a deleted profile's included; a reset frees them.
+- **Downgrade**: schema v23 adds the `interaction_profiles` table, which an older version ignores. An older version does
+  not know `custom:` profile IDs, so a chat (or the global default) that still uses one is treated as having an unknown
+  profile and stays silent until you pick a built-in profile again (before downgrading, set those chats to a built-in
+  profile).
+
 ### Administrative audit log (#117)
 
 The database is migrated automatically (schema v22). No configuration change is needed.

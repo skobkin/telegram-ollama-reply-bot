@@ -1,0 +1,39 @@
+{{define "title"}}Interaction profiles{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Interaction profiles</h1>
+{{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
+<section class="card">
+  <p>A profile decides when the bot reacts to or answers a message it was not addressed in. The built-in profiles cannot be changed: copy one under a new name to make a profile of your own, then adjust it.</p>
+  <div class="scroll-x">
+  <table class="table profile-table">
+    <thead><tr>
+      <th scope="col">Name</th><th scope="col">Kind</th><th scope="col">React</th><th scope="col">Reply</th>
+      <th scope="col" class="num">Thresholds (react / reply)</th><th scope="col">Used by</th><th scope="col">Copy</th>
+    </tr></thead>
+    <tbody>
+      {{range $i, $row := .Rows}}
+      <tr>
+        <th scope="row"><a href="{{$row.Href}}">{{$row.Name}}</a></th>
+        <td>{{if $row.Custom}}Custom{{else}}Built-in{{end}}</td>
+        <td><span class="pill {{if $row.React}}pill--ok{{else}}pill--off{{end}}">{{if $row.React}}on{{else}}off{{end}}</span></td>
+        <td><span class="pill {{if $row.Reply}}pill--ok{{else}}pill--off{{end}}">{{if $row.Reply}}on{{else}}off{{end}}</span></td>
+        <td class="num">{{$row.Thresholds}}</td>
+        <td>{{$row.Used}}</td>
+        <td>
+          <form method="post" action="/global/profiles" class="inline-form">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="copy_from" value="{{$row.ID}}">
+            <label for="copy-name-{{$i}}" class="visually-hidden">Name of the copy of {{$row.Name}}</label>
+            <input type="text" id="copy-name-{{$i}}" name="name" maxlength="80" placeholder="New name" required autocomplete="off"{{if eq $.Data.CopyFrom $row.ID}} value="{{$.Data.CopyName}}"{{end}}>
+            <button type="submit">Copy</button>
+          </form>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+{{end}}

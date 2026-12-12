@@ -40,6 +40,16 @@ type backupPromptRow struct {
 	Fallback string
 }
 
+// backupProfileRow is one custom interaction profile that the import adds,
+// changes or removes. Old and New are one-line summaries of the settings
+// (empty on the side that has no such profile).
+type backupProfileRow struct {
+	Name   string
+	Change string
+	Old    string
+	New    string
+}
+
 // backupReviewData is the data of backup_review.html.
 type backupReviewData struct {
 	// Token confirms this import; Encrypted and Stale describe the file and
@@ -60,6 +70,9 @@ type backupReviewData struct {
 	Global  []backupSettingRow
 	Chats   []backupChatBlock
 	Prompts []backupPromptRow
+	// Profiles are the custom interaction profiles the import adds, changes
+	// and removes.
+	Profiles []backupProfileRow
 	// Policy is "old → new" when the access policy changes.
 	PolicyOld, PolicyNew string
 	AllowlistAdded       []string
@@ -104,10 +117,12 @@ func newBackupReview(incoming, current adminconfig.Snapshot, changes []adminconf
 
 	var chatOrder []int64
 
+	oldNames, newNames := profileNames(current), profileNames(incoming)
+
 	for _, change := range changes {
 		switch change.Section {
 		case adminconfig.SectionGlobal:
-			view.Global = append(view.Global, globalReviewRow(globalSpecs[change.Name], change))
+			view.Global = append(view.Global, globalReviewRow(globalSpecs[change.Name], change, oldNames, newNames))
 		case adminconfig.SectionChat:
 			block, ok := chatBlocks[change.ChatID]
 			if !ok {
@@ -115,9 +130,11 @@ func newBackupReview(incoming, current adminconfig.Snapshot, changes []adminconf
 				chatBlocks[change.ChatID], chatOrder = block, append(chatOrder, change.ChatID)
 			}
 
-			block.Rows = append(block.Rows, chatReviewRow(chatSpecs[change.Name], change))
+			block.Rows = append(block.Rows, chatReviewRow(chatSpecs[change.Name], change, oldNames, newNames))
 		case adminconfig.SectionPrompt:
 			view.Prompts = append(view.Prompts, promptReviewRow(change, names))
+		case adminconfig.SectionProfile:
+			view.Profiles = append(view.Profiles, profileReviewRow(change))
 		case adminconfig.SectionPolicy:
 			view.PolicyOld, view.PolicyNew = change.Before, change.After
 		case adminconfig.SectionAllowlist:
@@ -139,11 +156,46 @@ func newBackupReview(incoming, current adminconfig.Snapshot, changes []adminconf
 	return view
 }
 
-func globalReviewRow(spec adminconfig.FieldSpec, change adminconfig.SnapshotChange) backupSettingRow {
+// profileNames maps the custom profile IDs of a snapshot to their names. The
+// review reads the new side from the file: the catalog behind the settings
+// labels does not know the file's profiles yet.
+func profileNames(snap adminconfig.Snapshot) map[string]string {
+	names := make(map[string]string, len(snap.CustomProfiles))
+	for _, profile := range snap.CustomProfiles {
+		names[string(profile.ID)] = profile.Name
+	}
+
+	return names
+}
+
+// reviewValue shows a setting's value as the settings pages do; a custom
+// profile reads as its name from names (the snapshot of that side).
+func reviewValue(spec adminconfig.FieldSpec, value string, names map[string]string) string {
+	if adminconfig.IsProfileField(spec.Name) && adminconfig.IsCustomProfileID(adminconfig.InteractionProfile(value)) {
+		if name, ok := names[value]; ok {
+			return clipReviewValue(name)
+		}
+
+		return adminconfig.DeletedProfileLabel
+	}
+
+	return clipReviewValue(adminconfig.DisplayValue(spec, value))
+}
+
+func profileReviewRow(change adminconfig.SnapshotChange) backupProfileRow {
+	row := backupProfileRow{Name: clipReviewValue(change.Name), Change: string(change.Kind), Old: clipReviewValue(change.Before), New: clipReviewValue(change.After)}
+	if change.Kind == adminconfig.ChangeRemoved {
+		row.Change = "removed"
+	}
+
+	return row
+}
+
+func globalReviewRow(spec adminconfig.FieldSpec, change adminconfig.SnapshotChange, oldNames, newNames map[string]string) backupSettingRow {
 	row := backupSettingRow{
 		Label: spec.Label,
-		Old:   clipReviewValue(adminconfig.DisplayValue(spec, change.Before)),
-		New:   clipReviewValue(adminconfig.DisplayValue(spec, change.After)),
+		Old:   reviewValue(spec, change.Before, oldNames),
+		New:   reviewValue(spec, change.After, newNames),
 	}
 
 	if change.Kind == adminconfig.ChangeReset {
@@ -153,13 +205,13 @@ func globalReviewRow(spec adminconfig.FieldSpec, change adminconfig.SnapshotChan
 	return row
 }
 
-func chatReviewRow(spec adminconfig.FieldSpec, change adminconfig.SnapshotChange) backupSettingRow {
+func chatReviewRow(spec adminconfig.FieldSpec, change adminconfig.SnapshotChange, oldNames, newNames map[string]string) backupSettingRow {
 	const inherits = "inherits the global value"
 
 	row := backupSettingRow{
 		Label: spec.Label,
-		Old:   clipReviewValue(adminconfig.DisplayValue(spec, change.Before)),
-		New:   clipReviewValue(adminconfig.DisplayValue(spec, change.After)),
+		Old:   reviewValue(spec, change.Before, oldNames),
+		New:   reviewValue(spec, change.After, newNames),
 	}
 
 	switch change.Kind {

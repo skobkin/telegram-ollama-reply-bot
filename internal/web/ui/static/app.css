@@ -10,6 +10,8 @@
  *                      15. Chats, overrides and access
  *                      16. Table variants
  *                      17. Backup
+ *                      18. Audit log
+ *                      19. Interaction profiles
  * Every primitive section starts with a short markup contract: use the
  * documented classes instead of adding page-specific look-alikes.
  */
@@ -847,3 +849,44 @@ html:not(.js) .js-only { display: none; }
 .audit-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .audit-value { min-width: 8rem; max-width: 24rem; overflow-wrap: anywhere; }
 .audit-old { color: var(--muted); }
+
+/* ===== 19. Interaction profiles ===== */
+/*
+ * Markup contract (templates/profiles.html, profile_edit.html,
+ * partials_profiles.html): table.profile-table lists the profiles with a copy
+ * form (.inline-form) per row. form.profile-form holds .profile-grid of
+ * .profile-field blocks (label, control, .muted help). svg.bands is the band
+ * bar: rect.band-ignore|band-react|band-reply are the bands, g.band-handle
+ * the threshold markers (.is-off hides one). The bar is a picture with a text
+ * alternative; with app.js (svg[data-profile-bands]) the handles can be
+ * dragged. dl.profile-values shows a built-in profile's numbers.
+ */
+.profile-table .inline-form { flex-wrap: nowrap; align-items: center; }
+.profile-table input[type="text"] { width: 11rem; }
+.profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-4) var(--sp-5); margin-bottom: var(--sp-4); }
+.profile-field { display: flex; flex-direction: column; gap: var(--sp-1); }
+.profile-field label { font-weight: 600; }
+.profile-field .check-row { display: flex; align-items: center; gap: var(--sp-2); font-weight: 500; }
+.profile-field p { margin: 0; font-size: var(--fs-sm); }
+.profile-field input[type="text"], .profile-field input[type="number"] { width: 100%; max-width: 16rem; }
+.profile-values { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-5); margin: 0 0 var(--sp-3); }
+.profile-values dt { color: var(--muted); }
+.profile-values dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.bands { display: block; width: 100%; max-width: 40rem; height: auto; overflow: visible; }
+.bands[data-profile-bands] { touch-action: pan-y; }
+.band-ignore { fill: var(--off-bg); stroke: var(--border); stroke-width: 2; }
+.band-react { fill: var(--chart-1); }
+.band-reply { fill: var(--chart-3); }
+.band-hit { fill: transparent; }
+.band-pin { stroke: var(--text); stroke-width: 3; }
+.band-knob { fill: var(--surface); stroke: var(--text); stroke-width: 3; }
+.band-handle.is-off { display: none; }
+.bands[data-profile-bands] .band-handle { cursor: ew-resize; }
+.band-axis { display: flex; justify-content: space-between; max-width: 40rem; margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.band-summary { margin: var(--sp-2) 0; }
+.band-legend { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-sm); }
+.swatch { display: inline-block; width: 0.8em; height: 0.8em; border: 1px solid var(--border); border-radius: var(--radius-sm); vertical-align: baseline; }
+.swatch-ignore { background: var(--off-bg); }
+.swatch-react { background: var(--chart-1); }
+.swatch-reply { background: var(--chart-3); }

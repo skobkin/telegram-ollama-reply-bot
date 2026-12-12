@@ -268,3 +268,142 @@ document.querySelectorAll(".field .chips").forEach(function (chips) {
   held = hashTarget();
   update();
 })();
+
+// --- Profile editor: draggable threshold handles on the band bar. The number
+// inputs stay the source of truth (and the keyboard control): dragging writes
+// into them, editing them redraws the bar. Nothing is sent before Save.
+(function () {
+  var svg = document.querySelector("svg[data-profile-bands]");
+  var form = document.querySelector("form[data-profile-editor]");
+  if (!svg || !form) { return; }
+
+  var SCALE = 1000;
+  var HIT = 48;
+  function field(name) { return form.querySelector("input[data-coefficient='" + name + "']"); }
+  var react = field("reaction_threshold");
+  var reply = field("reply_threshold");
+  var relevance = field("relevance_weight");
+  var allowReact = form.querySelector("input[data-allow='react']");
+  var allowReply = form.querySelector("input[data-allow='reply']");
+  var summary = document.querySelector("[data-band-summary]");
+  var contribution = form.querySelector("[data-contribution]");
+  if (!react || !reply || !allowReact || !allowReply) { return; }
+
+  var lastReact = parseFloat(react.value) || 0;
+  var lastReply = parseFloat(reply.value) || 0;
+  var dragging = null;
+  var startX = 0;
+
+  // A number input's value in [0,1], or the fallback while it is not a number.
+  function number(el, fallback) {
+    var v = parseFloat(el.value);
+    return isNaN(v) ? fallback : Math.min(1, Math.max(0, v));
+  }
+
+  function at(v) { return Math.round(v * SCALE); }
+
+  function band(key, x, width) {
+    var el = svg.querySelector("[data-band='" + key + "']");
+    if (!el) { return; }
+    el.setAttribute("x", x);
+    el.setAttribute("width", Math.max(0, width));
+  }
+
+  function handle(name, v, off) {
+    var g = svg.querySelector("[data-handle='" + name + "']");
+    if (!g) { return; }
+    var x = at(v);
+    g.setAttribute("class", off ? "band-handle is-off" : "band-handle");
+    g.querySelector(".band-hit").setAttribute("x", x - HIT / 2);
+    g.querySelector(".band-pin").setAttribute("x1", x);
+    g.querySelector(".band-pin").setAttribute("x2", x);
+    g.querySelector(".band-knob").setAttribute("cx", x);
+  }
+
+  // The same words the server renders (bandSummary in profile_form.go).
+  function words(onReact, onReply, r, p, ignoreEnd) {
+    if (!onReact && !onReply) { return "Never acts: reactions and replies are both off."; }
+    var parts = ["Ignore below " + ignoreEnd];
+    if (onReact) { parts.push("React from " + r + (onReply ? " to below " + p : "")); }
+    if (onReply) { parts.push("Reply from " + p); }
+    return parts.join(". ") + ".";
+  }
+
+  function draw() {
+    var r = lastReact = number(react, lastReact);
+    var p = lastReply = number(reply, lastReply);
+    var onReact = allowReact.checked;
+    var onReply = allowReply.checked;
+    var ignoreEnd = 1;
+    var reactEnd = 1;
+    if (onReact) { ignoreEnd = r; }
+    if (onReply) { ignoreEnd = Math.min(ignoreEnd, p); reactEnd = p; }
+
+    band("ignore", 0, at(ignoreEnd));
+    band("react", at(r), onReact ? at(reactEnd) - at(r) : 0);
+    band("reply", at(p), onReply ? SCALE - at(p) : 0);
+    handle("reaction_threshold", r, !onReact);
+    handle("reply_threshold", p, !onReply);
+
+    var text = words(onReact, onReply, r, p, ignoreEnd);
+    if (summary) { summary.textContent = text; }
+    svg.setAttribute("aria-label", "Base score bands from 0 to 1. " + text);
+
+    if (contribution && relevance) {
+      var w = parseFloat(relevance.value);
+      if (!isNaN(w) && w >= 0 && w <= 1) { contribution.textContent = String(Math.round((1 - w) * 1e9) / 1e9); }
+    }
+  }
+
+  // Moves one threshold to v. The server requires the reaction threshold to be
+  // at or below the reply threshold whenever reactions are on.
+  function move(name, v) {
+    if (allowReact.checked) {
+      v = name === "reaction_threshold" ? Math.min(v, number(reply, v)) : Math.max(v, number(react, v));
+    }
+    var input = name === "reaction_threshold" ? react : reply;
+    input.value = String(v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function position(event) {
+    var box = svg.getBoundingClientRect();
+    return box.width ? Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) : null;
+  }
+
+  // When both handles are on and their drag areas overlap, the one nearer the
+  // pointer is taken; handles on the same spot are told apart by the direction
+  // of the first move (left: reaction, right: reply).
+  svg.addEventListener("pointerdown", function (event) {
+    var g = event.target.closest ? event.target.closest("[data-handle]") : null;
+    if (!g || g.getAttribute("class").indexOf("is-off") >= 0) { return; }
+    dragging = g.getAttribute("data-handle");
+    startX = event.clientX;
+    var at0 = position(event);
+    if (allowReact.checked && allowReply.checked && at0 !== null) {
+      var dReact = Math.abs(at0 - number(react, 0));
+      var dReply = Math.abs(at0 - number(reply, 0));
+      if (Math.abs(number(react, 0) - number(reply, 0)) * SCALE < HIT) {
+        dragging = dReact === dReply ? "pending" : (dReact < dReply ? "reaction_threshold" : "reply_threshold");
+      }
+    }
+    if (svg.setPointerCapture) { svg.setPointerCapture(event.pointerId); }
+    event.preventDefault();
+  });
+  svg.addEventListener("pointermove", function (event) {
+    if (!dragging) { return; }
+    if (dragging === "pending") {
+      if (Math.abs(event.clientX - startX) < 2) { return; }
+      dragging = event.clientX < startX ? "reaction_threshold" : "reply_threshold";
+    }
+    var v = position(event);
+    if (v !== null) { move(dragging, Math.round(v * 100) / 100); }
+  });
+  function stop() { dragging = null; }
+  svg.addEventListener("pointerup", stop);
+  svg.addEventListener("pointercancel", stop);
+
+  form.addEventListener("input", draw);
+  form.addEventListener("change", draw);
+  svg.querySelectorAll("[data-handle]").forEach(function (g) { g.setAttribute("aria-hidden", "true"); });
+})();

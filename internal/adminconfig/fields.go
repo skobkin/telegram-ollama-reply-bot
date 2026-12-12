@@ -224,7 +224,9 @@ func StaleMessageAgeEnumOptions() []EnumOption {
 // ParseAndValidate validates raw UI input for the field and returns the
 // canonical storage value. Strings are trimmed and must be non-empty within
 // MaxLen; booleans accept strconv forms and canonicalize to "true"/"false";
-// enums must match a supported value exactly. The special tri-state value
+// enums must match a supported value exactly (an interaction profile field
+// also accepts the shape of a custom profile ID: whether the profile exists
+// is the service's check). The special tri-state value
 // "inherit" is intentionally not handled here: inheriting maps to clearing
 // the override, which is a separate storage operation.
 func (spec FieldSpec) ParseAndValidate(raw string) (string, error) {
@@ -234,6 +236,11 @@ func (spec FieldSpec) ParseAndValidate(raw string) (string, error) {
 			if raw == option.Value {
 				return raw, nil
 			}
+		}
+		if IsProfileField(spec.Name) && IsCustomProfileID(InteractionProfile(raw)) {
+			// Only the shape is checked here; the service checks that the
+			// profile exists, under the write lock.
+			return raw, nil
 		}
 
 		return "", fmt.Errorf("field %s: unsupported value %q; supported values: %s", spec.Name, raw, spec.supportedEnumValues())
@@ -286,6 +293,9 @@ func (spec FieldSpec) EnumLabel(value string) string {
 		if option.Value == value {
 			return option.Label
 		}
+	}
+	if IsProfileField(spec.Name) && IsCustomProfileID(InteractionProfile(value)) {
+		return customProfileLabel(InteractionProfile(value))
 	}
 
 	return value

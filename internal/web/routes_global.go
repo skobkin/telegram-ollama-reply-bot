@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -154,7 +155,10 @@ func (s *Server) handleGlobalReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if failures := validateChanges(sections, changes); len(failures) > 0 {
+	failures := validateChanges(sections, changes)
+	maps.Copy(failures, s.missingProfileFailures(r.Context(), changes))
+
+	if len(failures) > 0 {
 		overlaySubmitted(r, sections)
 		markErrors(sections, failures)
 		s.renderGlobalSettings(w, r, sections)
@@ -399,7 +403,7 @@ func (s *Server) reviewNotes(ctx context.Context, changes []adminconfig.SettingC
 		}
 
 		profile := adminconfig.InteractionProfile(change.Value)
-		if profile == adminconfig.ProfileNonInteractive {
+		if profile == adminconfig.ProfileNonInteractive || s.isInertCustomProfile(ctx, profile) {
 			continue
 		}
 
@@ -417,6 +421,53 @@ func (s *Server) reviewNotes(ctx context.Context, changes []adminconfig.SettingC
 	}
 
 	return notes
+}
+
+// missingProfileFailures refuses, per field, a custom interaction profile that
+// no longer exists, so the review never describes a change the save would
+// refuse. A profile that cannot be read is left to the save, which checks it
+// again under the write lock.
+func (s *Server) missingProfileFailures(ctx context.Context, changes []adminconfig.SettingChange) map[string]string {
+	failures := map[string]string{}
+
+	for _, change := range changes {
+		profile := adminconfig.InteractionProfile(change.Value)
+		if change.Clear || !adminconfig.IsProfileField(change.Field) || !adminconfig.IsCustomProfileID(profile) {
+			continue
+		}
+
+		_, found, err := s.deps.Admin.GetProfile(ctx, profile)
+		if err != nil {
+			s.logger.Warn("web could not read the custom profile for the review", "error", err)
+
+			continue
+		}
+
+		if !found {
+			failures[change.Field] = "This profile no longer exists."
+		}
+	}
+
+	return failures
+}
+
+// isInertCustomProfile reports whether the profile is a custom one with both
+// actions off: like the built-in non-interactive profile it never takes part
+// in a conversation, so choosing it needs no warning. A profile that cannot be
+// read counts as active, so the warning is not lost.
+func (s *Server) isInertCustomProfile(ctx context.Context, profile adminconfig.InteractionProfile) bool {
+	if !adminconfig.IsCustomProfileID(profile) {
+		return false
+	}
+
+	custom, found, err := s.deps.Admin.GetProfile(ctx, profile)
+	if err != nil {
+		s.logger.Warn("web could not read the custom profile for the review note", "error", err)
+
+		return false
+	}
+
+	return found && !custom.AllowReact && !custom.AllowReply
 }
 
 // attachModelChoices turns the model fields into pickers over the models the

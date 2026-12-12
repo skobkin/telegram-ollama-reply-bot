@@ -150,7 +150,8 @@ func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.logger.Info("web backup exported", "encrypted", passphrase != "", "bytes", len(file),
-		"chats", len(snap.Chats), "prompts", len(snap.Prompts), "allowlist", len(snap.Access.Allowlist))
+		"chats", len(snap.Chats), "prompts", len(snap.Prompts), "allowlist", len(snap.Access.Allowlist),
+		"profiles", len(snap.CustomProfiles))
 
 	s.recordAudit(r, audit.Event{
 		Action: audit.ActionBackupExport, Scope: audit.ScopeGlobal, Target: "configuration",
@@ -321,7 +322,7 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	view.Token, view.Encrypted = token, encrypted
 
 	s.logger.Info("web backup import reviewed", "encrypted", encrypted, "changes", view.ChangeCount,
-		"chats", len(snap.Chats), "prompts", len(snap.Prompts))
+		"chats", len(snap.Chats), "prompts", len(snap.Prompts), "profiles", len(snap.CustomProfiles))
 	s.pageStatus(w, r, http.StatusOK, "backup_review", view)
 }
 
@@ -371,7 +372,7 @@ func (s *Server) handleBackupApply(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.pending.drop(sess.ID)
 		s.logger.Info("web backup import applied", "encrypted", pending.Encrypted,
-			"chats", len(pending.Snapshot.Chats), "prompts", len(pending.Snapshot.Prompts))
+			"chats", len(pending.Snapshot.Chats), "prompts", len(pending.Snapshot.Prompts), "profiles", len(pending.Snapshot.CustomProfiles))
 		s.flash(r, Flash{Kind: "ok", Text: "Configuration restored from backup."})
 		http.Redirect(w, r, "/global/settings", http.StatusSeeOther)
 	}

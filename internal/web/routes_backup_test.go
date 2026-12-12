@@ -20,6 +20,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/backup"
+	"telegram-ollama-reply-bot/internal/interactivity"
 )
 
 const (
@@ -242,7 +243,7 @@ func TestBackupPageHasBothCardsAndTheNavEntry(t *testing.T) {
 		t.Errorf("subnav does not mark Backup: %s", secondary)
 	}
 
-	if !strings.Contains(primary, `<a href="/global/settings" aria-current="page">Settings</a>`) {
+	if !strings.Contains(primary, `<a href="/global/settings" aria-current="true">Settings</a>`) {
 		t.Errorf("primary nav does not mark Settings: %s", primary)
 	}
 
@@ -1011,6 +1012,11 @@ func TestPassphraseNeverReachesAResponseOrALog(t *testing.T) {
 		}
 	}
 
+	// The counts include the custom profiles of the snapshot.
+	if got := strings.Count(logs, "profiles="); got < 3 {
+		t.Errorf("%d backup log lines carry the profile count, want the export, review and apply lines:\n%s", got, logs)
+	}
+
 	for _, forbidden := range []string{"German", "chat_model", "model-a", "be kind", fmt.Sprint(testAdminID)} {
 		if strings.Contains(logs, forbidden) {
 			t.Errorf("the log contains %q:\n%s", forbidden, logs)
@@ -1118,5 +1124,68 @@ func TestClientAbortIsNotAnError(t *testing.T) {
 
 	if env.srv.pending.count() != 0 {
 		t.Error("an aborted import left a pending import")
+	}
+}
+
+// A file with custom interaction profiles: the review lists them (and shows
+// the settings that use them by name, although the catalog does not know them
+// yet), and applying restores profiles and settings together.
+func TestReviewAndApplyCarryCustomInteractionProfiles(t *testing.T) {
+	env := newBackupEnv(t)
+	env.service.SetBuiltinProfileSource(interactivity.BuiltinProfileDefinition)
+
+	ctx := context.Background()
+
+	created, err := env.service.CreateProfile(ctx, adminconfig.ProfileTalkLow, "Lively", testAdminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.service.SetGlobalSetting(ctx, "default_interaction_profile", string(created.ID), testAdminID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.service.SetChatSetting(ctx, -1001, "interaction_profile", string(created.ID), testAdminID); err != nil {
+		t.Fatal(err)
+	}
+
+	before := env.state()
+	file := env.exportFile("")
+
+	// Start over: another profile, the settings back at built-ins.
+	if err := env.service.SetGlobalSetting(ctx, "default_interaction_profile", "talk_high", testAdminID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.service.SetChatSetting(ctx, -1001, "interaction_profile", "reactions_low", testAdminID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.service.DeleteProfile(ctx, created.ID, testAdminID); err != nil {
+		t.Fatal(err)
+	}
+
+	review := env.importFile(file, "")
+	if review.Code != http.StatusOK {
+		t.Fatalf("import = %d: %s", review.Code, review.Body.String())
+	}
+
+	body := review.Body.String()
+	for _, want := range []string{"Custom interaction profiles (1)", "<th scope=\"row\">Lively</th>", "added", "<td class=\"new\">Lively</td>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("review lacks %q", want)
+		}
+	}
+
+	if strings.Contains(body, adminconfig.DeletedProfileLabel) {
+		t.Error("the review calls a profile of the file deleted")
+	}
+
+	if applied := env.apply(reviewToken(t, body)); applied.Code != http.StatusSeeOther {
+		t.Fatalf("apply = %d: %s", applied.Code, applied.Body.String())
+	}
+
+	if env.state() != before {
+		t.Error("the restored configuration differs from the exported one")
 	}
 }

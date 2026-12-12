@@ -293,7 +293,7 @@ func TestDecisionOutcomeMappingUnit(t *testing.T) {
 	// Score extraction: only evaluated decisions carry scores, and the base
 	// is recomputed via the policy formula.
 	scores := interactivity.DecisionScores{Relevance: 1, Intrusion: 0.1, Contribution: 1, ReactSuitable: 1, ReplySuitable: 0}
-	profile := profileOf(adminconfig.ProfileTalkLow)
+	profile := (&Bot{}).profileOf(adminconfig.ProfileTalkLow)
 	if decisionScoresOf(profile, interactivity.ActionDecision{Reason: interactivity.ReasonProfileDisabled}) != nil {
 		t.Fatalf("profile-disabled decisions carry no scores")
 	}
@@ -306,6 +306,34 @@ func TestDecisionOutcomeMappingUnit(t *testing.T) {
 	}
 	if got.Base != interactivity.Base(profile, scores) {
 		t.Fatalf("base score must come from interactivity.Base")
+	}
+}
+
+// TestProfileOfResolvesCustomProfiles pins that decision scores use the
+// catalog's custom profile, and that an unknown ID resolves to the zero
+// profile (never a stale built-in).
+func TestProfileOfResolvesCustomProfiles(t *testing.T) {
+	t.Parallel()
+
+	const id adminconfig.InteractionProfile = "custom:aaaaaaaa"
+	custom := interactivity.Profile{ID: id, DisplayName: "Lively", Enabled: true, AllowReact: true, ReactionThreshold: 0.123}
+	b := &Bot{}
+	b.SetProfileLookup(func(want adminconfig.InteractionProfile) (interactivity.Profile, bool) {
+		if want == id {
+			return custom, true
+		}
+
+		return interactivity.ProfileByID(want)
+	})
+
+	if got := b.profileOf(id); got.ReactionThreshold != 0.123 {
+		t.Fatalf("custom profile not resolved: %+v", got)
+	}
+	if got := b.profileOf(adminconfig.ProfileTalkLow); got.ID != adminconfig.ProfileTalkLow {
+		t.Fatalf("built-in profile must still resolve: %+v", got)
+	}
+	if got := b.profileOf("custom:00000000"); got.ID != "" {
+		t.Fatalf("unknown profile must resolve to the zero profile: %+v", got)
 	}
 }
 

@@ -36,6 +36,9 @@ type proactiveDecisions struct {
 	// persona renders decision personas and captures the operation's
 	// template body at snapshot time.
 	persona interactivity.PersonaSource
+	// profiles resolves built-in and custom interaction profiles; nil
+	// resolves the built-ins only.
+	profiles func(id adminconfig.InteractionProfile) (interactivity.Profile, bool)
 }
 
 // SetProactiveDecisions wires the proactive participation feature: eligible
@@ -55,7 +58,7 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 	}
 
 	runner := newParticipationRunner(b.ctx, b.logger)
-	decisions := &proactiveDecisions{persona: persona}
+	decisions := &proactiveDecisions{persona: persona, profiles: b.profileLookup}
 	decisions.engineFor = func(resolved adminconfig.ResolvedChatConfig, epoch uint64, keys statistics.InteractionKeys, recognition *recognitionBudget) interactionDecider {
 		engine, err := interactivity.NewEngine(interactivity.EngineDeps{
 			Client: &instrumentedDecisionClient{
@@ -64,8 +67,9 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 				epoch: epoch,
 				keys:  keys,
 			},
-			Models:  snapshotModels{resolved: resolved},
-			Persona: persona,
+			Models:   snapshotModels{resolved: resolved},
+			Persona:  persona,
+			Profiles: decisions.profiles,
 			// The history source is built per operation: its window and
 			// decision limit come from the operation's settings snapshot.
 			History: botDecisionHistory{
@@ -97,6 +101,17 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 	b.participation = runner
 
 	return runner.Close
+}
+
+// SetProfileLookup installs the resolver of custom interaction profiles (the
+// profile catalog's Lookup) that proactive decisions use, next to the
+// built-ins. The same resolver serves the privacy-mode check (a custom profile
+// with both actions off counts as non-interactive) and the statistics
+// (decision scores and the profile of each observation). Call it before
+// SetProactiveDecisions; without it only the built-in profiles resolve and a
+// custom profile ID decides Ignore.
+func (b *Bot) SetProfileLookup(lookup func(id adminconfig.InteractionProfile) (interactivity.Profile, bool)) {
+	b.profileLookup = lookup
 }
 
 // RequireDecisionModelForParticipation makes a scope without a decision model
@@ -390,12 +405,12 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// decisions (usable evidence) carry scores — the NoOp, unconfigured,
 	// and evidence-invalid short-circuits record none.
 	latency := time.Since(started)
-	logProactiveDecision(ctx, logger, resolved, decision, latency)
+	logProactiveDecision(ctx, logger, resolved, b.profileOf(resolved.InteractionProfile), decision, latency)
 	b.stats.RecordDecision(statistics.DecisionObservation{
 		Epoch:           epoch,
 		Keys:            keys,
 		Outcome:         decisionOutcome(nil, decision),
-		Scores:          decisionScoresOf(profileOf(resolved.InteractionProfile), decision),
+		Scores:          decisionScoresOf(b.profileOf(resolved.InteractionProfile), decision),
 		DecisionLatency: latency,
 	})
 

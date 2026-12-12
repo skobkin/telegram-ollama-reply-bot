@@ -23,6 +23,7 @@ const (
 	auditNoTemplate     = "not set"
 	auditFormerLabel    = "Former administrator"
 	auditGlobalChatForm = "global"
+	auditProfileTarget  = "Interaction profile"
 )
 
 // AuditReader is what the audit log page needs from the audit service.
@@ -58,6 +59,11 @@ var auditActions = []struct {
 	{"Backup", []auditAction{
 		{audit.ActionBackupImport, "Configuration imported"},
 		{audit.ActionBackupExport, "Configuration exported"},
+	}},
+	{"Profiles", []auditAction{
+		{audit.ActionProfileCreate, "Interaction profile created"},
+		{audit.ActionProfileUpdate, "Interaction profile changed"},
+		{audit.ActionProfileDelete, "Interaction profile deleted"},
 	}},
 	{"Statistics", []auditAction{
 		{audit.ActionStatsReset, "Statistics reset"},
@@ -421,6 +427,10 @@ func auditChange(event audit.Event) (target, oldValue, newValue string) {
 		return "Allowlist", event.OldValue, event.NewValue
 	case audit.ActionBackupImport, audit.ActionBackupExport:
 		return "Configuration", event.OldValue, event.NewValue
+	case audit.ActionProfileCreate, audit.ActionProfileUpdate, audit.ActionProfileDelete:
+		// The target is the stored profile ID; the values are the compact
+		// summaries (name, actions, thresholds), which name the profile.
+		return auditProfileTarget, event.OldValue, event.NewValue
 	default:
 		return event.Target, event.OldValue, event.NewValue
 	}

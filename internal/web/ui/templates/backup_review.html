@@ -107,6 +107,27 @@
 </section>
 {{end}}
 
+{{if .Profiles}}
+<section class="card">
+  <h2>Custom interaction profiles ({{len .Profiles}})</h2>
+  <div class="scroll-x">
+  <table class="table review">
+    <thead><tr><th scope="col">Profile</th><th scope="col">Change</th><th scope="col">Now</th><th scope="col">After import</th></tr></thead>
+    <tbody>
+      {{range .Profiles}}
+      <tr>
+        <th scope="row">{{.Name}}</th>
+        <td>{{if eq .Change "removed"}}<span class="tag tag-stale">removed</span>{{else}}{{.Change}}{{end}}</td>
+        <td class="old">{{.Old}}</td>
+        <td class="new">{{.New}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+
 {{if .Unavailable}}
 <section class="card">
   <h2>Not usable in this deployment</h2>

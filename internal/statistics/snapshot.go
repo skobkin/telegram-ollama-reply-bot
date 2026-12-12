@@ -20,8 +20,10 @@ const (
 	// overflow key.
 	MaxTrackedModels = 8
 	// MaxTrackedProfiles bounds the distinct interaction-profile IDs. The
-	// built-in set is five; further values fold into the profile overflow
-	// key like models do.
+	// built-in set is five and custom profiles (#163) share the room, so a
+	// deployment with several custom profiles can exhaust it; further values
+	// fold into the profile overflow key like models do. A slot is held until
+	// the next statistics reset, a deleted profile's included.
 	MaxTrackedProfiles = 8
 	// maxModelIDBytes bounds a retained model identifier. Oversized
 	// identifiers fold into the overflow bucket WITHOUT truncation —

@@ -41,6 +41,11 @@ func (s *Service) writeGlobalField(ctx context.Context, spec FieldSpec, cleared 
 		if oldValue == value {
 			return nil
 		}
+		if !cleared {
+			if err := s.checkProfileExists(ctx, spec.Name, value); err != nil {
+				return err
+			}
+		}
 
 		if err := s.store.SetGlobalField(ctx, spec.Name, value, actorID); err != nil {
 			return err
@@ -80,6 +85,9 @@ func (s *Service) SetChatSetting(ctx context.Context, chatID int64, field, rawVa
 		before := current(field)
 		if before.Set && before.Value == value {
 			return nil
+		}
+		if err := s.checkProfileExists(ctx, field, value); err != nil {
+			return err
 		}
 
 		if err := s.store.SetChatField(ctx, chatID, field, value, actorID); err != nil {
@@ -186,8 +194,10 @@ func (s *Service) resetChatOverrides(ctx context.Context, chatID int64, pseudoFi
 	})
 }
 
-// locked runs a settings write under the service write mutex. The change hook
-// fires after it returns, never under the lock.
+// locked runs a settings write under the service write mutex. The global
+// setting change hook fires after it returns, never under the lock; the
+// custom profile hook (OnProfilesChanged) runs inside it on purpose, so the
+// catalog reloads in write order.
 func (s *Service) locked(write func() error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

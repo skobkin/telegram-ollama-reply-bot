@@ -31,6 +31,7 @@ func TestCallbackCodecRoundTrip(t *testing.T) {
 		{VerbModelList, []string{"cm"}, 99},
 		{VerbModelPage, []string{"2"}, 99},
 		{VerbModelPick, []string{"so", "0"}, 99},
+		{VerbProfilePick, []string{"ip", "23"}, 99},
 		{VerbClearGlobal, []string{"so"}, 99},
 	}
 

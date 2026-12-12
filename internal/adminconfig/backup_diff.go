@@ -1,6 +1,7 @@
 package adminconfig
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -14,6 +15,7 @@ const (
 	SectionPrompt    SnapshotSection = "prompt"
 	SectionPolicy    SnapshotSection = "policy"
 	SectionAllowlist SnapshotSection = "allowlist"
+	SectionProfile   SnapshotSection = "profile"
 )
 
 // SnapshotChangeKind says what a replace does to one item.
@@ -27,15 +29,20 @@ const (
 	// ChangeReset returns a global field to its default because the snapshot
 	// does not mention it.
 	ChangeReset SnapshotChangeKind = "reset"
-	// ChangeAdded adds a chat override, prompt or allowlist chat.
+	// ChangeAdded adds a chat override, prompt, allowlist chat or custom
+	// profile.
 	ChangeAdded SnapshotChangeKind = "added"
-	// ChangeRemoved removes a chat override, prompt or allowlist chat.
+	// ChangeRemoved removes a chat override, prompt, allowlist chat or custom
+	// profile.
 	ChangeRemoved SnapshotChangeKind = "removed"
 )
 
 // SnapshotChange is one item a replace would change. Settings and the access
 // policy carry their values in Before and After; prompts carry line counts
-// instead of text, and allowlist chats carry neither.
+// instead of text, and allowlist chats carry neither. A custom profile carries
+// its name in Name (the new name for a change) and its ID in ProfileID, and a
+// one-line summary of its settings in Before and After (see
+// SnapshotProfile.Summary).
 type SnapshotChange struct {
 	Section SnapshotSection
 	// ChatID is the chat of a chat setting, chat prompt or allowlist change;
@@ -50,11 +57,14 @@ type SnapshotChange struct {
 	// BeforeLines and AfterLines count a prompt's lines; 0 means no prompt.
 	BeforeLines int
 	AfterLines  int
+	// ProfileID is the custom profile of a SectionProfile change.
+	ProfileID InteractionProfile
 }
 
 // DiffSnapshot lists what replacing the configuration described by current
 // with incoming would change, in a stable order: global fields in spec
-// order, then chat overrides, prompts, the policy and the allowlist. A global
+// order, then chat overrides, prompts, the policy, the allowlist and the
+// custom profiles. A global
 // field absent from incoming counts as its default. Both snapshots are
 // compared in canonical form.
 func DiffSnapshot(current, incoming Snapshot) []SnapshotChange {
@@ -64,6 +74,7 @@ func DiffSnapshot(current, incoming Snapshot) []SnapshotChange {
 	changes = append(changes, diffChats(current, incoming)...)
 	changes = append(changes, diffPrompts(current, incoming)...)
 	changes = append(changes, diffAccess(current, incoming)...)
+	changes = append(changes, diffProfiles(current, incoming)...)
 
 	return changes
 }
@@ -246,6 +257,71 @@ func diffAccess(current, incoming Snapshot) []SnapshotChange {
 		if !after[id] {
 			changes = append(changes, SnapshotChange{Section: SectionAllowlist, ChatID: id, Kind: ChangeRemoved})
 		}
+	}
+
+	return changes
+}
+
+// Summary renders the whole content of a profile on one line, for the import
+// review: every coefficient, so two profiles that differ in any of them read
+// differently.
+func (p SnapshotProfile) Summary() string {
+	state := func(on bool) string {
+		if on {
+			return "on"
+		}
+
+		return "off"
+	}
+
+	return fmt.Sprintf("react %s, reply %s; thresholds %s/%s; weights relevance %s, contribution %s; intrusion penalty %s, max %s; suitability minimums %s/%s",
+		state(p.AllowReact), state(p.AllowReply),
+		formatExactCoefficient(p.ReactionThreshold), formatExactCoefficient(p.ReplyThreshold),
+		formatExactCoefficient(p.RelevanceWeight), formatExactCoefficient(p.ContributionWeight),
+		formatExactCoefficient(p.IntrusionPenalty), formatExactCoefficient(p.MaxIntrusion),
+		formatExactCoefficient(p.ReactionSuitabilityMin), formatExactCoefficient(p.ReplySuitabilityMin))
+}
+
+// diffProfiles lists the custom profiles a replace adds, changes (any field,
+// the name included) and removes, by ID, in ID order.
+func diffProfiles(current, incoming Snapshot) []SnapshotChange {
+	before := make(map[InteractionProfile]SnapshotProfile, len(current.CustomProfiles))
+	for _, profile := range current.CustomProfiles {
+		before[profile.ID] = profile
+	}
+	after := make(map[InteractionProfile]SnapshotProfile, len(incoming.CustomProfiles))
+	for _, profile := range incoming.CustomProfiles {
+		after[profile.ID] = profile
+	}
+
+	ids := make([]InteractionProfile, 0, len(before)+len(after))
+	for id := range before {
+		ids = append(ids, id)
+	}
+	for id := range after {
+		if _, ok := before[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+	var changes []SnapshotChange
+	for _, id := range ids {
+		old, had := before[id]
+		updated, has := after[id]
+		change := SnapshotChange{Section: SectionProfile, ProfileID: id}
+
+		switch {
+		case had && has && old != updated:
+			change.Kind, change.Name, change.Before, change.After = ChangeChanged, updated.Name, old.Name+"; "+old.Summary(), updated.Name+"; "+updated.Summary()
+		case has && !had:
+			change.Kind, change.Name, change.After = ChangeAdded, updated.Name, updated.Name+"; "+updated.Summary()
+		case had && !has:
+			change.Kind, change.Name, change.Before = ChangeRemoved, old.Name, old.Name+"; "+old.Summary()
+		default:
+			continue
+		}
+		changes = append(changes, change)
 	}
 
 	return changes

@@ -73,6 +73,7 @@ const (
 	VerbModelList   = "ml" // args: <code> → fetch and cache the backend model list
 	VerbModelPage   = "mg" // args: <page> → paginate the cached model list
 	VerbModelPick   = "mo" // args: <code>,<index> → apply cached model at index
+	VerbProfilePick = "pp" // args: <code>,<index> → assign the custom interaction profile at the picker index (never its ID)
 	VerbClearGlobal = "cg" // args: <code> → clear a clearable global field, or reset a runtime field to its default
 
 	// Ordered list editor (search providers, extractors).
@@ -102,7 +103,7 @@ var knownVerbs = map[string]bool{
 	VerbAllowRem: true, VerbAccessPol: true, VerbResetChat: true, VerbResetAll: true, VerbBack: true, VerbClose: true,
 	VerbConfirmYes: true, VerbConfirmNo: true, VerbStats: true,
 	VerbModelList: true, VerbModelPage: true,
-	VerbModelPick: true, VerbClearGlobal: true,
+	VerbModelPick: true, VerbClearGlobal: true, VerbProfilePick: true,
 	VerbListToggle: true, VerbListUp: true, VerbListDown: true,
 	VerbStatsExport: true, VerbStatsProfile: true, VerbStatsModel: true,
 	VerbStatsScope: true, VerbStatsScopeSet: true,

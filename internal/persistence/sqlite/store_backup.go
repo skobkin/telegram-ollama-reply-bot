@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 )
@@ -55,8 +56,9 @@ ORDER BY scope_type = 'global' DESC, scope_id ASC, feature ASC
 	return result, rows.Err()
 }
 
-// ReplaceConfiguration replaces the global settings, every chat override,
-// every prompt row, the access policy and the allowlist in one transaction;
+// ReplaceConfiguration replaces the custom interaction profiles, the global
+// settings, every chat override, every prompt row, the access policy and the
+// allowlist in one transaction, the profiles first;
 // any failure rolls all of it back. The chat catalog, reminders, statistics
 // and stickers are not touched. Every row written is stamped with actorID
 // and the current time.
@@ -71,6 +73,10 @@ func (s *Store) ReplaceConfiguration(ctx context.Context, replacement adminconfi
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// The profiles go first: the settings below refer to them by ID.
+	if err := replaceProfiles(ctx, tx, replacement.Profiles, actorID); err != nil {
+		return err
+	}
 	if err := replaceGlobal(ctx, tx, replacement, actorID); err != nil {
 		return err
 	}
@@ -86,6 +92,73 @@ func (s *Store) ReplaceConfiguration(ctx context.Context, replacement adminconfi
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit configuration replace: %w", err)
+	}
+
+	return nil
+}
+
+// replaceProfiles makes the custom profile table exactly the given profiles. A
+// profile that already exists keeps its creation time and its revision moves
+// on by one (an editor open on the old content then saves as stale); a new one
+// starts at revision 1. Every row is stamped with the importing admin and the
+// current time.
+func replaceProfiles(ctx context.Context, tx *sql.Tx, profiles []adminconfig.CustomProfile, actorID int64) error {
+	type previous struct {
+		revision  int64
+		createdAt string
+	}
+
+	rows, err := tx.QueryContext(ctx, `SELECT id, revision, created_at FROM interaction_profiles`)
+	if err != nil {
+		return fmt.Errorf("read custom profiles: %w", err)
+	}
+
+	existing := map[string]previous{}
+	for rows.Next() {
+		var (
+			id   string
+			prev previous
+		)
+		if err := rows.Scan(&id, &prev.revision, &prev.createdAt); err != nil {
+			_ = rows.Close()
+
+			return fmt.Errorf("scan custom profile: %w", err)
+		}
+		existing[id] = prev
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+
+		return fmt.Errorf("read custom profiles: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("read custom profiles: %w", err)
+	}
+
+	// Cleared first so a name that moves from one profile to another does not
+	// meet the unique index halfway.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM interaction_profiles`); err != nil {
+		return fmt.Errorf("clear custom profiles: %w", err)
+	}
+
+	now := formatSQLiteTime(time.Now().UTC())
+	for _, profile := range profiles {
+		revision, createdAt := int64(1), now
+		if prev, ok := existing[string(profile.ID)]; ok {
+			revision, createdAt = prev.revision+1, prev.createdAt
+		}
+
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO interaction_profiles(id, name, allow_react, allow_reply, reaction_threshold, reply_threshold,
+  relevance_weight, contribution_weight, intrusion_penalty, reaction_suitability_min, reply_suitability_min,
+  max_intrusion, revision, created_at, updated_at, updated_by)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			string(profile.ID), profile.Name, profile.AllowReact, profile.AllowReply,
+			profile.ReactionThreshold, profile.ReplyThreshold, profile.RelevanceWeight, profile.ContributionWeight,
+			profile.IntrusionPenalty, profile.ReactionSuitabilityMin, profile.ReplySuitabilityMin, profile.MaxIntrusion,
+			revision, createdAt, now, actorID); err != nil {
+			return profileWriteError("write custom profile", err)
+		}
 	}
 
 	return nil

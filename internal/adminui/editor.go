@@ -31,6 +31,10 @@ type FieldEditorData struct {
 	// the shown 1-based page of that list.
 	Models    []string
 	ModelPage int
+	// Profiles are the custom profile buttons of a profile field's editor;
+	// ProfilesOmitted counts those the picker has no room for.
+	Profiles        []ProfileChoice
+	ProfilesOmitted int
 	// Unavailable maps the enum or list options this deployment cannot use
 	// to the reason; they are shown but refused.
 	Unavailable map[string]string
@@ -106,6 +110,10 @@ func (b screenBuilder) fieldEditor(data FieldEditorData) *Screen {
 	case adminconfig.KindEnum:
 		for _, option := range data.Spec.Enum {
 			rows = append(rows, ButtonRow{b.btn(boolMark(chosen(option.Value))+" "+optionLabel(option), VerbValue, code, option.Value)})
+		}
+		rows = append(rows, b.profileButtons(code, data.Profiles, chosen)...)
+		if data.ProfilesOmitted > 0 {
+			fmt.Fprintf(&text, "\n%d more custom profile(s) are available in the web admin.\n", data.ProfilesOmitted)
 		}
 	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
 		var row ButtonRow
@@ -262,6 +270,7 @@ func (c *Controller) fieldEditorData(ctx context.Context, state ScreenState) (Fi
 		HasDiscovery: c.discoveryFor(state.Field) != nil,
 		Unavailable:  c.opts.Deployment.Unavailable[state.Field],
 	}
+	data.Profiles, data.ProfilesOmitted = c.profileChoices(state)
 	if data.Global {
 		settings, err := c.service.Store().GetGlobalSettings(ctx)
 		if err != nil {

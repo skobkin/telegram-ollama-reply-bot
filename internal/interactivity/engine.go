@@ -213,6 +213,10 @@ type EngineDeps struct {
 	Models  ModelResolver
 	Persona PersonaSource
 	History HistorySource
+	// Profiles resolves the profile of a decision, built-in or custom
+	// (Catalog.Lookup). Nil resolves the built-ins only (ProfileByID). An
+	// unknown ID decides Ignore.
+	Profiles func(id adminconfig.InteractionProfile) (Profile, bool)
 	// InputBudgetBytes caps the whole serialized decision request (persona,
 	// instructions, history, target, rubric, protocol overhead). It is a
 	// composition limit, not a fit guarantee for the backend's context
@@ -260,7 +264,11 @@ func NewEngine(deps EngineDeps, logger *slog.Logger) (*Engine, error) {
 // gates pass before it starts. Every failure path returns Ignore plus a
 // typed content-free error; callers must not interpret errors as actions.
 func (e *Engine) Decide(ctx context.Context, input DecisionInput) (ActionDecision, error) {
-	profile, known := ProfileByID(input.Profile)
+	lookup := e.deps.Profiles
+	if lookup == nil {
+		lookup = ProfileByID
+	}
+	profile, known := lookup(input.Profile)
 	if !known || !profile.Enabled {
 		// NoOp: zero HTTP, zero resolution — handlers need no separate
 		// enable check.
