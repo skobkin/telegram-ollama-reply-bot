@@ -44,6 +44,7 @@ func (s *Server) navItems() []NavItem {
 		{Key: "settings", Label: "Settings", Children: []NavItem{
 			{Key: "global-settings", Label: "Global settings", Href: "/global/settings"},
 			{Key: "global-prompts", Label: "Prompts", Href: "/global/prompts"},
+			{Key: "global-backup", Label: "Backup", Href: "/global/backup"},
 		}},
 		{Key: "chats", Label: "Chats", Children: []NavItem{
 			{Key: "chats-list", Label: "List", Href: "/chats"},

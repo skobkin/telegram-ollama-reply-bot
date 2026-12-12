@@ -95,7 +95,19 @@ func (s *Store) SetGlobalField(ctx context.Context, field, value string, actorID
 	return nil
 }
 
-func (s *Store) GetChatSettings(ctx context.Context, chatID int64) (adminconfig.ChatSettings, bool, error) {
+// chatSettingsColumns lists the chat_settings columns scanChatSettings reads.
+const chatSettingsColumns = `chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled,
+       preview_mode, keep_tool_history, web_search_enabled, chat_model, systemone_model, interaction_profile,
+       decision_instructions, image_generation_enabled, url_fetch_policy, image_recognition_enabled,
+       describe_images_before_deciding, updated_at, updated_by`
+
+// rowScanner is the Scan method of *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanChatSettings reads one chatSettingsColumns row.
+func scanChatSettings(row rowScanner) (adminconfig.ChatSettings, error) {
 	var settings adminconfig.ChatSettings
 	var characterName string
 	var language string
@@ -109,14 +121,7 @@ func (s *Store) GetChatSettings(ctx context.Context, chatID int64) (adminconfig.
 	var describeImagesBeforeDeciding sql.NullInt64
 	var updatedAt string
 
-	err := s.db.QueryRowContext(ctx, `
-SELECT chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled,
-       preview_mode, keep_tool_history, web_search_enabled, chat_model, systemone_model, interaction_profile,
-       decision_instructions, image_generation_enabled, url_fetch_policy, image_recognition_enabled,
-       describe_images_before_deciding, updated_at, updated_by
-FROM chat_settings
-WHERE chat_id = ?
-`, chatID).Scan(
+	err := row.Scan(
 		&settings.ChatID,
 		&characterName,
 		&language,
@@ -138,11 +143,7 @@ WHERE chat_id = ?
 		&settings.UpdatedBy,
 	)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return adminconfig.ChatSettings{}, false, nil
-		}
-
-		return adminconfig.ChatSettings{}, false, fmt.Errorf("get chat settings: %w", err)
+		return adminconfig.ChatSettings{}, err
 	}
 
 	settings.CharacterName = characterName
@@ -176,6 +177,19 @@ WHERE chat_id = ?
 		settings.DescribeImagesBeforeDeciding = &v
 	}
 	settings.UpdatedAt = parseSQLiteTime(updatedAt)
+
+	return settings, nil
+}
+
+func (s *Store) GetChatSettings(ctx context.Context, chatID int64) (adminconfig.ChatSettings, bool, error) {
+	settings, err := scanChatSettings(s.db.QueryRowContext(ctx, `SELECT `+chatSettingsColumns+` FROM chat_settings WHERE chat_id = ?`, chatID))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return adminconfig.ChatSettings{}, false, nil
+		}
+
+		return adminconfig.ChatSettings{}, false, fmt.Errorf("get chat settings: %w", err)
+	}
 
 	return settings, true, nil
 }

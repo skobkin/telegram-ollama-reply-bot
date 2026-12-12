@@ -3349,3 +3349,14 @@ func TestMenuRecreateParentCancelAbortsInFlightSend(t *testing.T) {
 	// handler waiting on it — without the stop function being involved.
 	waitForStackFrame(t, "the stalled send to abort through the parent cancellation", coreRecreateFrame, false)
 }
+
+// The settings backup is not exercised through this stub.
+func (s *memStore) ListChatSettings(context.Context) ([]adminconfig.ChatSettings, error) {
+	return nil, nil
+}
+func (s *memStore) ListPromptTemplates(context.Context) ([]adminconfig.PromptTemplate, error) {
+	return nil, nil
+}
+func (s *memStore) ReplaceConfiguration(context.Context, adminconfig.ConfigurationReplacement, int64) error {
+	return nil
+}

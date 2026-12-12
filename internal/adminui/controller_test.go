@@ -2117,3 +2117,14 @@ func TestDashboardWarnsAboutPrivacyMode(t *testing.T) {
 		}
 	}
 }
+
+// The settings backup is not exercised through this stub.
+func (s *recordingStore) ListChatSettings(context.Context) ([]adminconfig.ChatSettings, error) {
+	return nil, nil
+}
+func (s *recordingStore) ListPromptTemplates(context.Context) ([]adminconfig.PromptTemplate, error) {
+	return nil, nil
+}
+func (s *recordingStore) ReplaceConfiguration(context.Context, adminconfig.ConfigurationReplacement, int64) error {
+	return nil
+}

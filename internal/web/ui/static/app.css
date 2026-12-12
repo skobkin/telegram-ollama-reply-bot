@@ -9,6 +9,7 @@
  *  7. Cards            14. Statistics
  *                      15. Chats, overrides and access
  *                      16. Table variants
+ *                      17. Backup
  * Every primitive section starts with a short markup contract: use the
  * documented classes instead of adding page-specific look-alikes.
  */
@@ -816,3 +817,17 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 /* Markup contract: .js-only is the inverse, shown only when JavaScript runs
    (it keeps the element's own display value, e.g. flex). */
 html:not(.js) .js-only { display: none; }
+
+/* ===== 17. Backup ===== */
+/*
+ * Markup contract: <form class="backup-form"> stacks labelled controls
+ * (each <label> wraps its text and one input) at a readable width;
+ * <label class="check-row"> puts a checkbox next to its text. <ul
+ * class="problems"> lists what is wrong with an uploaded file.
+ */
+.backup-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); max-width: 32rem; }
+.backup-form label { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; }
+.backup-form .check-row { flex-direction: row; align-items: center; gap: var(--sp-2); }
+.backup-form input[type="password"], .backup-form input[type="file"] { width: 100%; }
+.backup-form .flash, .backup-form p { margin: 0; }
+.problems { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); color: var(--error); overflow-wrap: anywhere; }

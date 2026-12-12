@@ -94,6 +94,9 @@ type Server struct {
 	admins   map[int64]struct{}
 	isAdmin  func(int64) bool
 	sessions *sessionStore
+	// pending holds the reviewed backup imports, one per session; they end
+	// with their session.
+	pending  *pendingImports
 	failures *failureLimiter
 	assets   *ui.Assets
 	renderer *renderer
@@ -153,6 +156,9 @@ func newServer(deps Deps, opts Options) (*Server, error) {
 		renderer: rend,
 		mux:      http.NewServeMux(),
 	}
+
+	s.pending = newPendingImports(deps.Now)
+	s.sessions.onEnd = s.pending.drop
 
 	for _, id := range deps.AdminIDs {
 		s.admins[id] = struct{}{}
@@ -222,6 +228,7 @@ func (s *Server) routes() {
 	s.registerPromptRoutes()
 	s.registerChatRoutes()
 	s.registerAccessRoutes()
+	s.registerBackupRoutes()
 	s.registerStatsRoutes()
 	s.registerStaticRoutes()
 
@@ -322,6 +329,19 @@ func (s *Server) authenticated(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 
 			return
+		}
+
+		// A body over the listener's cap that did not declare its length
+		// (chunked) fails here, while the form is read: say so, instead of
+		// calling the form out of date.
+		if unsafe {
+			var tooBig *http.MaxBytesError
+			if err := parseForm(r); errors.As(err, &tooBig) {
+				s.errorPage(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess)),
+					http.StatusRequestEntityTooLarge, "Request too large", "The request is larger than the server accepts.")
+
+				return
+			}
 		}
 
 		if unsafe && !csrfValid(sess.CSRF, formCSRF(r)) {

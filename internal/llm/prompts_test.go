@@ -277,3 +277,33 @@ func TestChatPromptFollowsTheEffectiveImageRecognition(t *testing.T) {
 		t.Fatalf("an unavailable recognizer must render recognition off, got %q, %v", got, err)
 	}
 }
+
+// The settings backup is not exercised through this stub.
+func (s *promptStoreStub) ListChatSettings(context.Context) ([]adminconfig.ChatSettings, error) {
+	return nil, nil
+}
+func (s *promptStoreStub) ListPromptTemplates(context.Context) ([]adminconfig.PromptTemplate, error) {
+	return nil, nil
+}
+func (s *promptStoreStub) ReplaceConfiguration(context.Context, adminconfig.ConfigurationReplacement, int64) error {
+	return nil
+}
+
+// adminconfig cannot import llm, so it repeats the text defaults of a fresh
+// installation; a backup import resets absent fields to them.
+func TestAdminconfigGlobalDefaultsMatchTheLLMDefaults(t *testing.T) {
+	defaults := map[string]string{}
+	for _, spec := range adminconfig.GlobalFieldSpecs() {
+		defaults[spec.Name] = adminconfig.GlobalFieldDefault(spec)
+	}
+
+	for field, want := range map[string]string{
+		"character_name": DefaultCharacterName,
+		"language":       DefaultLanguage,
+		"gender":         DefaultGender,
+	} {
+		if defaults[field] != want {
+			t.Errorf("adminconfig default of %s = %q, llm default = %q", field, defaults[field], want)
+		}
+	}
+}

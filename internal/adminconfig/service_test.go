@@ -3,6 +3,9 @@ package adminconfig
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +18,11 @@ type stubStore struct {
 	whitelistHit bool
 	policy       AccessPolicy
 	chats        []ChatCatalogEntry
+	// chatRows is what ListChatSettings returns.
+	chatRows []ChatSettings
+	// replaced records the ReplaceConfiguration calls; replaceErr fails them.
+	replaced   []ConfigurationReplacement
+	replaceErr error
 }
 
 func (s *stubStore) GetGlobalSettings(context.Context) (GlobalSettings, error) { return s.global, nil }
@@ -108,6 +116,47 @@ func (s *stubStore) ListWhitelistEntries(context.Context) ([]WhitelistEntry, err
 	}
 
 	return entries, nil
+}
+
+func (s *stubStore) ListChatSettings(context.Context) ([]ChatSettings, error) {
+	return s.chatRows, nil
+}
+func (s *stubStore) ListPromptTemplates(context.Context) ([]PromptTemplate, error) {
+	keys := make([]string, 0, len(s.prompts))
+	for key := range s.prompts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	templates := make([]PromptTemplate, 0, len(keys))
+	for _, key := range keys {
+		cut := strings.LastIndex(key, ":")
+		chatID, _ := strconv.ParseInt(key[cut+1:], 10, 64)
+		template := PromptTemplate{Feature: PromptFeature(key[:cut]), ScopeType: SnapshotScopeGlobal, Template: s.prompts[key]}
+		if chatID != 0 {
+			template.ScopeType, template.ScopeID = SnapshotScopeChat, chatID
+		}
+		templates = append(templates, template)
+	}
+
+	return templates, nil
+}
+
+// ReplaceConfiguration records the call and applies the access and prompt
+// parts, which the stub keeps; the global and chat parts are only recorded.
+func (s *stubStore) ReplaceConfiguration(_ context.Context, replacement ConfigurationReplacement, _ int64) error {
+	if s.replaceErr != nil {
+		return s.replaceErr
+	}
+	s.replaced = append(s.replaced, replacement)
+	s.policy = replacement.AccessPolicy
+	s.whitelist = append([]int64(nil), replacement.Allowlist...)
+	s.prompts = map[string]string{}
+	for _, prompt := range replacement.Prompts {
+		s.prompts[fmt.Sprintf("%s:%d", prompt.Feature, prompt.ScopeID)] = prompt.Template
+	}
+
+	return nil
 }
 
 func TestResolveChatConfigUsesChatOverrides(t *testing.T) {

@@ -12,6 +12,7 @@ is in `internal/web` (pages, sessions, CSRF), `internal/web/auth/telegramoidc` (
 - Review and change many settings on one page, global and per chat, with a review step before anything is saved.
 - A status page as the landing page, statistics views designed for a browser, prompts with a diff, chats, an overrides
   overview and access.
+- Export and import of the whole configuration as one encrypted backup file (section 8, "Backup").
 - TLS is not the bot's job: a reverse proxy terminates it.
 - Not in scope: bulk chat actions, prompt file upload and download (a text area has no Telegram length limit), a JSON
   API for other tools, time trends in statistics (the data has no time buckets), retiring the Telegram menu, and the
@@ -86,6 +87,11 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/global/prompts/{feature}` | Editor with the diff against the built-in text (instructions: against no instructions). |
 | POST | `/global/prompts/{feature}` | Saves one prompt (section 8). |
 | POST | `/global/prompts/{feature}/reset` | Restores the built-in template, or clears the decision instructions. |
+| GET | `/global/backup` | Backup page: the export form and the import form (section 8, "Backup"). |
+| POST | `/global/backup/export` | Validates the passphrase rules and answers with the backup file as a download; a refused form is re-rendered with 422. |
+| POST | `/global/backup/import` | Multipart upload. Decodes and validates the file, keeps it as the session's pending import and shows the review; refusals are 422 (413 for an oversize file) and change nothing. |
+| POST | `/global/backup/apply` | Applies the pending import, only with `confirm=1` and the pending token of this session; a stale review gives 409 and a fresh review. |
+| POST | `/global/backup/cancel` | Drops the session's pending import and redirects back. |
 | GET | `/chats` | Chat list: search `q`, type filter `type=all\|groups\|private`, 25 per page, allowlist state per chat. |
 | GET | `/chats/overrides` | Overrides overview (section 8). |
 | GET | `/chats/{id}` | One chat: access state, effective mode and profile, what it overrides, links, allowlist and reset actions. |
@@ -116,7 +122,7 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 `{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation has two levels. The
 primary row lists the sections: Status, Settings, Chats, Access, Statistics. A section with children links to its first
 child, and while it is active a secondary row under the primary one lists its pages: Settings (Global settings,
-Prompts), Chats (List, Overrides). Each row marks exactly one entry with `aria-current="page"`; a path belongs to the
+Prompts, Backup), Chats (List, Overrides). Each row marks exactly one entry with `aria-current="page"`; a path belongs to the
 entry with the longest matching path prefix, so `/chats/5/settings` is under Chats, List and `/statistics/tools/x` under
 Statistics. A section with children has no `Href` of its own (it takes its first child's) and is never matched by path
 itself. The navigation is built per server, so a later entry whose dependency is not configured can be left out.
@@ -378,6 +384,76 @@ paused.
   global instructions, as the Telegram menu does. Saves and resets log one Info line each (the feature and the chat ID,
   0 for global), never the prompt text.
 
+### Backup
+
+One file holds the configuration, so it can be restored after a lost database or copied to another bot. The page is
+`/global/backup`, under Settings. The format is the `internal/backup` codec (its package documentation is the
+specification: a fixed 60-byte header, then the body; the payload is zstd-compressed first, then encrypted with
+XChaCha20-Poly1305 under an Argon2id key). The payload is the JSON of `adminconfig.Snapshot` (`internal/adminconfig`,
+schema 1).
+
+**What a backup holds:** every global setting, every chat's overrides (the decision instructions are settings, so they
+travel with them), the stored prompt templates (global and per chat), the access policy and the allowlist, and a
+reserved empty list for custom interaction profiles. `updated_by` and `updated_at` are not exported (they name
+administrators); an import stamps what it writes with the importing admin and the time.
+
+**What it does not hold:** chat history, statistics, the sticker catalog, reminders and tasks, the audit log, sign-in
+sessions, the chat catalog, and anything from the environment (endpoints, credentials, tokens, memory budgets, the
+listener): deployment configuration is not in the database and is never in the file. The file does contain chat IDs,
+private chats' included (they are user IDs), like the JSON statistics exports, and the prompts and instructions an admin
+wrote.
+
+**Export.** The form has a passphrase and its confirmation. A non-empty passphrase needs at least 8 characters and
+both fields equal; an empty one is accepted only with the "Export without encryption" box ticked, next to a warning, and
+a typed passphrase together with the box is refused. A refused form is re-rendered with 422, with the passphrase fields
+empty. The answer is `application/octet-stream` with `Content-Disposition: attachment; filename="bot-settings-<UTC
+yyyymmdd-hhmmss>.torbak"` and `Cache-Control: no-store`. If the encoded file would exceed the import limit the page
+shows a warning (422) instead of a download that could not be restored. `app_version` in the file is the running
+build's version.
+
+**Import is a full replace.** Restoring a backup makes the configuration exactly what the file describes: a global
+setting the file does not mention returns to its default (the value of a fresh installation, never a migration seed),
+chats, prompts and allowlist entries that are not in the file are removed, and the chat catalog is left alone (a chat
+unknown to the catalog shows as `chat <id>`). It happens in these steps, and nothing is written before the last:
+
+1. `POST /global/backup/import` reads the upload (at most 960 KiB, the listener's body limit being 1 MiB with the
+   multipart overhead; the upload's temporary files are removed when the request ends), decodes it with the passphrase,
+   decodes the payload strictly (unknown fields and a newer schema are refused) and validates every value with the same
+   rules as the settings pages. A refusal lists every problem (up to 200) and changes nothing. A wrong passphrase and a
+   damaged file get one message, "The passphrase is wrong or the file is damaged." (the codec cannot tell them apart). A
+   passphrase typed for a file that is not encrypted is refused with "This file is not encrypted. Clear the passphrase
+   to import it.", so a believed-protected file is not silently accepted.
+2. The review page shows whether the file was encrypted (a warning when not), when it was exported and by which
+   version, the settings old to new with the display formatting of the settings pages, chat override changes, the
+   prompts added, changed and removed (a removed prompt reads "removed — falls back to the built-in prompt", or to the
+   global prompt for a chat's), the access policy and allowlist changes, the chats that lose every override, the
+   options the file selects that this deployment cannot use (imported as they are, marked on the settings pages), a
+   link to export the current state first, and what a backup does not hold.
+3. The review is kept as the session's **pending import**: at most one per session (a new upload replaces it), only the
+   parsed, validated snapshot and the SHA-256 fingerprint of the configuration the review was computed against, with a
+   random 256-bit token, in memory, for 15 minutes. It ends on apply, cancel, expiry and when its session ends (sign-out,
+   idle or absolute timeout, eviction), and the number of pending imports is bounded. The uploaded file is not kept.
+4. `POST /global/backup/apply` needs `confirm=1` and the token; another session's token, a wrong one, an expired one
+   or a spent one is a 404 and changes nothing. Under the settings write lock the service recomputes the fingerprint; if
+   the configuration changed since the review, nothing is written and the answer is 409 with a fresh review of the same
+   snapshot against what is stored now (the old token is spent and the fresh review carries a new one, so a repeated submit of the old confirmation is refused). Otherwise one transaction
+   replaces the configuration, the settings hooks fire for the global fields that changed, and the admin is redirected
+   to `/global/settings` with the message "Configuration restored from backup.".
+
+**Passphrase handling.** The passphrase is user input for one request: it is never logged, stored, put in an error
+message or echoed into a page (the inputs render empty after a refusal), and the pending import does not keep it.
+It is deliberately not registered in the secret scrubber (`internal/app/scrubbing.go`): that registry holds
+configuration values, and the passphrase never enters configuration, errors or logs. Key derivation is bounded:
+one Argon2id derivation (64 MiB) runs at a time process-wide, and the header's parameters are validated before any
+derivation.
+
+**Logging.** One Info line per export, per import review, per apply and per refusal, with the outcome and counts only
+(encrypted or not, sizes, numbers of chats and prompts, a refusal category), never a value, a prompt, an admin ID or a
+passphrase.
+
+**Limits.** File at most 960 KiB, unpacked payload at most 4 MiB. The export refuses to produce a file the import
+would refuse. A reverse proxy in front of the UI must allow request bodies of 1 MiB.
+
 ### Chats, overrides overview, access
 
 - The chat list uses `QueryChats`. The overrides overview has a row for each chat of the catalog that deviates from
@@ -471,6 +547,8 @@ Notes:
   paginated: fine for hundreds of chats, slower for many thousands. A chat that has overrides but no catalog entry is
   not listed there, though its own page opens by ID.
 - A chat can be added to the allowlist only when the bot already knows it.
+- A pending backup import lives in memory: it ends with the session and when the bot restarts. A review shows chats by
+  their catalog names; one the bot has not seen is `chat <id>`.
 - Administrator IDs are read at startup, so a change of `BOT__ADMIN_IDS` needs a restart.
 - The UI is served at the root of its own host name; there is no sub-path mode.
 - The sign-in flow has not been verified against a real Telegram token: it is built from the documented protocol and

@@ -1,5 +1,21 @@
 # Upgrade Notes
 
+## 0.36.0 — changes since 0.35.0
+
+### Settings backup in the web admin UI (#242)
+
+No configuration change and no database change are needed. Only with `WEB__ENABLED=true`.
+
+- **New**: `Settings ▸ Backup` exports the global settings, per-chat overrides, prompts and the access policy with the
+  allowlist as one `.torbak` file (zstd-compressed, then encrypted with a passphrase; an empty passphrase is allowed
+  with a warning), and imports such a file. An import **replaces the whole configuration** after a review page that
+  lists every change; a setting the file does not mention returns to its default.
+- **The file contains chat IDs, private chats' included** (they are user IDs), and the prompts and instructions you
+  wrote, like the JSON statistics exports do. Keep it private, and use a passphrase.
+- It does not contain chat history, statistics, stickers, reminders, the audit log or anything from the environment
+  (endpoints, tokens). A reverse proxy in front of the UI must allow request bodies of 1 MiB for the upload.
+- **Downgrade**: nothing to undo; an older version has no backup page.
+
 ## 0.35.0 — changes since 0.34.0
 
 ### Old, repeated and unrecorded messages (#150)

@@ -163,3 +163,14 @@ func TestFormatConfigFieldsIncludesInteractivityModes(t *testing.T) {
 		t.Fatalf("unexpected text: expected %q, got %q", expected, text)
 	}
 }
+
+// The settings backup is not exercised through this stub.
+func (s *adminStoreStub) ListChatSettings(context.Context) ([]adminconfig.ChatSettings, error) {
+	return nil, nil
+}
+func (s *adminStoreStub) ListPromptTemplates(context.Context) ([]adminconfig.PromptTemplate, error) {
+	return nil, nil
+}
+func (s *adminStoreStub) ReplaceConfiguration(context.Context, adminconfig.ConfigurationReplacement, int64) error {
+	return nil
+}

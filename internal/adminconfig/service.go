@@ -33,6 +33,8 @@ type Service struct {
 	// write under it, so single-field writes (the Telegram menu) cannot slip
 	// in between a batch's staleness check and its commit.
 	writeMu sync.Mutex
+	// clock overrides time.Now in tests.
+	clock func() time.Time
 }
 
 func NewService(store Store, builtins BuiltinTemplates, promptValidator PromptValidator) *Service {
@@ -59,6 +61,15 @@ func (s *Service) notifyGlobalChanged(ctx context.Context, field, value string, 
 	if s.globalChanged != nil {
 		s.globalChanged(ctx, field, value, actorID)
 	}
+}
+
+// now returns the current time.
+func (s *Service) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+
+	return time.Now()
 }
 
 func (s *Service) Store() Store {

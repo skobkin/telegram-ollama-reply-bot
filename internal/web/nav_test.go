@@ -20,6 +20,8 @@ func TestActiveNav(t *testing.T) {
 		{"/global/settings", "global-settings", "Global settings", "settings"},
 		{"/global/prompts", "global-prompts", "Prompts", "settings"},
 		{"/global/prompts/foo", "global-prompts", "Prompts", "settings"},
+		{"/global/backup", "global-backup", "Backup", "settings"},
+		{"/global/backup/import", "global-backup", "Backup", "settings"},
 		{"/chats", "chats-list", "List", "chats"},
 		{"/chats/5", "chats-list", "List", "chats"},
 		{"/chats/5/settings", "chats-list", "List", "chats"},

@@ -691,7 +691,8 @@ all chats and never reach the model.
 
 The bot can also serve a web admin UI from the same binary: the settings of the Telegram menu on one page with a
 review step before saving, prompts with a diff, chats and an overrides overview, access, a status page and statistics
-views. It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
+views, and an encrypted backup of the settings, prompts and allowlist (export to a `.torbak` file, import with a review
+that replaces the whole configuration; the file holds chat IDs, including private chats, and no environment values). It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
 Telegram and are the users listed in `BOT__ADMIN_IDS`. The full contract (routes, sign-in, sessions, headers,
 statistics rules, limits) is in [`docs/specs/web_admin.md`](docs/specs/web_admin.md).
 
@@ -719,7 +720,8 @@ Behind a reverse proxy:
 - Both the admin's browser and the bot must be able to reach `oauth.telegram.org`. The bot honours the standard proxy
   variables for it like for its other outbound requests.
 - Serve the UI at the root of its own host name, and make sure the proxy passes the `Origin` header through unchanged:
-  state-changing requests must name `WEB__PUBLIC_URL` as their origin.
+  state-changing requests must name `WEB__PUBLIC_URL` as their origin. The backup import uploads a file of up to
+  960 KiB, so the proxy must allow request bodies of at least 1 MiB (nginx: `client_max_body_size 1m` is its default).
 - Sessions are kept in memory and end when the bot restarts, and so do sign-ins in progress. Failed sign-ins are rate
   limited per client: set `WEB__TRUSTED_PROXIES` to the proxy's address (every proxy in a chain), and the proxy must
   append to `X-Forwarded-For` (Traefik and Caddy do by default; nginx:

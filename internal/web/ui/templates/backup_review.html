@@ -1,0 +1,135 @@
+{{define "title"}}Review import{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/global/backup">&larr; Backup</a></p>
+<h1>Review import</h1>
+
+{{if .Stale}}<p class="flash flash-warn" role="alert">The configuration changed after you opened the review (by someone else or in the Telegram menu). Nothing was imported. The review below is up to date: check it, then confirm again.</p>{{end}}
+
+<section class="card">
+  <dl class="facts">
+    <dt>File</dt><dd>{{if .Encrypted}}<span class="pill pill--ok">encrypted</span>{{else}}<span class="pill pill--warn">not encrypted</span>{{end}}</dd>
+    <dt>Exported</dt><dd>{{if .ExportedAt}}{{.ExportedAt}}{{else}}unknown{{end}}</dd>
+    <dt>Bot version</dt><dd>{{if .AppVersion}}{{.AppVersion}}{{else}}unknown{{end}}</dd>
+    <dt>Changes</dt><dd>{{.ChangeCount}}</dd>
+  </dl>
+  {{if not .Encrypted}}<p class="flash flash-warn" role="note">This file was exported without encryption: whoever had it could read the prompts and chat IDs in it.</p>{{end}}
+  <p><strong>This replaces the whole configuration</strong> with the file's content. A setting the file does not mention returns to
+  its default, and chats, prompts and allowlist entries that are not in the file are removed.
+  <a href="/global/backup#export">Export the current configuration first</a> if you may want it back; this review stays
+  open for 15 minutes.</p>
+  {{template "backup-contents"}}
+</section>
+
+{{if not .ChangeCount}}
+<div class="empty-state"><p>The file matches the current configuration. Importing it would change nothing.</p></div>
+{{end}}
+
+{{if .Global}}
+<section class="card">
+  <h2>Global settings ({{len .Global}})</h2>
+  <div class="scroll-x">
+  <table class="table review">
+    <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">After import</th></tr></thead>
+    <tbody>
+      {{range .Global}}
+      <tr>
+        <th scope="row">{{.Label}}</th>
+        <td class="old">{{.Old}}</td>
+        <td class="new">{{.New}}{{with .Note}} <span class="tag">{{.}}</span>{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+
+{{if or .PolicyNew .AllowlistAdded .AllowlistRemoved}}
+<section class="card">
+  <h2>Access</h2>
+  {{if .PolicyNew}}<p>Policy: <strong>{{.PolicyOld}}</strong> &rarr; <strong>{{.PolicyNew}}</strong></p>{{end}}
+  {{if .AllowlistAdded}}<p>Added to the allowlist ({{len .AllowlistAdded}}):</p>
+  <ul>{{range .AllowlistAdded}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  {{if .AllowlistRemoved}}<p>Removed from the allowlist ({{len .AllowlistRemoved}}):</p>
+  <ul>{{range .AllowlistRemoved}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</section>
+{{end}}
+
+{{if .RemovedChats}}
+<section class="card">
+  <h2>Chats losing all overrides ({{len .RemovedChats}})</h2>
+  <ul>{{range .RemovedChats}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+
+{{if .Chats}}
+<section class="card">
+  <h2>Chat overrides</h2>
+  {{range .Chats}}
+  <h3>{{.Name}}</h3>
+  <div class="scroll-x">
+  <table class="table review">
+    <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">After import</th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <th scope="row">{{.Label}}</th>
+        <td class="old">{{.Old}}</td>
+        <td class="new">{{.New}}{{with .Note}} <span class="tag">{{.}}</span>{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{end}}
+</section>
+{{end}}
+
+{{if .Prompts}}
+<section class="card">
+  <h2>Prompts ({{len .Prompts}})</h2>
+  <div class="scroll-x">
+  <table class="table">
+    <thead><tr><th scope="col">Scope</th><th scope="col">Prompt</th><th scope="col">Change</th><th scope="col">Size</th></tr></thead>
+    <tbody>
+      {{range .Prompts}}
+      <tr>
+        <th scope="row">{{.Scope}}</th>
+        <td>{{.Prompt}}</td>
+        <td>{{if .Removed}}<span class="tag tag-stale">removed — {{.Fallback}}</span>{{else}}{{.Change}}{{end}}</td>
+        <td>{{.Lines}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+
+{{if .Unavailable}}
+<section class="card">
+  <h2>Not usable in this deployment</h2>
+  <p class="flash flash-warn" role="note">The file selects options this deployment cannot use. They are imported as they are; the settings pages mark them.</p>
+  <ul>{{range .Unavailable}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+
+<section class="card">
+  <div class="actions">
+    {{if .ChangeCount}}
+    <form method="post" action="/global/backup/apply">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="token" value="{{.Token}}">
+      <input type="hidden" name="confirm" value="1">
+      <button type="submit" class="button-danger">Replace the configuration with this backup</button>
+    </form>
+    {{end}}
+    <form method="post" action="/global/backup/cancel">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="button-secondary">Cancel</button>
+    </form>
+  </div>
+</section>
+{{end}}
+{{end}}

@@ -501,4 +501,14 @@ type Store interface {
 	ListWhitelistChats(ctx context.Context) ([]int64, error)
 	ListWhitelistEntries(ctx context.Context) ([]WhitelistEntry, error)
 	IsChatWhitelisted(ctx context.Context, chatID int64) (bool, error)
+	// ListChatSettings returns every stored chat settings row, in chat ID
+	// order. A row whose fields all inherit is still returned.
+	ListChatSettings(ctx context.Context) ([]ChatSettings, error)
+	// ListPromptTemplates returns every stored prompt row, global and
+	// chat-scoped, ordered by scope, scope ID and feature.
+	ListPromptTemplates(ctx context.Context) ([]PromptTemplate, error)
+	// ReplaceConfiguration replaces the whole configuration in one
+	// transaction: all-or-nothing, any failure leaves everything as it was.
+	// It never touches the chat catalog or any non-configuration data.
+	ReplaceConfiguration(ctx context.Context, replacement ConfigurationReplacement, actorID int64) error
 }

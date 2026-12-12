@@ -3,6 +3,7 @@ package adminconfig
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestShouldAllowChatDeniesOrdinaryChatsUnderDefaultPolicy(t *testing.T) {
@@ -135,5 +136,40 @@ func TestAllowlistJoinsCatalogDisplayData(t *testing.T) {
 	entry := entries[0]
 	if entry.ChatID != -100123 || entry.Title != "Group Foo" || entry.Username != "groupfoo" || entry.ChatType != "supergroup" {
 		t.Fatalf("unexpected joined entry: %+v", entry)
+	}
+}
+
+// Access writes take the service write lock like every other configuration
+// write, so a snapshot fingerprint check cannot miss them.
+func TestAccessWritesSerializeOnTheServiceWriteLock(t *testing.T) {
+	ctx := context.Background()
+	writes := map[string]func(*Service) error{
+		"SetAccessPolicy":      func(s *Service) error { return s.SetAccessPolicy(ctx, AccessPolicyAllowAll, 7) },
+		"SetAllowlist add":     func(s *Service) error { return s.SetAllowlist(ctx, -100, true, 7) },
+		"SetAllowlist removal": func(s *Service) error { return s.SetAllowlist(ctx, -100, false, 7) },
+	}
+
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			svc := NewService(&stubStore{}, nil, nil)
+
+			svc.writeMu.Lock()
+
+			done := make(chan error, 1)
+			go func() { done <- write(svc) }()
+
+			select {
+			case err := <-done:
+				svc.writeMu.Unlock()
+				t.Fatalf("%s finished while the write lock was held (err %v)", name, err)
+			case <-time.After(50 * time.Millisecond):
+			}
+
+			svc.writeMu.Unlock()
+
+			if err := <-done; err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
 	}
 }

@@ -47,8 +47,26 @@ type session struct {
 type sessionStore struct {
 	now func() time.Time
 
+	// onEnd, when set, is told of every session that ends (sign-out,
+	// expiry, eviction) so that state kept per session can go with it. It
+	// runs with the store locked and must not call back into the store.
+	onEnd func(id string)
+
 	mu sync.Mutex
 	m  map[string]*session
+}
+
+// removeLocked ends a session; the caller holds mu.
+func (st *sessionStore) removeLocked(id string) {
+	if _, ok := st.m[id]; !ok {
+		return
+	}
+
+	delete(st.m, id)
+
+	if st.onEnd != nil {
+		st.onEnd(id)
+	}
 }
 
 func newSessionStore(now func() time.Time) *sessionStore {
@@ -102,7 +120,7 @@ func (st *sessionStore) create(userID int64) (string, error) {
 func (st *sessionStore) purgeExpiredLocked(now time.Time) {
 	for id, s := range st.m {
 		if s.expired(now) {
-			delete(st.m, id)
+			st.removeLocked(id)
 		}
 	}
 }
@@ -121,7 +139,7 @@ func (st *sessionStore) evictOldestLocked() {
 	}
 
 	if found {
-		delete(st.m, oldestID)
+		st.removeLocked(oldestID)
 	}
 }
 
@@ -143,7 +161,7 @@ func (st *sessionStore) lookup(id string) (sessionInfo, bool) {
 	}
 
 	if s.expired(now) {
-		delete(st.m, id)
+		st.removeLocked(id)
 
 		return sessionInfo{}, false
 	}
@@ -155,7 +173,7 @@ func (st *sessionStore) lookup(id string) (sessionInfo, bool) {
 
 func (st *sessionStore) delete(id string) {
 	st.mu.Lock()
-	delete(st.m, id)
+	st.removeLocked(id)
 	st.mu.Unlock()
 }
 

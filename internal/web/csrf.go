@@ -75,9 +75,20 @@ func csrfValid(want, got string) bool {
 	return subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
 }
 
-// formCSRF reads the token from the submitted form.
-func formCSRF(r *http.Request) string {
+// parseForm reads the submitted form, multipart or not. It returns an error
+// only for a body that cannot be read, such as one over the listener's cap.
+func parseForm(r *http.Request) error {
 	if err := r.ParseMultipartForm(maxFormMemory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+		return err
+	}
+
+	return nil
+}
+
+// formCSRF reads the token from the submitted form; it is "" when the form
+// cannot be read.
+func formCSRF(r *http.Request) string {
+	if err := parseForm(r); err != nil {
 		return ""
 	}
 

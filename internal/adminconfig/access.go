@@ -59,13 +59,14 @@ func (s *Service) AccessPolicy(ctx context.Context) (AccessPolicy, error) {
 // SetAccessPolicy switches the access policy. Switching never modifies
 // allowlist membership: entries survive in both directions so the operator
 // can switch back without data loss. Validation happens before any SQL so an
-// invalid policy never reaches storage.
+// invalid policy never reaches storage. The write serializes on the service
+// write lock.
 func (s *Service) SetAccessPolicy(ctx context.Context, policy AccessPolicy, actorID int64) error {
 	if !IsValidAccessPolicy(policy) {
 		return fmt.Errorf("unsupported access policy %q; supported values: allowlist, allow_all", policy)
 	}
 
-	return s.store.SetAccessPolicy(ctx, policy, actorID)
+	return s.locked(func() error { return s.store.SetAccessPolicy(ctx, policy, actorID) })
 }
 
 // Allowlist lists whitelist memberships joined with catalog display data.
@@ -101,13 +102,17 @@ func (s *Service) Allowlist(ctx context.Context) ([]AllowlistEntry, error) {
 }
 
 // SetAllowlist adds or removes one chat from the whitelist. Adding an
-// already-listed chat refreshes its audit fields (the store upserts).
+// already-listed chat refreshes its audit fields (the store upserts). Like
+// every configuration write it serializes on the service write lock, so a
+// snapshot fingerprint check cannot miss it.
 func (s *Service) SetAllowlist(ctx context.Context, chatID int64, member bool, actorID int64) error {
-	if member {
-		return s.store.AddWhitelistChat(ctx, chatID, actorID)
-	}
+	return s.locked(func() error {
+		if member {
+			return s.store.AddWhitelistChat(ctx, chatID, actorID)
+		}
 
-	return s.store.RemoveWhitelistChat(ctx, chatID)
+		return s.store.RemoveWhitelistChat(ctx, chatID)
+	})
 }
 
 // AccessSummary reports the policy and allowlist size for dashboards.
