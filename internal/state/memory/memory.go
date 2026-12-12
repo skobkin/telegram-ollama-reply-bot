@@ -108,7 +108,7 @@ type conversationBucket struct {
 	reactionSeqBytes int64
 	// reactionSeqPeak is the high-water record count since the map was last
 	// allocated or rebuilt. Go maps keep their backing storage on delete,
-	// so the prune in trimBucketHead compares survivors against this peak —
+	// so the prune in trimHead compares survivors against this peak —
 	// not against the previous call's size, which incremental trims would
 	// never cross — to decide when a rebuild actually releases storage.
 	reactionSeqPeak int
@@ -147,6 +147,9 @@ type ConversationStore struct {
 	idsPeak map[int64]int
 	// counters is the monotonic part of Stats, guarded by mu.
 	counters conversationCounters
+	// dropIndexHead removes trimmed messages from a search index; it is a
+	// field so that tests can count the calls.
+	dropIndexHead func(*conversationSearchIndex, int)
 }
 
 func newConversationStore(cfg Config, logger *slog.Logger, budget *budgetTracker) *ConversationStore {
@@ -163,6 +166,7 @@ func newConversationStore(cfg Config, logger *slog.Logger, budget *budgetTracker
 		featureTypeIndex: make(map[string]map[string]struct{}),
 		ids:              make(map[int64]map[int]string),
 		idsPeak:          make(map[int64]int),
+		dropIndexHead:    (*conversationSearchIndex).dropHead,
 		// A random start keeps revisions from a previous process from matching.
 		lastRevision: rand.Int64N(1 << 40), //nolint:gosec // revision seed, not a secret
 	}
@@ -630,94 +634,6 @@ func (s *ConversationStore) evictIfNeeded() {
 
 		s.evictOldestStream("history_byte_limit")
 	}
-}
-
-func (s *ConversationStore) tryTrimOversizedStream(key string, bucket *conversationBucket) bool {
-	if len(bucket.messages) == 0 {
-		return false
-	}
-	if len(s.streams) > 1 && bucket.bytes <= s.maxBytes {
-		return false
-	}
-
-	beforeBytes := bucket.bytes
-	trimmed := 0
-	for s.totalBytes > s.maxBytes && len(bucket.messages) > 0 {
-		s.trimBucketHead(key, bucket)
-		trimmed++
-	}
-	if trimmed == 0 {
-		return false
-	}
-
-	s.logger.Warn(
-		"trimming conversation stream head",
-		"chat_id", bucket.scope.ChatID,
-		"topic_id", bucket.scope.TopicID,
-		"trimmed_messages", trimmed,
-		"bytes_before", beforeBytes,
-		"bytes_after", bucket.bytes,
-	)
-
-	return s.totalBytes <= s.maxBytes
-}
-
-func (s *ConversationStore) trimBucketHead(key string, bucket *conversationBucket) {
-	if len(bucket.messages) == 0 {
-		return
-	}
-
-	removed := bucket.messages[0]
-	bucket.messages = bucket.messages[1:]
-	s.counters.trimmedMessages++
-	size := messageApproxBytes(removed)
-	if bucket.searchIndex != nil {
-		beforeSearchBytes := bucket.searchIndex.bytes
-		bucket.searchIndex = buildSearchIndex(bucket.messages)
-		size += beforeSearchBytes - bucket.searchIndex.bytes
-	}
-	// Prune reaction sequence records for the trimmed message so the map
-	// cannot grow past the surviving messages, and keep its size accounted.
-	// Go maps do not return their backing storage on delete, so the survivors
-	// are compared against the high-water size since the last allocation:
-	// incremental one-message trims would never cross a per-call threshold,
-	// letting the original allocation stay retained outside the byte
-	// accounting below.
-	if len(bucket.reactionSeq) > 0 {
-		for seqKey := range bucket.reactionSeq {
-			if seqKey.messageID == int64(removed.MessageID) {
-				delete(bucket.reactionSeq, seqKey)
-			}
-		}
-		if remaining := len(bucket.reactionSeq); remaining*2 <= bucket.reactionSeqPeak {
-			if remaining == 0 {
-				bucket.reactionSeq = nil
-			} else {
-				kept := make(map[reactionSeqKey]int64, remaining)
-				for seqKey, seq := range bucket.reactionSeq {
-					kept[seqKey] = seq
-				}
-				bucket.reactionSeq = kept
-			}
-			bucket.reactionSeqPeak = remaining
-		}
-	}
-	seqBytes := int64(len(bucket.reactionSeq)) * reactionSeqRecordApproxBytes
-	size += bucket.reactionSeqBytes - seqBytes
-	bucket.reactionSeqBytes = seqBytes
-	bucket.bytes -= size
-	s.totalBytes -= size
-	bucket.lastUpdatedAt = time.Now().UTC()
-	s.dropUserIndex(key, removed)
-	if removed.MessageID > 0 {
-		// The record's bytes were charged to the bucket on append.
-		s.dropMessageID(bucket.scope.ChatID, removed.MessageID, key)
-		bucket.bytes -= messageIDRecordApproxBytes
-		s.totalBytes -= messageIDRecordApproxBytes
-	}
-	// The summary and the revision stay: coverage is tracked by sequence
-	// number, so the summary still covers what it covered, and a trim of
-	// uncovered messages shows up as a gap (see hasGap).
 }
 
 func (s *ConversationStore) clearBucketSummary(bucket *conversationBucket) {

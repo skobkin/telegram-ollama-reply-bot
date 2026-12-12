@@ -84,7 +84,7 @@ func (i *conversationSearchIndex) ensureTokenID(token string) int {
 	tokenID := len(i.tokens)
 	i.tokenToID[token] = tokenID
 	i.tokens = append(i.tokens, token)
-	i.bytes += int64(len(token) + 48)
+	i.bytes += tokenApproxBytes(token)
 
 	return tokenID
 }
