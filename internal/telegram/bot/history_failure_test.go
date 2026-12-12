@@ -161,7 +161,7 @@ func TestReplyTurnWithUnreadableHistoryStaysSilent(t *testing.T) {
 	msg := *pipelineGroupUpdate(21, "question").Message
 	done := make(chan turnEffects, 1)
 	go func() {
-		done <- p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{PreviewMode: adminconfig.PreviewModeTools}, turnOptions{trigger: llmcontext.TriggerMention, withPreview: true, typingFallback: true})
+		done <- p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{PreviewMode: adminconfig.PreviewModeTools, Runtime: adminconfig.DefaultRuntimeSettings()}, turnOptions{trigger: llmcontext.TriggerMention, withPreview: true, typingFallback: true})
 	}()
 	waitForCondition(t, 2*time.Second, "preview", func() bool { return wire.callCount("sendMessage") == 1 })
 	close(gate)
@@ -205,7 +205,7 @@ func TestReplyTurnHistoryFailureLogsNoContent(t *testing.T) {
 
 	const secret = "needle-in-the-question"
 	msg := *pipelineGroupUpdate(21, secret).Message
-	effects := p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{}, turnOptions{trigger: llmcontext.TriggerMention, typingFallback: true})
+	effects := p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}, turnOptions{trigger: llmcontext.TriggerMention, typingFallback: true})
 
 	if effects.Failure != turnFailureHistory {
 		t.Fatalf("failure = %v, want turnFailureHistory", effects.Failure)
@@ -234,7 +234,7 @@ func TestProactiveTurnWithUnreadableHistoryIsSilent(t *testing.T) {
 	p.useHistory(&failingHistory{ConversationStore: p.history, failReads: true})
 
 	msg := *pipelineGroupUpdate(21, "chatter").Message
-	effects := p.bot.runProactiveReply(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{}, nil)
+	effects := p.bot.runProactiveReply(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}, nil)
 
 	if effects.Failure != turnFailureHistory || effects.TextConfirmed {
 		t.Fatalf("effects = %+v, want a history failure without text", effects)

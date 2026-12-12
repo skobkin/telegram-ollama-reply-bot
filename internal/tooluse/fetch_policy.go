@@ -82,16 +82,6 @@ func asciiLower(s string) string {
 // chat and topic. They are recorded whatever the current policy, so a later
 // switch to known_only does not lose them. Only the exact URLs are kept, in
 // canonical form: trusting a URL never trusts a prefix or a sibling.
-//
-// REBASE(#231): there the store calls take a context and return an error
-// (RememberSearchURLs(ctx, ...) error, knownURL(ctx, ...) (bool, error)), and
-// rememberSearchURLs logs a WARN when remembering fails (the result is still
-// returned; later known_only fetches of those URLs are refused until the model
-// searches again). This function replaced that body for search_web, read_feed
-// and find_feeds: give it a ctx, pass the call's ctx from all three callers
-// (tool_search_web.go, tool_read_feed.go, tool_find_feeds.go), and log the same
-// WARN (chat_id, topic_id, url_count, error) on failure. Remove this note
-// after the rebase.
 func (r *Runtime) rememberToolURLs(ctx context.Context, callCtx CallContext, rawURLs []string) {
 	if r.history == nil {
 		return
@@ -102,6 +92,9 @@ func (r *Runtime) rememberToolURLs(ctx context.Context, callCtx CallContext, raw
 		if canonical, ok := canonicalFetchURL(raw); ok {
 			urls = append(urls, canonical)
 		}
+	}
+	if len(urls) == 0 {
+		return
 	}
 	if err := r.history.RememberSearchURLs(ctx, callCtx.Scope, urls); err != nil {
 		// The result is still returned; later known_only fetches of these

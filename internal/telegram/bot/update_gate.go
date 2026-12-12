@@ -234,7 +234,8 @@ func releaseSignalFrom(ctx context.Context) *releaseSignal {
 	return s
 }
 
-// releaseUpdate is the first middleware. The handler context does not derive
+// releaseUpdate runs right after countRunningHandlers, before any route can
+// end the chain. The handler context does not derive
 // from the update's, so it copies a catch-up release signal into it, and it
 // releases the signal when the chain returns for updates that never reach the
 // history append.

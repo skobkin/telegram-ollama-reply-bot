@@ -36,7 +36,8 @@ type Sender interface {
 // DeliveryRecorder appends a reminder message that Telegram confirmed to the
 // retained conversation history of its chat, so the model can see what the bot
 // said unprompted. The bot implements it (the same method serves tool sends);
-// history stays in memory only.
+// history stays volatile. The call bounds itself: it runs on its own budget for
+// a confirmed send, detached from the caller's cancellation.
 type DeliveryRecorder interface {
 	RecordBotMessage(ctx context.Context, scope state.ConversationScope, msg state.Message)
 }
@@ -55,10 +56,12 @@ type CanDeliverFunc func(ctx context.Context, chatID int64) (bool, error)
 // retried in a tight loop, since nextWait returns zero for it.
 const accessRetryBackoff = 5 * time.Minute
 
-// reminderDeliveryTimeout bounds the access check, the Telegram send and the
-// history recording of one reminder delivery. Telegram sends carry no deadline
-// of their own, and the delivery holds the write lock, so a stalled send must
-// end here instead of blocking update and remove calls indefinitely.
+// reminderDeliveryTimeout bounds the access check and the Telegram send of one
+// reminder delivery. Telegram sends carry no deadline of their own, and the
+// delivery holds the write lock, so a stalled send must end here instead of
+// blocking update and remove calls indefinitely. Recording a sent reminder in
+// history runs on the recorder's own bounded budget for a confirmed send (see
+// DeliveryRecorder).
 const reminderDeliveryTimeout = 30 * time.Second
 
 type Service struct {
@@ -75,19 +78,20 @@ type Service struct {
 	// for it honours the caller's context (see lockWrite). It is taken before
 	// mu and never while holding it.
 	//
-	// REBASE(#231): this lock exists because processDue delivers from a copy
-	// of the reminder taken earlier and recordDelivery writes its advanced
-	// schedule back, which would overwrite an update (or revive a removed
-	// recurring reminder) that landed in between; recordDelivery therefore
-	// re-reads the stored reminder and must never overwrite a newer schedule.
-	// Keep this serialisation when #231 changes how reminder sends are recorded
-	// (outbox). Remove this note after the rebase.
+	// This lock exists because processDue delivers from a copy of the
+	// reminder taken earlier and recordDelivery writes its advanced schedule
+	// back, which would overwrite an update (or revive a removed recurring
+	// reminder) that landed in between; recordDelivery therefore re-reads the
+	// stored reminder and must never overwrite a newer schedule.
 	//
 	// Holding it across the Telegram send is deliberate: deliveries are already
 	// sequential in processDue, so the only extra waiters are update and remove
 	// calls, which wait at most one delivery instead of racing it. That wait is
-	// bounded by deliveryTimeout (the send itself has no deadline) and by the
-	// waiter's own context, whichever ends first.
+	// bounded by deliveryTimeout (the send itself has no deadline) plus the
+	// recorder's budget for the history record, and by the waiter's own
+	// context, whichever ends first. With the remote history backend the
+	// outbox queues that record while the daemon is away, so an outage does not
+	// hold the lock.
 	writeSem chan struct{}
 	// deliveryTimeout bounds one delivery; reminderDeliveryTimeout by default.
 	deliveryTimeout time.Duration
@@ -465,12 +469,13 @@ func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
 	return s.deliverReminder(ctx, reminder)
 }
 
-// deliverReminder delivers one due reminder. The access check, the send and the
-// history recording share one deadline (deliveryTimeout) because the caller
-// holds the write lock. The store write that advances the schedule runs on the
-// caller's context instead: it is local and must not fail merely because a slow
-// send used up the delivery budget, which would redeliver an occurrence that
-// was already sent.
+// deliverReminder delivers one due reminder. The access check and the send
+// share one deadline (deliveryTimeout) because the caller holds the write lock;
+// the history recording of a sent reminder is bounded by the recorder itself.
+// The store write that advances the schedule runs on the caller's context
+// instead: it is local and must not fail merely because a slow send used up
+// the delivery budget, which would redeliver an occurrence that was already
+// sent.
 func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error {
 	_, nextDue, active, err := computeDeliveryWindow(reminder, s.now())
 	if err != nil {

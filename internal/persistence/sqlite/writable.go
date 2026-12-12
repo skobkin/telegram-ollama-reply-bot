@@ -32,9 +32,6 @@ var (
 // exist) open for writing. SQLite surfaces a read-only directory or file late
 // and cryptically ("attempt to write a readonly database"), so this stops the
 // boot early with a message that names the fix.
-//
-// REBASE(#231): the historyd role does not open SQLite, so it must not run this
-// check (it belongs to the bot role only). Remove this note after the rebase.
 func ensureWritable(path string) error {
 	dir := filepath.Dir(path)
 

@@ -138,3 +138,31 @@ func TestReplyMetadataRendersStoreRetainedInfo(t *testing.T) {
 		t.Fatalf("metadata without bounds = %+v, want 2 messages and no bounds", partial)
 	}
 }
+
+// The decision cap is part of the store read, so the daemon never sends more
+// than the decision keeps; a window of 0 (whole history) is capped as well.
+func TestDecisionHistoryCapsTheStoreRead(t *testing.T) {
+	cases := []struct {
+		name   string
+		window Window
+		limit  int
+		want   state.TailQuery
+	}{
+		{name: "cap below window", window: Window{Recent: 15, SummaryTail: 25}, limit: 10, want: state.TailQuery{RecentLimit: 10, SummaryTailLimit: 10}},
+		{name: "window below cap", window: Window{Recent: 5, SummaryTail: 15}, limit: 10, want: state.TailQuery{RecentLimit: 5, SummaryTailLimit: 10}},
+		{name: "whole history window", window: Window{}, limit: 10, want: state.TailQuery{RecentLimit: 10, SummaryTailLimit: 10}},
+		{name: "no cap", window: Window{Recent: 15, SummaryTail: 25}, limit: 0, want: state.TailQuery{RecentLimit: 15, SummaryTailLimit: 25}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &tailStore{}
+			builder := NewReplyBuilder(store, func(_ context.Context, msgs []state.Message, _ ImageRecognition) []state.Message { return msgs })
+			if _, _, err := builder.DecisionHistory(t.Context(), t.Context(), state.ConversationScope{ChatID: 1}, tc.window, tc.limit, ImageRecognition{}); err != nil {
+				t.Fatalf("DecisionHistory: %v", err)
+			}
+			if store.query != tc.want {
+				t.Fatalf("query = %+v, want %+v", store.query, tc.want)
+			}
+		})
+	}
+}

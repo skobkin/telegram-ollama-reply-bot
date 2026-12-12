@@ -69,3 +69,26 @@ func TestUnreadEnvVarsIsEmptyForAReadEnvironment(t *testing.T) {
 		t.Fatalf("unread = %v, want none", got)
 	}
 }
+
+// The remote history backend's variables are read through the squashed state
+// limits and the backend fields; the daemon's own variables, which a shared
+// env file may hold, are not under a bot prefix.
+func TestUnreadEnvVarsReadsTheHistoryBackendVariables(t *testing.T) {
+	environ := []string{
+		"STATE__BACKEND=remote",
+		"STATE__REMOTE__URL=http://historyd:8091",
+		"STATE__REMOTE__AUTH_TOKEN=x",
+		"STATE__REMOTE__TIMEOUT=5s",
+		"STATE__MAX_BYTES=1",
+		"STATE__HISTORY_STREAMS_MAX=1",
+		"HISTORYD__LISTEN_ADDR=:8091",
+		"HISTORYD__AUTH_TOKEN=x",
+		"LOG__LEVEL=info",
+	}
+	if got := UnreadEnvVars(environ); len(got) != 0 {
+		t.Fatalf("unread = %v, want none", got)
+	}
+	if got := UnreadEnvVars([]string{"STATE__REMOTE__TIMEOUTS=5s"}); !slices.Equal(got, []string{"STATE__REMOTE__TIMEOUTS"}) {
+		t.Fatalf("unread = %v, want the typo reported", got)
+	}
+}

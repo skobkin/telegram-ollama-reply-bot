@@ -12,14 +12,10 @@ import (
 // thirty item links, so the bound covers several of those plus recent
 // searches.
 //
-// REBASE(#231): the history daemon must keep this same per-stream bound of 256
-// (this branch raised it for the feed tools), or the daemon would forget URLs
-// the model was just shown. One remember call carries at most maxFeedItemLimit
-// (30) item links from read_feed or maxFeedsFound (10) feeds from find_feeds,
-// well inside the daemon's per-request limit (maxURLs = 64 in
-// internal/historyd/validate.go, enforced by fitURLs, which keeps the newest
-// 64). Keep maxFeedItemLimit and maxFeedsFound at or below that limit. Remove
-// this note after the rebase.
+// The history daemon runs this engine, so it keeps the same bound. One
+// remember call to the daemon carries at most historyd.MaxURLsPerRemember (64)
+// URLs, the newest ones; the feed tools stay within it
+// (TestFeedToolsRememberWithinTheDaemonLimit).
 const maxSearchURLsPerStream = 256
 
 // RememberSearchURLs records URLs returned by web search and feed tools next

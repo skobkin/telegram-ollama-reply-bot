@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/support/errreport"
 
 	"github.com/getsentry/sentry-go"
@@ -30,15 +31,23 @@ import (
 // a detached context.Background deadline). Together 8.5 s, above the ~8 s
 // the plan allowed for, so the constant is that bound plus a 1.5 s margin.
 // TestHandlerDrainTimeoutCoversPreviewCleanup keeps the three in step.
-//
-// REBASE(#231): with the remote history backend a cancelled handler can still wait up to 2 × STATE__REMOTE__TIMEOUT + 1 s to record a message Telegram confirmed; raise this to max(10s, 2×STATE__REMOTE__TIMEOUT+5s) and update the shutdown table and stop_grace_period advice in docs/external_history.md. Remove this note after the rebase.
 const handlerDrainTimeout = 10 * time.Second
 
+// remoteRecordDrainMargin is what the drain adds to the history record budget
+// with the remote backend (see drainTimeout).
+const remoteRecordDrainMargin = 4 * time.Second
+
 // drainTimeout is the shutdown wait for handlers: the field set by tests, or
-// the default.
+// the default. With the remote history backend a cancelled handler can still
+// spend the whole record budget (state.RecordBudget: 2 × STATE__REMOTE__TIMEOUT
+// + 1 s) recording a message Telegram already confirmed, so the wait covers
+// that budget plus a margin: max(10 s, 2 × STATE__REMOTE__TIMEOUT + 5 s).
 func (b *Bot) drainTimeout() time.Duration {
 	if b.handlerDrainTimeout > 0 {
 		return b.handlerDrainTimeout
+	}
+	if record := state.RecordBudget(b.history, 0); record > 0 {
+		return max(handlerDrainTimeout, record+remoteRecordDrainMargin)
 	}
 
 	return handlerDrainTimeout

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/state"
+
 	ta "github.com/mymmrac/telego/telegoapi"
 	th "github.com/mymmrac/telego/telegohandler"
 
@@ -220,6 +222,39 @@ func TestHandlerDrainTimeoutDefault(t *testing.T) {
 	}
 	if got := (&Bot{handlerDrainTimeout: time.Second}).drainTimeout(); got != time.Second {
 		t.Fatalf("overridden drain = %v, want 1s", got)
+	}
+}
+
+// boundedHistory is a history store with an RPC timeout, like the remote
+// backend.
+type boundedHistory struct {
+	state.ConversationStore
+	timeout time.Duration
+}
+
+func (h boundedHistory) OperationTimeout() time.Duration { return h.timeout }
+
+// With the remote backend the wait covers the record budget of a message
+// Telegram already confirmed (2 × timeout + 1 s) plus a margin, and never
+// drops below the default.
+func TestHandlerDrainTimeoutCoversTheRemoteRecordBudget(t *testing.T) {
+	tests := []struct {
+		timeout time.Duration
+		want    time.Duration
+	}{
+		{timeout: time.Second, want: handlerDrainTimeout},
+		{timeout: 5 * time.Second, want: 15 * time.Second},
+		{timeout: 10 * time.Second, want: 25 * time.Second},
+	}
+	for _, tc := range tests {
+		b := &Bot{history: boundedHistory{timeout: tc.timeout}}
+		got := b.drainTimeout()
+		if got != tc.want {
+			t.Errorf("timeout %v: drain = %v, want %v", tc.timeout, got, tc.want)
+		}
+		if record := state.RecordBudget(b.history, 0); got <= record {
+			t.Errorf("timeout %v: drain %v does not outlast the record budget %v", tc.timeout, got, record)
+		}
 	}
 }
 

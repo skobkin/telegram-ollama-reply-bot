@@ -153,8 +153,7 @@ func verifyStartupModels(ctx context.Context, main, image *llm.Service, imageChe
 // selected or not served, and reports whether any was. A missing model does
 // not stop the boot: the admin picks one in the menu, and until then the
 // feature replies that no model is selected or stays quiet.
-// REBASE(#231): once historyd lands, raise a models.unavailable adminalert
-// incident here as well (#230).
+// TODO(#230): raise a models.unavailable adminalert incident here as well.
 func reportMissingModels(result map[string]bool, logger *slog.Logger) bool {
 	missing := make([]string, 0, len(result))
 	for feature, available := range result {

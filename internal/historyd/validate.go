@@ -34,6 +34,12 @@ const (
 	maxKeywordBytes = 256
 )
 
+// MaxURLsPerRemember is the most URLs one RememberSearchURLs call carries to
+// the daemon: the client keeps the newest ones (fitURLs), so a tool that
+// remembers more in one call loses the oldest of what it just showed. The
+// per-stream bound is the engine's own, as the daemon runs the memory store.
+const MaxURLsPerRemember = maxURLs
+
 // Validation errors wrap state.ErrInvalid with constant text: request content
 // never reaches an error message.
 var (

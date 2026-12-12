@@ -20,7 +20,7 @@
 | `HISTORYD__LISTEN_ADDR` | Required; there is no default bind |
 | `HISTORYD__AUTH_TOKEN` | Required: at least 32 bytes of visible ASCII (no spaces); registered in the daemon's secret scrubber |
 | `STATE__*` limits | Same meaning as in the bot; the daemon has larger defaults for `STATE__HISTORY_MAX_BYTES` (384 MiB) and `STATE__MAX_BYTES` (512 MiB). Every limit must be positive |
-| `LOG__LEVEL` | As in the bot |
+| `LOG__LEVEL` | Daemon log level (`debug`, `info`, `warn`, `error`; default `info`). The bot no longer reads it: its level is the `log_level` runtime setting |
 
 The daemon reads only `HISTORYD__*`, `STATE__*` and `LOG__*`.
 

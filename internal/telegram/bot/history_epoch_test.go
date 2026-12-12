@@ -216,7 +216,7 @@ func TestTurnWithRestartedHistoryInToolLoopIsDropped(t *testing.T) {
 	msg := *pipelineGroupUpdate(21, "question").Message
 	done := make(chan turnEffects, 1)
 	go func() {
-		done <- p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{PreviewMode: adminconfig.PreviewModeTools}, turnOptions{trigger: llmcontext.TriggerMention, withPreview: true, typingFallback: true})
+		done <- p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{PreviewMode: adminconfig.PreviewModeTools, Runtime: adminconfig.DefaultRuntimeSettings()}, turnOptions{trigger: llmcontext.TriggerMention, withPreview: true, typingFallback: true})
 	}()
 	waitForCondition(t, 2*time.Second, "preview", func() bool { return wire.callCount("sendMessage") == 1 })
 	close(gate)
@@ -266,7 +266,7 @@ func TestTurnWithRestartedHistoryKeepsAppliedSideEffects(t *testing.T) {
 	p.llm.responses = []llm.Response{calls}
 	p.useToolRuntime(p.llm, history)
 
-	effects := p.bot.runConversationTurn(context.Background(), msg, user, adminconfig.ResolvedChatConfig{}, turnOptions{trigger: llmcontext.TriggerMention, errorPolicy: explicitErrors, typingFallback: true})
+	effects := p.bot.runConversationTurn(context.Background(), msg, user, adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}, turnOptions{trigger: llmcontext.TriggerMention, errorPolicy: explicitErrors, typingFallback: true})
 
 	if want := (turnEffects{ReactionConfirmed: true, Failure: turnFailureHistory}); effects != want {
 		t.Fatalf("effects = %+v, want %+v", effects, want)
@@ -295,7 +295,7 @@ func TestTurnWithRestartedHistoryAndGenerationErrorSendsNoNotice(t *testing.T) {
 			p.useToolRuntime(pinBreakingLLM{p.llm}, p.history)
 
 			msg := *pipelineGroupUpdate(21, "question").Message
-			effects := p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{}, opts)
+			effects := p.bot.runConversationTurn(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}, opts)
 
 			if effects.Failure != turnFailureHistory {
 				t.Fatalf("failure = %v, want turnFailureHistory", effects.Failure)
@@ -322,7 +322,7 @@ func TestProactiveTurnWithRestartedHistoryIsSilent(t *testing.T) {
 	p.useToolRuntime(pinBreakingLLM{p.llm}, p.history)
 
 	msg := *pipelineGroupUpdate(21, "chatter").Message
-	effects := p.bot.runProactiveReply(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{}, nil)
+	effects := p.bot.runProactiveReply(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{Runtime: adminconfig.DefaultRuntimeSettings()}, nil)
 
 	if want := (turnEffects{Failure: turnFailureHistory}); effects != want {
 		t.Fatalf("effects = %+v, want %+v", effects, want)

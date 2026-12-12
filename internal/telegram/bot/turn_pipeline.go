@@ -339,12 +339,11 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		// as content-free here as in the failure logs below (silent turns
 		// sanitize it at the source).
 		run.Fail()
-		fields := []any{"chat_id", message.Chat.ID, "topic_id", message.MessageThreadID, "error", err}
+		fields := []any{"chat_id", message.Chat.ID, "topic_id", message.MessageThreadID}
 		if generationErr != nil {
 			fields = append(fields, "generation_error", generationErr)
 		}
-		logger.Error("cannot read history for turn", fields...)
-		errreport.Capture(err)
+		b.reportError(logger, "cannot read history for turn", err, fields...)
 
 		// Tools that ran before the restart did apply their side effects.
 		effects := effectsFromCalls(toolCalls, false)
@@ -388,8 +387,8 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		}
 
 		if errors.Is(err, llm.ErrModelNotConfigured) {
-			// REBASE(#231): this is the operator state the models.unavailable
-			// adminalert (#230) should surface; the user only gets the hint.
+			// TODO(#230): this is the operator state a models.unavailable
+			// adminalert should surface; the user only gets the hint.
 			logger.Warn("reply refused: no chat model is selected", "chat_id", message.Chat.ID)
 			_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(chatID, noChatModelText)))
 

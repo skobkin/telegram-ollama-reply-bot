@@ -141,7 +141,8 @@ type Bot struct {
 	availability state.AvailabilitySource
 	// gate is the update gate Run installed; nil before Run.
 	gate atomic.Pointer[updateGate]
-	// oldMessagesSkipped counts old messages answerableMessage stopped.
+	// oldMessagesSkipped counts old messages answerableMessage stopped and
+	// proactive tasks whose message turned old in the queue.
 	oldMessagesSkipped atomic.Int64
 	// futureDateWarnedAt is when the clock-skew warning was last logged
 	// (Unix nanoseconds; 0 for never).

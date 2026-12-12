@@ -15,7 +15,6 @@ import (
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
-	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/telegram/transport"
 	"telegram-ollama-reply-bot/internal/vision"
@@ -159,13 +158,6 @@ func (b *Bot) withinProcessingDeadline(ctx context.Context, work func(ctx contex
 // operation's settings snapshot, so a settings change never shortens or
 // extends an operation already running; a non-positive timeout means no
 // deadline.
-//
-// REBASE(#231): one snapshot timeout covers the whole explicit turn. A
-// proactive operation uses it for each of its own budgets instead: the
-// image recognition before the decision and the action turn each get a
-// deadline of this length (the decision has its own timeout, and the
-// preflight a fixed one). Keep passing the snapshot value through. Remove
-// this note after the rebase.
 func (b *Bot) withProcessingDeadline(baseCtx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if baseCtx == nil {
 		baseCtx = b.ctx
@@ -218,10 +210,6 @@ func (b *Bot) hydrateMessagesWithImageDescriptions(ctx context.Context, messages
 // off, the decision only reads descriptions the cache already holds: the
 // recognizer runs after the decision, in the reaction or reply turn, for the
 // images that turn answers.
-//
-// REBASE(#231): this cache-only variant belongs to the decision history
-// read and the target hydration. Keep it on both when history reads gain a
-// context and typed errors. Remove this note after the rebase.
 func decisionImageRecognitionOf(resolved adminconfig.ResolvedChatConfig) llmcontext.ImageRecognition {
 	images := imageRecognitionOf(resolved)
 	images.CachedOnly = !resolved.DescribeImagesBeforeDeciding
@@ -276,7 +264,7 @@ func (b *Bot) describePendingImages(ctx context.Context, pending []*state.Messag
 		return
 	}
 	if err != nil {
-		b.loggerFromContext(ctx).Warn("image cache read failed, describing the images", "error", err, "images", len(metas))
+		b.loggerFromContext(ctx).Warn("image cache read failed, treating the images as uncached", "error", err, "images", len(metas))
 		cached = nil
 	}
 
@@ -368,7 +356,7 @@ func (b *Bot) describeSingleImage(ctx context.Context, msg *state.Message, image
 		return
 	}
 	if err != nil {
-		b.loggerFromContext(ctx).Warn("image cache read failed, describing the image", "error", err)
+		b.loggerFromContext(ctx).Warn("image cache read failed, treating the image as uncached", "error", err)
 		hit = false
 	}
 	if hit {
@@ -397,8 +385,7 @@ func (b *Bot) describeAndCacheImage(ctx context.Context, meta *state.ImageMeta, 
 
 		return "", false
 	case err != nil:
-		b.loggerFromContext(ctx).Error("failed to describe image", "error", err, "file_id", meta.FileID)
-		errreport.Capture(err)
+		b.reportError(b.loggerFromContext(ctx), "failed to describe image", err, "file_id", meta.FileID)
 
 		return "", false
 	}

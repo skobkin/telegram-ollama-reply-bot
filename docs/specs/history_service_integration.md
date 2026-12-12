@@ -36,15 +36,16 @@ alert's grace sends no message.
   `ErrUnavailable`; the caller's own cancellation and deadline pass through unchanged.
 - History reads, appends with a message ID, reaction calls, conversation stats and image cache reads
   retry `ErrUnavailable`, with up to three attempts. Everything else is sent once: appends without a
-  message ID, remembered search URLs, resets, the summary commit, image `Set`, `Health` and `Hello`.
+  message ID, remembered tool URLs, resets, the summary commit, image `Set`, `Health` and `Hello`.
   For `Hello` that is per client call: startup repeats the call itself (§2).
 - After `EPOCH_CHANGED` the client adopts the daemon's epoch and resends the call once, which is
   safe because the daemon rejects it before the handler runs. Never resent: the summary commit, and
   a history read of a turn that is already pinned to an epoch.
 - Requests are fitted to the daemon's bounds rather than refused: long message texts, image
   descriptions and summaries are cut at a rune boundary, only the nearest three quoted messages are
-  kept, long search URLs are dropped and only the newest 64 kept, and invalid UTF-8 is replaced. A
-  cut message is logged at WARN. Search queries are not cut: an over-long one is `ErrInvalid`.
+  kept, long tool-returned URLs (search and feed results) are dropped and only the newest 64 of one
+  call kept (the feed tools return at most 30 per call), and invalid UTF-8 is replaced. A cut message
+  is logged at WARN. Search queries are not cut: an over-long one is `ErrInvalid`.
 - Plain HTTP ignores the proxy environment, so the token and history never cross a proxy in clear
   text; HTTPS follows it. Redirects are not followed.
 - `AlreadyPresent` is reported to callers only when the first attempt returned it; after a retry the
@@ -133,10 +134,10 @@ call (the image or the URL is there), no store read is made and the call succeed
 This is not fail-open: nothing is answered from partial history, only from the request itself. Any
 case that needs the store fails closed.
 
-Summarization folds at most 200 messages per read. A pass may plan a chunk of up to twice
-`HistorySummaryThreshold` messages, so with a threshold above 100 a backlog beyond 200 messages is
-summarized in chunks of 200, each committed on its own, within one pass (bounded by the pass's
-chunk limit; the rest continues on later triggers).
+Summarization folds at most 200 messages per read. A pass may plan a chunk of up to twice the
+*Summarize after* setting, whose maximum (100) keeps a chunk within that read limit. A larger
+backlog is summarized chunk by chunk, each committed on its own, within one pass (bounded by the
+pass's chunk limit; the rest continues on later triggers).
 
 Scheduled tasks (#175) wait with `WaitAvailable`, bounded by their own timeout, then use their
 normal failure path.
@@ -149,6 +150,10 @@ normal failure path.
   link auto-summary or bot reaction. The global admin setting `stale_message_age` ("Skip replies to
   messages older than") takes `2m`, `5m`, `10m` (default), `30m`, `1h`, `3h` or `off`. A message
   without a date is never old. This applies to both backends.
+- A proactive decision task checks the age again once it holds its chat's slot: a message can turn
+  old while it waits behind the operations ahead of it (each may spend image recognition, the
+  decision and the action). Such a task ends before the decision, counted as an old message and as
+  lost eligibility in the interaction statistics.
 - Old messages that would be handled before history are dropped unrecorded: admin commands,
   `/stats`, `/reset`, unknown commands, replies to admin prompts and shared chats sent to the admin
   menu. Old user commands (`/start`, `/help`, `/summarize` and its alias `/s`) are recorded but not

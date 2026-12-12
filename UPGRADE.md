@@ -4,11 +4,12 @@
 
 ### Old, repeated and unrecorded messages (#150)
 
-The database is migrated automatically (schema v19). No configuration change is needed.
+The database is migrated automatically (schema v20). No configuration change is needed.
 
 - **Behavior change**: a message older than the new `Skip replies to messages older than` setting (default 10 minutes) is
   recorded in history but not answered: no reply, reaction or summary, and old commands are ignored. This applies with
-  either history backend, for example after the bot was paused or offline.
+  either history backend, for example after the bot was paused or offline. A proactive decision whose message waited
+  in its chat's queue (see "Separate time budgets" below) until it became that old is skipped as well.
 - **To keep the previous behavior**: set it to `Off (always reply)` in the `💬 Replies & history` section of the
   global settings in the admin UI.
 - **Behavior change**, either backend: a message Telegram delivers again while it is already in history is no longer
@@ -31,10 +32,26 @@ Only for `STATE__BACKEND=remote`. No bot variable changes are needed; the deploy
 - Deployment, sizing and update guidance for the daemon is in
   [`docs/external_history.md`](docs/external_history.md).
 - **Action needed**: set `stop_grace_period` for the bot in remote mode to at least 30 s with the default timeout (see
-  the rule in the guide's [Shutdown](docs/external_history.md#shutdown) section). The shutdown drain is not bounded by
-  `BOT__PROCESSING_TIMEOUT`, and Docker's default of 10 s can cut it short.
+  the rule in the guide's [Shutdown](docs/external_history.md#shutdown) section). In remote mode the bot waits for its
+  update handlers for up to `2 × STATE__REMOTE__TIMEOUT + 5 s` (15 s by default) instead of the 10 s of #235, so that a
+  message Telegram already confirmed is still recorded. The *Processing timeout* setting plays no part in the shutdown,
+  and Docker's default of 10 s can cut it short.
 - **Action needed**: give the daemon its own image tag. With a tag shared with the bot, an update recreates the daemon
   as well and resets the history ([Updating](docs/external_history.md#updating)).
+
+### Subcommands (#150)
+
+No database change is needed. This is a breaking change to how the binary starts.
+
+- **Breaking**: the binary now requires a subcommand, `bot` or `historyd`. Without one it prints usage and exits with
+  code 2. `bot` is the Telegram bot as before; `historyd` is the optional history daemon.
+- **No action needed** if you run the image with `docker run image` or a compose service without `command:`: the image
+  now has `ENTRYPOINT ["/app/app"]` and `CMD ["bot"]`, so the default is unchanged.
+- **Action needed** if you set a custom `command:` or `entrypoint:`, or pass `/app/app` after the image name: the
+  `command:` (or the arguments after the image name) is now handed to `/app/app` as its arguments, so replace it with
+  `["bot"]` or drop it. A custom `entrypoint:` that runs `/app/app` must add `bot` as its first argument.
+- **Action needed** if you start a release-archive binary (or `go run ./cmd/bot`) yourself, for example from systemd:
+  append `bot` to the command line, such as `telegram-llm-bot bot`.
 
 ### Runtime settings move to the admin menu (#139)
 
@@ -84,7 +101,7 @@ variables in the README table stay in the environment.
   never sent to the other back-end instead), the bot logs a warning and the 🖼 Images section says why.
 - **Log level**: applied from the database as soon as it is open, before the Telegram checks; only the first lines
   use `info`. The dashboard warns while it is `debug`. The official image no longer sets `LOG__LEVEL`; the variable is
-  exempt from the startup warning because the planned history daemon will read it.
+  exempt from the startup warning because the history daemon (#150) reads it.
 - **New settings**: `Decision history` (🧠 Interactivity, default `10` messages) caps the history sent to System One
   decisions, which used to get the whole reply window and could exceed the backend's context. `Sticker cooldown`
   (🛠 Tools ▸ ⚙ General) replaces the fixed 30-second spacing of proactive stickers.
@@ -203,20 +220,6 @@ hold its chat's queue is now recognition + decision + action instead of the proc
 decision timeout for a slow backend, expect messages in a busy chat to wait longer behind one another. No setting
 changes are needed.
 
-### Subcommands (#150)
-
-No database change is needed. This is a breaking change to how the binary starts.
-
-- **Breaking**: the binary now requires a subcommand. Without one it prints usage and exits with code 2. `bot` is the
-  Telegram bot as before.
-- **No action needed** if you run the image with `docker run image` or a compose service without `command:`: the image
-  now has `ENTRYPOINT ["/app/app"]` and `CMD ["bot"]`, so the default is unchanged.
-- **Action needed** if you set a custom `command:` or `entrypoint:`, or pass `/app/app` after the image name: the
-  `command:` (or the arguments after the image name) is now handed to `/app/app` as its arguments, so replace it with
-  `["bot"]` or drop it. A custom `entrypoint:` that runs `/app/app` must add `bot` as its first argument.
-- **Action needed** if you start a release-archive binary (or `go run ./cmd/bot`) yourself, for example from systemd:
-  append `bot` to the command line, such as `telegram-llm-bot bot`.
-
 ### Web admin UI and health check (#240)
 
 No database change is needed. Nothing changes until you set one of the new variables.
@@ -261,7 +264,7 @@ No database change is needed. Nothing changes until you set one of the new varia
   `id` claim is used, with no fallback to `sub`), whether Telegram echoes `nonce`, whether it enforces PKCE and how it
   matches redirect URLs are unconfirmed. If sign-in fails after you enable it, check the bot's log first: a message
   that the token "carries no numeric user id" points at the claim. The Telegram `/admin` menu is unaffected.
-- **Subcommands**: `bot` still takes no arguments; `health` takes exactly one, `bot`.
+- **Subcommands**: `bot` and `historyd` take no arguments; `health` takes exactly one, `bot`.
 
 ## 0.34.0 — changes since 0.33.3
 

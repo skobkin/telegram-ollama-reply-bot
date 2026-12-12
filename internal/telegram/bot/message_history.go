@@ -101,9 +101,8 @@ func (b *Bot) recordBotMessage(ctx context.Context, scope state.ConversationScop
 	if err != nil {
 		// Without the stored message there is nothing for held reactions to
 		// target, so the replay is skipped too.
-		b.loggerFromContext(ctx).Error("cannot record bot message in history",
-			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", msg.MessageID, "error", err)
-		errreport.Capture(err)
+		b.reportError(b.loggerFromContext(ctx), "cannot record bot message in history", err,
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", msg.MessageID)
 
 		return
 	}

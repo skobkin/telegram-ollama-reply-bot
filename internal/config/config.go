@@ -69,10 +69,8 @@ type SentryConfig struct {
 }
 
 // LoggingConfig contains configuration for structured logging. The bot no
-// longer reads it: its log level is the log_level runtime setting.
-//
-// REBASE(#231): kept on purpose for HistorydConfig.Log — the history daemon
-// reads its level from the environment. Remove this note after the rebase.
+// longer reads it: its log level is the log_level runtime setting. The
+// history daemon still reads LOG__LEVEL through HistorydConfig.Log.
 type LoggingConfig struct {
 	Level string `koanf:"level"`
 }

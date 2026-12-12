@@ -309,7 +309,7 @@ var runtimeFields = []runtimeField{
 	}, func(s *RuntimeSettings) *time.Duration { return &s.ProcessingTimeout }),
 	intField(FieldSpec{
 		Name: "history_window", Label: "History window", Unit: "messages",
-		Help: "How many recent messages the model sees word for word. Older messages are folded into a summary. 0 sends the whole stored history and never summarizes.",
+		Help: "How many recent messages the model sees word for word. Older messages are folded into a summary. 0 sends the whole stored history and never summarizes; with the history daemon a very long chat can then become unreadable.",
 		Min:  0, Max: 200, Default: "15", Presets: []string{"10", "15", "30"},
 	}, func(s *RuntimeSettings) *int { return &s.HistoryWindow }),
 	intField(FieldSpec{

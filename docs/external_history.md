@@ -55,7 +55,7 @@ The daemon reads only `HISTORYD__*`, `STATE__*` and `LOG__*`. It needs no Telegr
 | `STATE__IMAGE_CACHE_MAX_BYTES` | `67108864` (64 MiB) | Image description cache budget |
 | `STATE__HISTORY_STREAMS_MAX` | `1024` | Conversations (chat or topic) kept |
 | `STATE__IMAGE_CACHE_TTL` | `24h` | Lifetime of a cached image description (Go duration) |
-| `LOG__LEVEL` | `info` | As in the bot |
+| `LOG__LEVEL` | `info` | Daemon log level: `debug`, `info`, `warn` or `error`. The bot sets its own level in the admin menu (⚙ System ▸ Log level) |
 
 Every `STATE__*` value must be positive, or the daemon refuses to start. The daemon's total and
 history budgets are larger than the bot's own defaults; the other three match them.
@@ -87,17 +87,6 @@ ignored, and the bot logs this WARN at startup:
 ```text
 history limits are ignored with the remote backend, set them on the daemon
 ```
-
-Remote mode refuses history limits that would leave the bot's reads unbounded. The bot then exits
-at startup with one of these errors, which name the variables like this:
-
-```text
-BOT__UNCOMPRESSED_HISTORY_LIMIT (or LLM__UNCOMPRESSED_HISTORY_LIMIT, which overrides it) must be positive with STATE__BACKEND=remote
-BOT__HISTORY_SUMMARY_THRESHOLD (or LLM__HISTORY_SUMMARY_THRESHOLD, which overrides it) must not be negative with STATE__BACKEND=remote
-BOT__HISTORY_SUMMARY_THRESHOLD (or LLM__HISTORY_SUMMARY_THRESHOLD, which overrides it) is too large: the limit plus twice the threshold must fit an integer, with BOT__UNCOMPRESSED_HISTORY_LIMIT (or LLM__UNCOMPRESSED_HISTORY_LIMIT, which overrides it)
-```
-
-So `LLM__UNCOMPRESSED_HISTORY_LIMIT=0` (no summarization) is not allowed with the remote backend.
 
 ### Administrators
 
@@ -245,8 +234,9 @@ fragment rounds it up to `1700m`. Recompute it when you change `STATE__MAX_BYTES
 - Reaching the budget trims history (the oldest messages of a conversation, or whole
   conversations); the daemon does not grow past it.
 - A limit set too low turns into an OOM kill, which is a daemon restart: a full reset. Err high.
-- The bot's own context limits keep its reads small: one read asks for at most
-  `LLM__UNCOMPRESSED_HISTORY_LIMIT + 2 × LLM__HISTORY_SUMMARY_THRESHOLD` messages.
+- The bot's history settings keep its reads small: one read asks for at most *History window* +
+  2 × *Summarize after* messages (💬 Replies & history in the admin menu). A window of 0 reads the
+  whole history (see [Known limitations](#known-limitations)).
 
 ## What happens during an outage
 
@@ -334,8 +324,8 @@ and only then does an outage show as `unavailable`.
 
 Set `stop_grace_period: 30s` on the bot in remote mode. Docker's default 10 s can be too short.
 
-At shutdown the bot cancels every update handler at once; it does not wait for
-`BOT__PROCESSING_TIMEOUT`, which plays no part in the shutdown. A cancelled handler can still finish
+At shutdown the bot cancels every update handler at once; it does not wait for the *Processing
+timeout* setting, which plays no part in the shutdown. A cancelled handler can still finish
 work that must not be lost, side by side with the others:
 
 | Work | Time budget |
@@ -344,7 +334,10 @@ work that must not be lost, side by side with the others:
 | Writing an image description to the cache | 5 s |
 | Deleting a live preview message | 3 s |
 
-Then, one after the other:
+The bot waits for the handlers for at most `2 × STATE__REMOTE__TIMEOUT + 5 s`, and never less than
+10 s (15 s by default), which covers the longest of these. A handler still running then is left
+behind (logged as `update handlers still running after the shutdown deadline`, with a count), and
+the bot goes on with the remaining steps, one after the other:
 
 | Step | Time budget |
 |---|---|
@@ -353,21 +346,20 @@ Then, one after the other:
 | Sending alerts still due (such as a pending "Resolved") | 3 s |
 | Sentry flush | 2 s |
 
-The worst case with the defaults is 11 + 5 + 3 + 3 + 2 = 24 s, so 30 s leaves a margin. For another
-timeout use `2 × STATE__REMOTE__TIMEOUT + 15 s`, rounded up to the next 10 s (40 s at
+The worst case with the defaults is 15 + 5 + 3 + 3 + 2 = 28 s, so 30 s leaves a margin. For another
+timeout use `2 × STATE__REMOTE__TIMEOUT + 18 s`, rounded up to the next 10 s (40 s at
 `STATE__REMOTE__TIMEOUT=10s`). With a healthy daemon the shutdown is normally much shorter; the
 worst case comes from a daemon that is already stopped, as with `docker compose down`.
 
-This is not a hard bound: the handler drain has no deadline of its own and relies on every handler
-honouring cancellation, and closing MCP sessions (when MCP is enabled) is not counted. A kill at the
-end of the grace costs the last statistics flush, outbox entries not yet stored (bot messages
-missing from history after the restart), a pending "Resolved" message and unsent Sentry events. It
-does not corrupt history or the database.
+Closing MCP sessions (when MCP is enabled) is not counted. A kill at the end of the grace costs the
+last statistics flush, outbox entries not yet stored (bot messages missing from history after the
+restart), a pending "Resolved" message and unsent Sentry events. It does not corrupt history or the
+database.
 
 The daemon stops within 5 s, so Docker's default 10 s is enough for it.
 
-With the `memory` backend the same budgets (without the outbox) add up to about 15 s, so Docker's
-default 10 s can already cut the final statistics flush there too.
+With the `memory` backend the handler wait is 10 s and the same steps (without the outbox) add up to
+at most 20 s, so Docker's default 10 s can already cut the final statistics flush there too.
 
 ## Monitoring
 
@@ -500,4 +492,6 @@ it starts paused, and with `depends_on` Compose recreates a changed daemon when 
   the stale-message age: during an outage, learn the state from the alerts and the logs.
 - There is no high availability or replication, by design: the daemon is one process with one
   copy of the data.
-- The bot's shutdown drain has no hard upper bound (see [Shutdown](#shutdown)).
+- A *History window* of 0 (💬 Replies & history) sends a chat's whole history with every reply.
+  Through the daemon a read over 16 MiB fails, and that chat then gets no replies (logged as
+  `cannot read history for turn`); such a history is far beyond any model's context anyway.

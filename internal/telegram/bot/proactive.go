@@ -82,7 +82,7 @@ func (b *Bot) SetProactiveDecisions(client interactivity.DecisionClient, persona
 			// processing timeout: reads are bounded like the preflight,
 			// the request by the decision timeout.
 			Timeout:     resolved.Runtime.DecisionTimeout,
-			ReadTimeout: participationPreflightTimeout,
+			ReadTimeout: decisionReadTimeout(b.history),
 		}, b.logger)
 		if err != nil {
 			// Wiring misconfiguration: treated as feature-off for this task.
@@ -184,6 +184,14 @@ func (b *Bot) evaluateProactiveParticipation(ctx context.Context, message t.Mess
 	}
 }
 
+// decisionReadTimeout bounds each read of the decision context. With the
+// remote history backend it covers one daemon operation with its retries, like
+// a confirmed send's record budget, so a slow daemon fails as a history error
+// rather than as a decision timeout.
+func decisionReadTimeout(history state.ConversationStore) time.Duration {
+	return max(participationPreflightTimeout, state.RecordBudget(history, 0))
+}
+
 // participationPreflightTimeout bounds the reads before a proactive
 // operation's processing deadline exists: the access check and the settings
 // snapshot that gives that deadline its length. They are local store reads,
@@ -249,6 +257,18 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 		return
 	}
 
+	// A task can also wait behind the chat slot until its message is old:
+	// each operation ahead of it may spend recognition + decision + action.
+	// The old-message age bounds that wait as it bounds a backlog at ingress,
+	// and the message, already recorded, just gets no proactive answer.
+	if age, old := b.messageOldNow(preflightCtx, logger, message); old {
+		b.oldMessagesSkipped.Add(1)
+		logger.Info("proactive participation skipped", "reason", "message became old in the queue", "age", age.Round(time.Second))
+		b.stats.RecordPreflight(statistics.PreflightObservation{Epoch: epoch, ChatID: message.Chat.ID, Kind: statistics.PreflightEligibilityLost})
+
+		return
+	}
+
 	// The operation runs on sequential budgets, none of which wraps the
 	// others (#232): the preflight reads (the one deadline above, which also
 	// covers the persona capture below), the image recognition before the
@@ -256,11 +276,6 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// (the engine's decision timeout), and — on a react or reply — a fresh
 	// processing deadline for the action turn. The slot wait and the
 	// preflight reads never consume an inference budget.
-	//
-	// REBASE(#231): the per-chat slot is held for all of them, so the worst
-	// case grows to recognition + decision + action. Bound stale queued
-	// decisions with #231's "skip replies to messages older than" setting,
-	// not with a cap here. Remove this note after the rebase.
 	recognition := b.newRecognitionBudget(ctx, resolved.Runtime.ProcessingTimeout)
 	defer recognition.release()
 
@@ -313,10 +328,6 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 			// engine excludes it from the history snapshot by chat and
 			// message ID.
 			prepared := b.tgUserMessageToMessageData(taskCtx, message, true)
-			// REBASE(#231): cache-only unless the "Describe images before
-			// deciding" switch is on; the action turn describes whatever
-			// is still undescribed. Remove this note after the rebase.
-			//
 			// Recognition runs under the operation's shared recognition
 			// deadline, never under the engine's context: the decision
 			// timeout is about the decision backend only.
@@ -405,10 +416,6 @@ func (b *Bot) evaluateParticipation(ctx context.Context, message t.Message, epoc
 	// engine consumed. Dispatch is recorded BEFORE the turn starts and the
 	// completion observation AFTER it returns — the two ledger entries bound
 	// every in-flight execution, and the duration spans exactly that range.
-	//
-	// REBASE(#231): the action starts a fresh processing deadline of its
-	// own; neither the recognition nor the decision spent any of it.
-	// Remove this note after the rebase.
 	actionCtx, cancelAction := b.withProcessingDeadline(ctx, resolved.Runtime.ProcessingTimeout)
 	defer cancelAction()
 	generationModel := resolved.ChatModel
@@ -529,10 +536,6 @@ type botDecisionHistory struct {
 
 // DecisionHistory hydrates under the shared recognition deadline: the
 // engine's read context bounds the read itself, not the recognizer calls.
-//
-// REBASE(#231): once the store read takes a context, give it ctx (the
-// engine's short read bound) and keep the hydration on the recognition
-// context. Remove this note after the rebase.
 func (h botDecisionHistory) DecisionHistory(ctx context.Context, scope state.ConversationScope) (interactivity.HistorySnapshot, error) {
 	hydrationCtx := h.recognition.contextFor(ctx, h.images)
 	messages, earlierSummary, err := h.builder.DecisionHistory(ctx, hydrationCtx, scope, h.window, h.limit, h.images)

@@ -24,13 +24,6 @@ type HydrateFunc func(context.Context, []state.Message, ImageRecognition) []stat
 
 // ImageRecognition is one operation's image recognition setting, from its
 // settings snapshot: whether images are described, and by which recognizer.
-//
-// REBASE(#231): the hydrate closure gets the image recognition setting of
-// the operation's snapshot. Keep passing it when history reads gain a
-// context and typed errors. The proactive decision hydrates with CachedOnly
-// set while the "Describe images before deciding" switch is off: keep that
-// variant on the decision-history read (#232). Remove this note after the
-// rebase.
 type ImageRecognition struct {
 	Enabled    bool
 	Recognizer string
@@ -62,10 +55,6 @@ type ReplyInput struct {
 // Window bounds the history one operation forwards to a model. It comes
 // from the settings snapshot of the operation, so a settings change never
 // resizes an operation already running.
-//
-// REBASE(#231): the window and the decision limit are per operation and come
-// from the settings snapshot. Keep them per call when history reads gain a
-// context and typed errors. Remove this note after the rebase.
 type Window struct {
 	// Recent is the newest messages kept while no summary exists; 0 keeps
 	// the whole history (summarization off).
@@ -161,7 +150,12 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 // the hydration, which a proactive decision runs on its own shared
 // recognition deadline.
 func (b *ReplyBuilder) DecisionHistory(ctx, hydrationCtx context.Context, scope state.ConversationScope, window Window, limit int, images ImageRecognition) ([]state.Message, string, error) {
-	tail, err := b.history.ReadTail(ctx, scope, tailQuery(window))
+	// The cap goes into the read, so the store never sends more than the
+	// decision keeps; both tail selections keep the newest messages.
+	query := tailQuery(window)
+	query.RecentLimit = capLimit(query.RecentLimit, limit)
+	query.SummaryTailLimit = capLimit(query.SummaryTailLimit, limit)
+	tail, err := b.history.ReadTail(ctx, scope, query)
 	if err != nil {
 		return nil, "", fmt.Errorf("read history tail: %w", err)
 	}
@@ -179,6 +173,15 @@ func (b *ReplyBuilder) DecisionHistory(ctx, hydrationCtx context.Context, scope 
 // clamp once one does.
 func tailQuery(window Window) state.TailQuery {
 	return state.TailQuery{RecentLimit: window.Recent, SummaryTailLimit: window.SummaryTail}
+}
+
+// capLimit is the smaller of two limits where 0 means unlimited.
+func capLimit(limit, maxLimit int) int {
+	if maxLimit > 0 && (limit == 0 || limit > maxLimit) {
+		return maxLimit
+	}
+
+	return limit
 }
 
 func RenderMessagesPlainText(messages []state.Message) string {

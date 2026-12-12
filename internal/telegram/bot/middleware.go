@@ -7,7 +7,6 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
-	"telegram-ollama-reply-bot/internal/support/errreport"
 
 	t "github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
@@ -218,9 +217,8 @@ func (b *Bot) chatHistory(ctx *th.Context, update t.Update) error {
 	outcome := ingressNotRecorded
 	switch {
 	case err != nil:
-		logger.Error("cannot save message to history",
-			"chat_id", message.Chat.ID, "message_id", message.MessageID, "error", err)
-		errreport.Capture(err)
+		b.reportError(logger, "cannot save message to history", err,
+			"chat_id", message.Chat.ID, "message_id", message.MessageID)
 	case result.Status == state.AppendQueued:
 		logger.Info("message queued for history, not answering",
 			"chat_id", message.Chat.ID, "message_id", message.MessageID)

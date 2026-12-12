@@ -18,12 +18,9 @@ var envPrefixes = []string{
 }
 
 // unreadEnvExempt are variables under our prefixes that the bot does not
-// read but must not report.
-//
-// REBASE(#231): LOG__LEVEL stays exempt — the history daemon reads it,
-// possibly from an env file shared with the bot. Add HISTORYD to
-// envPrefixes and STATE__BACKEND / STATE__REMOTE__* to the Config tree
-// (they come with historyd's config). Remove this note after the rebase.
+// read but must not report. LOG__LEVEL is read by the history daemon,
+// possibly from an env file shared with the bot. HISTORYD__* is not a bot
+// prefix at all, for the same reason.
 var unreadEnvExempt = []string{"LOG__LEVEL"}
 
 // UnreadEnvVars returns the sorted names of the set environment variables

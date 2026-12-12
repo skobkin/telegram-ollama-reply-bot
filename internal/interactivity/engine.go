@@ -229,10 +229,6 @@ type EngineDeps struct {
 	// ReadTimeout bounds each local read of the decision context: the
 	// persona rendering and the history read. Zero leaves the caller's
 	// context alone.
-	//
-	// REBASE(#231): the history read gains a context and typed errors; it
-	// must run under this bound while any image recognition inside it keeps
-	// the caller's recognition deadline. Remove this note after the rebase.
 	ReadTimeout time.Duration
 }
 

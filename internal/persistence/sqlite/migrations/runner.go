@@ -7,12 +7,6 @@ import (
 	"log/slog"
 )
 
-// REBASE(#231): this branch took v18 for the runtime settings and v19 for the
-// describe-images-before-deciding switch. The historyd branch's
-// add_stale_message_age migration becomes v20 (file, step, target and its
-// tests), and its global column joins every site that lists
-// describe_images_before_deciding (store_helpers.go, store_operations.go).
-// Remove this note after the rebase.
 const targetSchemaVersion = 20
 
 // migrationStep is one schema version. Exactly one of apply and applyEnv is

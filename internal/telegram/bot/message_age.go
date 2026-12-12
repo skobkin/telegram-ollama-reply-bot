@@ -1,6 +1,8 @@
 package bot
 
 import (
+	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -37,18 +39,35 @@ func oldMessageAge(ctx *th.Context) (time.Duration, bool) {
 	return age, old
 }
 
-// staleMessageAge resolves the old-message age. Without the admin service, or
-// when the settings cannot be read, the default applies.
+// staleMessageAge resolves the old-message age for a handler.
 func (b *Bot) staleMessageAge(ctx *th.Context) (time.Duration, bool) {
+	return b.staleMessageLimit(ctx.Context(), b.handlerLogger(ctx))
+}
+
+// staleMessageLimit resolves the old-message age. Without the admin service,
+// or when the settings cannot be read, the default applies.
+func (b *Bot) staleMessageLimit(ctx context.Context, logger *slog.Logger) (time.Duration, bool) {
 	if b.admin != nil {
-		age, enabled, err := b.admin.StaleMessageAge(ctx.Context())
+		age, enabled, err := b.admin.StaleMessageAge(ctx)
 		if err == nil {
 			return age, enabled
 		}
-		b.handlerLogger(ctx).Debug("cannot read the stale message age, using the default", "error", err)
+		logger.Debug("cannot read the stale message age, using the default", "error", err)
 	}
 
 	return adminconfig.DefaultStaleMessageAge.Duration()
+}
+
+// messageOldNow reports whether a message is old by now, with its age. A
+// message without a date is never old.
+func (b *Bot) messageOldNow(ctx context.Context, logger *slog.Logger, message t.Message) (time.Duration, bool) {
+	if message.Date == 0 {
+		return 0, false
+	}
+	limit, enabled := b.staleMessageLimit(ctx, logger)
+	age := time.Since(time.Unix(message.Date, 0))
+
+	return age, enabled && age > limit
 }
 
 // dropStaleCommand is the early half of the old-message rule, registered right
@@ -138,7 +157,7 @@ func (b *Bot) warnFutureDate(ctx *th.Context, age, limit time.Duration, enabled 
 }
 
 // OldMessagesSkipped is how many old messages answerableMessage stopped since
-// start.
+// start, plus the proactive tasks whose message turned old in the queue.
 func (b *Bot) OldMessagesSkipped() int64 {
 	return b.oldMessagesSkipped.Load()
 }

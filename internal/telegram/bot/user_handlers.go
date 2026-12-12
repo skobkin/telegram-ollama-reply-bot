@@ -258,8 +258,7 @@ func (b *Bot) resetHandler(ctx *th.Context, message t.Message) error {
 	b.sendTyping(ctx.Context(), tu.ID(chatID))
 
 	if err := b.ResetChatHistory(ctx.Context(), chatID); err != nil {
-		logger.Error("cannot reset chat history", "chat_id", chatID, "error", err)
-		errreport.Capture(err)
+		b.reportError(logger, "cannot reset chat history", err, "chat_id", chatID)
 
 		// The history is still there: say so instead of confirming a reset
 		// that did not happen. The reset statistic stays untouched.

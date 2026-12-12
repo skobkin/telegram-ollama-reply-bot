@@ -643,7 +643,7 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
   | `👤 Persona` | character name, language, gender | same |
   | `🤖 Models` | generation, summarize, image recognition, image generation, System One decision | generation, System One decision |
   | `🧠 Interactivity` | interactivity mode, interaction profile, System One decision model, decision history, decision timeout, decision request size | interactivity mode, interaction profile, System One decision model |
-  | `💬 Replies & history` | show reply previews, preview mode, processing timeout, history window, summarize after | preview mode |
+  | `💬 Replies & history` | show reply previews, preview mode, processing timeout, history window, summarize after, skip replies to messages older than | preview mode |
   | `📰 Link summaries` | auto summary, minimum article length, repost cooldown, links per message | auto summary |
   | `🛠 Tools ▸ ⚙ General` | tool-call rounds, keep tool history, sticker cooldown | keep tool history |
   | `🛠 Tools ▸ 🔍 Web` | web search, search providers, URL fetching, fetch timeout, size limit, redirects, user agent, extractors | web search, URL fetching |

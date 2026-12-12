@@ -81,7 +81,7 @@ Every operation takes a `context.Context` and returns an `error`.
 | SetEarlierSummary | Compare-and-set summary commit |
 | SetMessageReactions | User reactions on a bot message, ordered by Telegram update ID, chat-wide lookup |
 | SetBotReaction | The bot's reaction on a user message, idempotent |
-| RememberSearchURLs / SearchURLs | Bounded per-scope set of web search result URLs |
+| RememberSearchURLs / SearchURLs | Bounded per-scope set (256) of URLs returned by web search and the feed tools |
 | Reset / ResetChat | Drop one scope or a whole chat |
 | Stats | Content-free aggregates |
 
