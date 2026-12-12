@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package historyd.v1;
+
+import "historyd/v1/history.proto";
+
+option go_package = "telegram-ollama-reply-bot/internal/historyd/gen/historyd/v1;historydv1";
+
+// ImageCacheService mirrors state.ImageStore one RPC per method. A missing
+// meta or one with an empty cache key is a miss, never an error.
+service ImageCacheService {
+  // Get mirrors ImageStore.Get.
+  rpc Get(ImageGetRequest) returns (ImageGetResponse);
+  // GetMany mirrors ImageStore.GetMany.
+  rpc GetMany(ImageGetManyRequest) returns (ImageGetManyResponse);
+  // Set mirrors ImageStore.Set.
+  rpc Set(ImageSetRequest) returns (ImageSetResponse);
+  // Stats mirrors ImageStore.Stats.
+  rpc Stats(ImageStatsRequest) returns (ImageStatsResponse);
+}
+
+// ImageStats mirrors state.ImageStats.
+message ImageStats {
+  int64 entries = 1;
+  int64 approx_bytes = 2;
+  int64 hits = 3;
+  int64 misses = 4;
+  int64 evictions = 5;
+}
+
+message ImageGetRequest {
+  ImageMeta meta = 1;
+}
+
+message ImageGetResponse {
+  bool found = 1;
+  string description = 2;
+}
+
+message ImageGetManyRequest {
+  repeated ImageMeta metas = 1;
+}
+
+// ImageGetManyResponse holds the hits only, keyed by cache key.
+message ImageGetManyResponse {
+  map<string, string> descriptions = 1;
+}
+
+message ImageSetRequest {
+  ImageMeta meta = 1;
+  string description = 2;
+}
+
+message ImageSetResponse {}
+
+message ImageStatsRequest {}
+
+message ImageStatsResponse {
+  ImageStats stats = 1;
+}

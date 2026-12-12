@@ -18,8 +18,11 @@
 | Variable | Rule |
 |---|---|
 | `HISTORYD__LISTEN_ADDR` | Required; there is no default bind |
-| `HISTORYD__AUTH_TOKEN` | Required, with a minimum length; registered in the daemon's secret scrubber |
-| `STATE__*` limits | Same meaning as in the bot; the daemon has larger defaults for `STATE__HISTORY_MAX_BYTES` and `STATE__MAX_BYTES` |
+| `HISTORYD__AUTH_TOKEN` | Required: at least 32 bytes of visible ASCII (no spaces); registered in the daemon's secret scrubber |
+| `STATE__*` limits | Same meaning as in the bot; the daemon has larger defaults for `STATE__HISTORY_MAX_BYTES` (384 MiB) and `STATE__MAX_BYTES` (512 MiB). Every limit must be positive |
+| `LOG__LEVEL` | As in the bot |
+
+The daemon reads only `HISTORYD__*`, `STATE__*` and `LOG__*`.
 
 ## 3. Protocol
 
@@ -49,3 +52,71 @@
 No published port, no data volume (the image declares `VOLUME /data`; `historyd` does not use it),
 read-only filesystem, no swap, and a network only the bot can reach. The operator guide is
 `docs/external_history.md`.
+
+## Appendix: Limits and error details
+
+### Limits and timeouts
+
+| Limit | Value | On breach |
+|---|---|---|
+| Request message (`MaxRequestBytes`) | 4 MiB | `ResourceExhausted` |
+| Response message (`MaxResponseBytes`) | 16 MiB | `ResourceExhausted` / `RESPONSE_TOO_LARGE` |
+| Request context (`RequestTimeout`) | 30 s ceiling; a shorter client deadline stays shorter | `DeadlineExceeded` |
+| `ReadHeaderTimeout` / `ReadTimeout` | 10 s / 30 s | connection cut |
+| `WriteTimeout` / `IdleTimeout` | 60 s / 120 s | connection cut |
+| `MaxHeaderBytes` | 64 KiB | HTTP 431 |
+| Graceful shutdown | 5 s, then the remaining connections are closed | |
+
+An over-limit response is an error, never a truncated read: the daemon does not decide which part of
+a history the bot may lose. The bot therefore keeps its own context limits set in remote mode, so its
+reads stay well below the response limit.
+
+### Gate order
+
+Every request passes one HTTP middleware that wraps the whole mux, before the body is read or
+decoded. Unknown paths pass it too, so they answer `Unauthenticated` without a token (no path
+probing).
+
+1. `Authorization` must be exactly one header `Bearer <token>`: case-sensitive scheme, one space.
+   The token is compared in constant time over SHA-256 digests. Failure: `Unauthenticated`.
+2. `x-historyd-protocol` must be present once and equal the protocol version. Failure:
+   `FailedPrecondition` / `PROTOCOL_MISMATCH`.
+3. `x-historyd-epoch` must be present once and equal the daemon epoch, except on
+   `SystemService/Hello`. A missing, empty or different epoch is `FailedPrecondition` /
+   `EPOCH_CHANGED`.
+4. A declared `Content-Length` over the request limit is `ResourceExhausted` / `REQUEST_TOO_LARGE`.
+5. The request context gets the 30 s ceiling; then the Connect handler decodes the message.
+
+The daemon sends `x-historyd-protocol` and `x-historyd-epoch` response headers only to a caller that
+passed step 1: on success and on the protocol, epoch and size errors (so a client can adopt the new
+epoch), never on `Unauthenticated`.
+
+Gate failures are logged at DEBUG with the reason and the RPC name (`unknown` for other paths),
+plus at most one WARN line per minute counting the rejections per reason. No header value is logged.
+
+### Reasons and codes
+
+Every error the daemon itself produces carries a `historyd.v1.ErrorDetail` with a reason and a
+constant message.
+
+| Reason | Code | Cause |
+|---|---|---|
+| `UNAUTHENTICATED` | `Unauthenticated` | Missing or wrong bearer token |
+| `PROTOCOL_MISMATCH` | `FailedPrecondition` | Missing or different protocol header; `ErrIncompatible` |
+| `EPOCH_CHANGED` | `FailedPrecondition` | Missing, empty or different epoch; `ErrEpochChanged` |
+| `REQUEST_TOO_LARGE` | `ResourceExhausted` | Declared request size over 4 MiB |
+| `RESPONSE_TOO_LARGE` | `ResourceExhausted` | Response message over 16 MiB |
+| `STALE` | `Aborted` | `ErrStale` |
+| `INVALID` | `InvalidArgument` | `ErrInvalid` or a rejected request field |
+| `NOT_FOUND` | `NotFound` | `ErrNotFound` |
+| `UNAVAILABLE` | `Unavailable` | `ErrUnavailable` |
+| `INTERNAL` | `Internal` | Any other error, or a recovered panic (the panic value is neither logged nor sent) |
+| none | `DeadlineExceeded` / `Canceled` | Context errors keep their meaning |
+
+Errors raised by Connect itself carry no detail and carry Connect's own text: a malformed body,
+and the size limits Connect enforces (a request without a declared length, or a compressed one,
+that decodes past 4 MiB; the send limit behind the response check). For the size limits the code
+`ResourceExhausted` is the contract; the reason detail may be missing. The text of a malformed-body
+error is not guaranteed content-free: Connect's JSON codec (protojson) can quote the offending
+token of a JSON request. The bot's client sends binary protobuf only, so it never receives such an
+error; no historyd handler echoes request fields.

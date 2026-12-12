@@ -1,0 +1,17 @@
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  # ImageCacheService messages carry an Image prefix (ImageGetRequest,
+  # ImageStatsResponse, ...) so they do not collide with other services'
+  # messages in the shared package.
+  ignore_only:
+    RPC_REQUEST_STANDARD_NAME:
+      - proto/historyd/v1/image_cache.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - proto/historyd/v1/image_cache.proto
+breaking:
+  use:
+    - WIRE

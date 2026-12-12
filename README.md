@@ -744,8 +744,10 @@ go build -o /tmp/telegram-ollama-reply-bot ./cmd/bot
 /tmp/telegram-ollama-reply-bot bot
 ```
 
-The binary requires a subcommand: `bot` runs the Telegram bot. Started without one (or with an unknown one) it prints
-usage and exits with code 2; `help` prints the usage and exits 0. `go run ./cmd/bot bot` works the same way.
+The binary requires a subcommand: `bot` runs the Telegram bot, `historyd` the optional history daemon (see
+[`docs/specs/volatile_history_service.md`](docs/specs/volatile_history_service.md)). Started without one (or with an
+unknown one) it prints usage and exits with code 2; `help` prints the usage and exits 0. `go run ./cmd/bot bot` works
+the same way.
 
 ### Lint
 

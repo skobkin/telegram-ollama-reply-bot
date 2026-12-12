@@ -1,0 +1,373 @@
+syntax = "proto3";
+
+package historyd.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "telegram-ollama-reply-bot/internal/historyd/gen/historyd/v1;historydv1";
+
+// HistoryService mirrors state.ConversationStore one RPC per method, with the
+// same names and semantics (docs/specs/history_storage_contract.md). Every Go
+// int travels as int64; a zero time.Time is an unset Timestamp.
+service HistoryService {
+  // AppendMessage mirrors ConversationStore.AppendMessage.
+  rpc AppendMessage(AppendMessageRequest) returns (AppendMessageResponse);
+  // Overview mirrors ConversationStore.Overview.
+  rpc Overview(OverviewRequest) returns (OverviewResponse);
+  // ReadTail mirrors ConversationStore.ReadTail.
+  rpc ReadTail(ReadTailRequest) returns (ReadTailResponse);
+  // ReadRange mirrors ConversationStore.ReadRange.
+  rpc ReadRange(ReadRangeRequest) returns (ReadRangeResponse);
+  // GetMessages mirrors ConversationStore.GetMessages.
+  rpc GetMessages(GetMessagesRequest) returns (GetMessagesResponse);
+  // GetMessageWindow mirrors ConversationStore.GetMessageWindow.
+  rpc GetMessageWindow(GetMessageWindowRequest) returns (GetMessageWindowResponse);
+  // ListReplies mirrors ConversationStore.ListReplies.
+  rpc ListReplies(ListRepliesRequest) returns (ListRepliesResponse);
+  // ScanBackward mirrors ConversationStore.ScanBackward.
+  rpc ScanBackward(ScanBackwardRequest) returns (ScanBackwardResponse);
+  // Search mirrors ConversationStore.Search.
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // SetEarlierSummary mirrors ConversationStore.SetEarlierSummary.
+  rpc SetEarlierSummary(SetEarlierSummaryRequest) returns (SetEarlierSummaryResponse);
+  // SetMessageReactions mirrors ConversationStore.SetMessageReactions.
+  rpc SetMessageReactions(SetMessageReactionsRequest) returns (SetMessageReactionsResponse);
+  // SetBotReaction mirrors ConversationStore.SetBotReaction.
+  rpc SetBotReaction(SetBotReactionRequest) returns (SetBotReactionResponse);
+  // RememberSearchURLs mirrors ConversationStore.RememberSearchURLs.
+  rpc RememberSearchURLs(RememberSearchURLsRequest) returns (RememberSearchURLsResponse);
+  // SearchURLs mirrors ConversationStore.SearchURLs.
+  rpc SearchURLs(SearchURLsRequest) returns (SearchURLsResponse);
+  // Reset mirrors ConversationStore.Reset.
+  rpc Reset(ResetRequest) returns (ResetResponse);
+  // ResetChat mirrors ConversationStore.ResetChat.
+  rpc ResetChat(ResetChatRequest) returns (ResetChatResponse);
+  // Stats mirrors ConversationStore.Stats.
+  rpc Stats(StatsRequest) returns (StatsResponse);
+}
+
+// Scope mirrors state.ConversationScope.
+message Scope {
+  int64 chat_id = 1;
+  int64 topic_id = 2;
+}
+
+// ImageMeta mirrors state.ImageMeta.
+message ImageMeta {
+  string file_id = 1;
+  string file_unique_id = 2;
+  int64 width = 3;
+  int64 height = 4;
+  int64 file_size = 5;
+}
+
+// Attachment mirrors state.Attachment; kind is a state.AttachmentKind value.
+message Attachment {
+  string kind = 1;
+  string label = 2;
+}
+
+// Reaction mirrors state.Reaction.
+message Reaction {
+  int64 user_id = 1;
+  string name = 2;
+  string username = 3;
+  string emoji = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+// Message mirrors state.Message field for field.
+message Message {
+  string name = 1;
+  string username = 2;
+  string text = 3;
+  bool is_me = 4;
+  bool is_user_request = 5;
+  Message reply_to = 6;
+  bool has_image = 7;
+  string image = 8;
+  ImageMeta image_meta = 9;
+  Attachment attachment = 10;
+  int64 chat_id = 11;
+  int64 topic_id = 12;
+  int64 message_id = 13;
+  int64 from_id = 14;
+  bool shared_sender = 15;
+  google.protobuf.Timestamp created_at = 16;
+  repeated Reaction reactions = 17;
+  int64 seq = 18;
+}
+
+// RetainedInfo mirrors state.RetainedInfo.
+message RetainedInfo {
+  int64 count = 1;
+  google.protobuf.Timestamp oldest = 2;
+  google.protobuf.Timestamp newest = 3;
+}
+
+// Overview mirrors state.Overview.
+message Overview {
+  RetainedInfo retained = 1;
+  bool has_summary = 2;
+  int64 summarized_through = 3;
+  int64 unsummarized = 4;
+  int64 first_seq = 5;
+  int64 last_seq = 6;
+  int64 revision = 7;
+  bool gap = 8;
+}
+
+// TailQuery mirrors state.TailQuery.
+message TailQuery {
+  int64 recent_limit = 1;
+  int64 summary_tail_limit = 2;
+}
+
+// Tail mirrors state.Tail.
+message Tail {
+  Overview overview = 1;
+  string summary = 2;
+  repeated Message messages = 3;
+}
+
+// Range mirrors state.Range.
+message Range {
+  Overview overview = 1;
+  string summary = 2;
+  repeated Message messages = 3;
+}
+
+// Window mirrors state.Window.
+message Window {
+  bool found = 1;
+  Message target = 2;
+  repeated Message before = 3;
+  repeated Message after = 4;
+  bool start_reached = 5;
+  bool end_reached = 6;
+  Overview overview = 7;
+}
+
+// ScanFilter mirrors state.ScanFilter.
+message ScanFilter {
+  bool has_image = 1;
+  bool has_url = 2;
+  bool exclude_own = 3;
+}
+
+// ScanPage mirrors state.ScanPage.
+message ScanPage {
+  repeated Message messages = 1;
+  int64 next_before = 2;
+}
+
+// SearchQuery mirrors state.HistorySearchQuery; match_mode is a
+// state.HistorySearchMatchMode value.
+message SearchQuery {
+  repeated string keywords = 1;
+  string match_mode = 2;
+  int64 limit = 3;
+}
+
+// SearchMatch mirrors state.HistorySearchMatch.
+message SearchMatch {
+  Message message = 1;
+  int64 score = 2;
+  string match_kind = 3;
+  repeated string matched_keywords = 4;
+}
+
+// SearchResult mirrors state.SearchResult.
+message SearchResult {
+  repeated SearchMatch matches = 1;
+  int64 searched = 2;
+}
+
+// SummaryCommit mirrors state.SummaryCommit.
+message SummaryCommit {
+  string text = 1;
+  int64 from_seq = 2;
+  int64 through_seq = 3;
+  int64 revision = 4;
+}
+
+// ConversationStats mirrors state.ConversationStats.
+message ConversationStats {
+  int64 streams = 1;
+  int64 messages = 2;
+  int64 approx_bytes = 3;
+  int64 stream_evictions = 4;
+  int64 trimmed_messages = 5;
+  int64 summary_commits = 6;
+  int64 summary_rejections = 7;
+}
+
+// AppendStatus mirrors state.AppendStatus; the numbers match the Go values.
+enum AppendStatus {
+  APPEND_STATUS_UNSPECIFIED = 0;
+  APPEND_STATUS_STORED = 1;
+  APPEND_STATUS_ALREADY_PRESENT = 2;
+}
+
+// ReactionStatus mirrors state.ReactionStatus; the numbers match the Go
+// values.
+enum ReactionStatus {
+  REACTION_STATUS_UNSPECIFIED = 0;
+  REACTION_STATUS_TARGET_MISSING = 1;
+  REACTION_STATUS_APPLIED = 2;
+  REACTION_STATUS_UNCHANGED = 3;
+  REACTION_STATUS_STALE = 4;
+}
+
+message AppendMessageRequest {
+  Scope scope = 1;
+  Message message = 2;
+}
+
+message AppendMessageResponse {
+  AppendStatus status = 1;
+}
+
+message OverviewRequest {
+  Scope scope = 1;
+}
+
+message OverviewResponse {
+  Overview overview = 1;
+}
+
+message ReadTailRequest {
+  Scope scope = 1;
+  TailQuery query = 2;
+}
+
+message ReadTailResponse {
+  Tail tail = 1;
+}
+
+message ReadRangeRequest {
+  Scope scope = 1;
+  int64 after_seq = 2;
+  int64 limit = 3;
+}
+
+message ReadRangeResponse {
+  Range range = 1;
+}
+
+message GetMessagesRequest {
+  Scope scope = 1;
+  repeated int64 ids = 2;
+}
+
+message GetMessagesResponse {
+  repeated Message messages = 1;
+}
+
+message GetMessageWindowRequest {
+  Scope scope = 1;
+  int64 message_id = 2;
+  int64 before = 3;
+  int64 after = 4;
+}
+
+message GetMessageWindowResponse {
+  Window window = 1;
+}
+
+message ListRepliesRequest {
+  Scope scope = 1;
+  int64 parent_id = 2;
+  repeated int64 exclude_ids = 3;
+  int64 limit = 4;
+}
+
+message ListRepliesResponse {
+  repeated Message replies = 1;
+  bool more = 2;
+}
+
+message ScanBackwardRequest {
+  Scope scope = 1;
+  ScanFilter filter = 2;
+  int64 before_seq = 3;
+  int64 limit = 4;
+}
+
+// ScanBackwardResponse carries the page; page.next_before is the cursor.
+message ScanBackwardResponse {
+  ScanPage page = 1;
+}
+
+message SearchRequest {
+  Scope scope = 1;
+  SearchQuery query = 2;
+}
+
+message SearchResponse {
+  SearchResult result = 1;
+}
+
+message SetEarlierSummaryRequest {
+  Scope scope = 1;
+  SummaryCommit commit = 2;
+}
+
+message SetEarlierSummaryResponse {}
+
+// SetMessageReactionsRequest has no scope: reaction updates carry no topic,
+// so the store searches every topic stream of the chat.
+message SetMessageReactionsRequest {
+  int64 chat_id = 1;
+  int64 message_id = 2;
+  int64 user_id = 3;
+  int64 update_seq = 4;
+  repeated Reaction reactions = 5;
+}
+
+message SetMessageReactionsResponse {
+  ReactionStatus status = 1;
+}
+
+message SetBotReactionRequest {
+  Scope scope = 1;
+  int64 message_id = 2;
+  Reaction reaction = 3;
+}
+
+message SetBotReactionResponse {
+  ReactionStatus status = 1;
+}
+
+message RememberSearchURLsRequest {
+  Scope scope = 1;
+  repeated string urls = 2;
+}
+
+message RememberSearchURLsResponse {}
+
+message SearchURLsRequest {
+  Scope scope = 1;
+}
+
+message SearchURLsResponse {
+  repeated string urls = 1;
+}
+
+message ResetRequest {
+  Scope scope = 1;
+}
+
+message ResetResponse {}
+
+message ResetChatRequest {
+  int64 chat_id = 1;
+}
+
+message ResetChatResponse {}
+
+message StatsRequest {}
+
+message StatsResponse {
+  ConversationStats stats = 1;
+}

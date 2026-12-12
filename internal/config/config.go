@@ -464,60 +464,18 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("config: apply defaults: %w", err)
 	}
 
-	if err := k.Load(env.Provider("__", env.Opt{
-		TransformFunc: func(key, value string) (string, any) {
-			// The provider is created without a prefix, so it sees every
-			// process environment variable. Only variables that contain the
-			// `__` path delimiter can map onto the config tree; blanking the
-			// key makes the provider drop the variable entirely. Without this
-			// filter, a plain scalar variable whose lowercased name collides
-			// with a top-level config key (e.g. LOG=debug replacing the
-			// whole log.* subtree) breaks unmarshalling and refuses the boot.
-			// Variables with an unknown top-level prefix but a `__`
-			// delimiter (e.g. FOO__BAR=x) land on unmapped keys and are
-			// ignored by the struct unmarshal, so they are harmless. The
-			// strictness is deliberate, not universal: a variable whose
-			// second path segment names an existing config section of a
-			// different type aborts the boot. MCP__SERVERS=prod, for
-			// example, places a string on the mcp.servers map, and the
-			// struct unmarshal fails with a type error instead of quietly
-			// discarding the mistyped value.
-			//
-			// MCP header variables are dropped here unconditionally: they are
-			// parsed directly from the environment after the unmarshal (see
-			// applyMCPHeaderEnv). Routing them through the Koanf tree makes
-			// two header names that are path-prefixes of each other (x.api as
-			// a scalar vs x.api.key as a nested map) race in the merge, and
-			// one of the two headers is silently lost depending on environ
-			// order.
-			if !strings.Contains(key, "__") {
-				return "", nil
-			}
-			if isMCPHeaderVar(key) {
-				return "", nil
-			}
-			if strings.TrimSpace(value) == "" {
-				return "", nil
-			}
-
-			return strings.ToLower(key), value
-		},
-	}), nil); err != nil {
+	// MCP header variables are dropped here unconditionally: they are
+	// parsed directly from the environment after the unmarshal (see
+	// applyMCPHeaderEnv). Routing them through the Koanf tree makes two
+	// header names that are path-prefixes of each other (x.api as a scalar
+	// vs x.api.key as a nested map) race in the merge, and one of the two
+	// headers is silently lost depending on environ order.
+	if err := loadEnv(k, func(key string) bool { return !isMCPHeaderVar(key) }); err != nil {
 		return nil, fmt.Errorf("config: load env: %w", err)
 	}
 
 	var cfg Config
-	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
-		DecoderConfig: &mapstructure.DecoderConfig{
-			WeaklyTypedInput: true,
-			DecodeHook: mapstructure.ComposeDecodeHookFunc(
-				csvInt64SliceHook(),
-				csvStringSliceHook(),
-				mapstructure.StringToTimeDurationHookFunc(),
-				decimalIntHook(),
-			),
-		},
-	}); err != nil {
+	if err := k.UnmarshalWithConf("", &cfg, unmarshalConf()); err != nil {
 		return nil, fmt.Errorf("config: unmarshal: %w", err)
 	}
 
@@ -586,6 +544,59 @@ func Load() (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// loadEnv loads the environment onto k with the shared transform: `__` is
+// the path delimiter and keys are lowercased. keep selects, by the raw
+// variable name, which `__`-delimited variables reach the tree.
+//
+// The provider is created without a prefix, so it sees every process
+// environment variable. Only variables that contain the `__` path delimiter
+// can map onto the config tree; blanking the key makes the provider drop the
+// variable entirely. Without this filter, a plain scalar variable whose
+// lowercased name collides with a top-level config key (e.g. LOG=debug
+// replacing the whole log.* subtree) breaks unmarshalling and refuses the
+// boot. Variables with an unknown top-level prefix but a `__` delimiter (e.g.
+// FOO__BAR=x) land on unmapped keys and are ignored by the struct unmarshal,
+// so they are harmless. The strictness is deliberate, not universal: a
+// variable whose second path segment names an existing config section of a
+// different type aborts the boot. MCP__SERVERS=prod, for example, places a
+// string on the mcp.servers map, and the struct unmarshal fails with a type
+// error instead of quietly discarding the mistyped value.
+//
+// Blank values are treated as unset, so defaults stay in effect.
+func loadEnv(k *koanf.Koanf, keep func(key string) bool) error {
+	return k.Load(env.Provider("__", env.Opt{
+		TransformFunc: func(key, value string) (string, any) {
+			if !strings.Contains(key, "__") {
+				return "", nil
+			}
+			if !keep(key) {
+				return "", nil
+			}
+			if strings.TrimSpace(value) == "" {
+				return "", nil
+			}
+
+			return strings.ToLower(key), value
+		},
+	}), nil)
+}
+
+// unmarshalConf is the struct unmarshal configuration every loader uses: weak
+// typing for env strings plus the CSV, duration and base-10 integer hooks.
+func unmarshalConf() koanf.UnmarshalConf {
+	return koanf.UnmarshalConf{
+		DecoderConfig: &mapstructure.DecoderConfig{
+			WeaklyTypedInput: true,
+			DecodeHook: mapstructure.ComposeDecodeHookFunc(
+				csvInt64SliceHook(),
+				csvStringSliceHook(),
+				mapstructure.StringToTimeDurationHookFunc(),
+				decimalIntHook(),
+			),
+		},
+	}
 }
 
 // applyDefaults seeds the Koanf instance with the values that the operator

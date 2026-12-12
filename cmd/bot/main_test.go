@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -298,5 +299,28 @@ func TestUsageShowsTheArgumentOfHealth(t *testing.T) {
 	out := stderr.String()
 	if !strings.Contains(out, "\n  health bot\n") || !strings.Contains(out, "\n  bot\n") {
 		t.Errorf("usage %q does not show `health bot` and plain `bot`", out)
+	}
+}
+
+func TestCommandsRegistersBotHealthAndHistoryd(t *testing.T) {
+	registered := commands(&bytes.Buffer{}, &bytes.Buffer{})
+	got := make([]string, 0, len(registered))
+	for name, command := range registered {
+		if command == nil {
+			t.Errorf("command %q is nil", name)
+		}
+		got = append(got, name)
+	}
+	slices.Sort(got)
+	if want := []string{"bot", "health", "historyd"}; !slices.Equal(got, want) {
+		t.Errorf("commands = %v, want %v", got, want)
+	}
+
+	var stdout bytes.Buffer
+	if code := dispatchTo(context.Background(), []string{"help"}, registered, &stdout, &bytes.Buffer{}); code != 0 {
+		t.Fatalf("help exit code = %d, want 0", code)
+	}
+	if want := "usage: app <command>\n\ncommands:\n  bot\n  health bot\n  historyd\n"; stdout.String() != want {
+		t.Errorf("usage = %q, want %q", stdout.String(), want)
 	}
 }

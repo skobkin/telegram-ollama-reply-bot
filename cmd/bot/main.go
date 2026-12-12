@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
 	"telegram-ollama-reply-bot/internal/app"
+	"telegram-ollama-reply-bot/internal/historyd"
 )
 
 const (
@@ -41,10 +43,17 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	return dispatch(ctx, os.Args[1:], map[string]command{
-		"bot":    noArgs("bot", app.Run),
-		"health": healthCommand(os.Stdout, os.Stderr),
-	}, os.Stderr)
+	return dispatch(ctx, os.Args[1:], commands(os.Stdout, os.Stderr), os.Stderr)
+}
+
+// commands returns the registered subcommands. Each one scrubs its own
+// secrets from the error it returns, which dispatch prints to stderr.
+func commands(stdout, stderr io.Writer) map[string]command {
+	return map[string]command{
+		"bot":      noArgs("bot", app.Run),
+		"health":   healthCommand(stdout, stderr),
+		"historyd": noArgs("historyd", historyd.Run),
+	}
 }
 
 // command is one subcommand: it receives the arguments after its name.

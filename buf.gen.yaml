@@ -1,0 +1,13 @@
+# Run through `go generate ./internal/historyd/...`, never by CI: the
+# generated code is committed. The plugin versions must match
+# google.golang.org/protobuf and connectrpc.com/connect in go.mod
+# (TestGeneratorPinsMatchGoMod enforces it).
+version: v2
+clean: true
+plugins:
+  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"]
+    out: internal/historyd/gen
+    opt: paths=source_relative
+  - local: ["go", "run", "connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.1"]
+    out: internal/historyd/gen
+    opt: paths=source_relative

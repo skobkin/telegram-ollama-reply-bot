@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package historyd.v1;
+
+option go_package = "telegram-ollama-reply-bot/internal/historyd/gen/historyd/v1;historydv1";
+
+// SystemService describes the daemon itself. Both RPCs require
+// authentication; Hello is the only RPC that may carry an empty epoch.
+service SystemService {
+  // Hello returns the protocol version, build version, epoch and uptime.
+  rpc Hello(HelloRequest) returns (HelloResponse);
+  // Health is the liveness check.
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message HelloRequest {}
+
+message HelloResponse {
+  int64 protocol_version = 1;
+  string build_version = 2;
+  // epoch identifies the daemon instance; it changes on every restart.
+  string epoch = 3;
+  int64 uptime_seconds = 4;
+}
+
+message HealthRequest {}
+
+message HealthResponse {}
+
+// ErrorDetail is the typed detail attached to every error the daemon
+// returns. reason is one of STALE, INVALID, NOT_FOUND, UNAVAILABLE,
+// UNAUTHENTICATED, PROTOCOL_MISMATCH, EPOCH_CHANGED, RESPONSE_TOO_LARGE,
+// REQUEST_TOO_LARGE, INTERNAL.
+message ErrorDetail {
+  string reason = 1;
+}
