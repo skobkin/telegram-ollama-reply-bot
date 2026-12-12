@@ -53,6 +53,13 @@ No published port, no data volume (the image declares `VOLUME /data`; `historyd`
 read-only filesystem, no swap, and a network only the bot can reach. The operator guide is
 [`docs/external_history.md`](../external_history.md).
 
+`app health historyd` is the container health check: it reads the daemon's own listen address and
+token, calls `Hello` and then `Health` over loopback, prints one state word (`ok`, `unreachable`,
+`rejected`, `incompatible`, `error`) and exits 0 only for `ok`; a configuration it cannot load is
+reported on stderr instead, with exit 1. It hardens itself like the daemon
+and never prints the token. Nothing may restart the daemon on a failed check: a restart is a full
+reset.
+
 ## Appendix: Limits and error details
 
 ### Limits and timeouts

@@ -754,7 +754,7 @@ go build -o /tmp/telegram-ollama-reply-bot ./cmd/bot
 ```
 
 The binary requires a subcommand: `bot` runs the Telegram bot, `historyd` the optional history daemon (see
-[`docs/external_history.md`](docs/external_history.md)), and `health bot` checks a running bot (see "Health check"). Started without one (or with an
+[`docs/external_history.md`](docs/external_history.md)), `health bot` checks a running bot (see "Health check") and `health historyd` a running daemon. Started without one (or with an
 unknown one) it prints usage and exits with code 2; `help` prints the usage and exits 0. `go run ./cmd/bot bot` works
 the same way.
 
@@ -798,7 +798,8 @@ serve, see [External history daemon](docs/external_history.md)) or `starting` (s
 listener over loopback, prints that word and exits `0` when the bot is healthy (`ok` or `paused`, as a restart does not
 end a history outage) and `1` when it is not (still starting, not answering, or no listener configured), which is what
 a Docker health check needs. It reads only `HTTP__LISTEN_ADDR`, so a wildcard address (`:8080`, `0.0.0.0:8080`, `[::]:8080`)
-works as is.
+works as is. The history daemon has its own check, `app health historyd` (see
+[Container health](docs/external_history.md#container-health)).
 
 The image has no `HEALTHCHECK` of its own, because the listener is off by default and the check would always fail.
 With `HTTP__LISTEN_ADDR` set, add one to the compose service:

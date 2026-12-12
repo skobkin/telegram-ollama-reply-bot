@@ -26,6 +26,9 @@ Only for `STATE__BACKEND=remote`. No bot variable changes are needed; the deploy
   Telegram messages, and commands (including `/stats`) wait. Telegram keeps the backlog for 24 hours.
 - With `HTTP__LISTEN_ADDR` set (#240), `GET /healthz` answers `paused` (status 200) while the bot is paused, and
   `app health bot` exits `0` for it: a restart does not end a history outage.
+- `app health historyd` checks the daemon container: it calls the daemon over loopback with its own token and exits
+  `0` only when it answers. Never wire it to anything that restarts the daemon, as a restart wipes history (see the
+  guide's [Container health](docs/external_history.md#container-health) section).
 - **Behavior change**: a message whose history write fails on a transient error is recorded once the daemon is back,
   but it is not answered.
 - **Action needed**: outages are sent as direct messages to `BOT__ADMIN_IDS`. Each administrator must have opened a

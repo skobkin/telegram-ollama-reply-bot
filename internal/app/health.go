@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -49,14 +48,34 @@ func CheckHealth(ctx context.Context, target string, stdout io.Writer) error {
 		return reportHealth(stdout, healthNoListener, false)
 	}
 
-	addr, err := loopbackAddr(cfg.ListenAddr)
+	addrs, err := httpserver.LoopbackAddrs(cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
 
-	state, healthy := queryHealth(ctx, addr)
+	// One budget for all candidates, so the check stays bounded.
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+
+	state, healthy := firstAnswer(ctx, addrs, queryHealth)
 
 	return reportHealth(stdout, state, healthy)
+}
+
+// firstAnswer queries the candidates in order and returns the first answer
+// whose state is not "unreachable"; that answer is the listener's own and
+// final, so the remaining candidates are not queried. When every candidate is
+// unreachable the answer is "unreachable".
+func firstAnswer(ctx context.Context, addrs []string, query func(ctx context.Context, addr string) (string, bool)) (state string, healthy bool) {
+	state = healthUnreachable
+	for _, addr := range addrs {
+		state, healthy = query(ctx, addr)
+		if state != healthUnreachable {
+			break
+		}
+	}
+
+	return state, healthy
 }
 
 func reportHealth(stdout io.Writer, state string, healthy bool) error {
@@ -72,11 +91,9 @@ func reportHealth(stdout io.Writer, state string, healthy bool) error {
 
 // queryHealth returns the state word to print and whether it counts as
 // healthy. The word is taken from the body only when it looks like a state;
-// a foreign service on the port must not get to print arbitrary text.
+// a foreign service on the port must not get to print arbitrary text. The
+// caller's ctx carries the time budget.
 func queryHealth(ctx context.Context, addr string) (state string, healthy bool) {
-	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
-	defer cancel()
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/healthz", nil)
 	if err != nil {
 		return healthUnreachable, false
@@ -126,25 +143,6 @@ func isStateWord(s string) bool {
 	}
 
 	return true
-}
-
-// loopbackAddr turns the listen address into one the health check can dial:
-// a wildcard host becomes the loopback address of its family, an explicit
-// host is kept.
-func loopbackAddr(listen string) (string, error) {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return "", fmt.Errorf("http listen address %q: %w", listen, err)
-	}
-
-	switch host {
-	case "", "0.0.0.0":
-		host = "127.0.0.1"
-	case "::":
-		host = "::1"
-	}
-
-	return net.JoinHostPort(host, port), nil
 }
 
 // pausedWhileUnavailable is the /healthz paused source: the bot is paused

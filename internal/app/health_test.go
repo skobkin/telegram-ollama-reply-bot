@@ -7,42 +7,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"telegram-ollama-reply-bot/internal/state"
 )
-
-func TestLoopbackAddr(t *testing.T) {
-	tests := []struct {
-		listen string
-		want   string
-	}{
-		{":8080", "127.0.0.1:8080"},
-		{"0.0.0.0:8080", "127.0.0.1:8080"},
-		{"[::]:8080", "[::1]:8080"},
-		{"127.0.0.1:9000", "127.0.0.1:9000"},
-		{"[::1]:9000", "[::1]:9000"},
-		{"localhost:8080", "localhost:8080"},
-		{"10.0.0.5:8080", "10.0.0.5:8080"},
-		{"bot.internal:80", "bot.internal:80"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.listen, func(t *testing.T) {
-			got, err := loopbackAddr(tc.listen)
-			if err != nil {
-				t.Fatalf("loopbackAddr: %v", err)
-			}
-			if got != tc.want {
-				t.Fatalf("loopbackAddr(%q) = %q, want %q", tc.listen, got, tc.want)
-			}
-		})
-	}
-
-	if _, err := loopbackAddr("8080"); err == nil {
-		t.Error("expected an error for an address without a port separator")
-	}
-}
 
 func healthServer(t *testing.T, status int, body string) string {
 	t.Helper()
@@ -114,6 +84,26 @@ func TestCheckHealthDialsLoopbackForWildcardAddress(t *testing.T) {
 	}
 }
 
+// A dual-stack [::] listener also serves IPv4. The check dials [::1] first;
+// with no listener there (or no IPv6 loopback at all) it falls back to
+// 127.0.0.1.
+func TestCheckHealthFallsBackToIPv4ForIPv6Wildcard(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+
+	for _, listen := range []string{"[::]:" + port, "[0:0:0:0:0:0:0:0]:" + port} {
+		t.Setenv("HTTP__LISTEN_ADDR", listen)
+
+		var out bytes.Buffer
+		if err := CheckHealth(context.Background(), "bot", &out); err != nil || out.String() != "ok\n" {
+			t.Errorf("%s: stdout %q, err %v; want ok and no error", listen, out.String(), err)
+		}
+	}
+}
+
 func TestCheckHealthUnreachable(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -131,6 +121,72 @@ func TestCheckHealthUnreachable(t *testing.T) {
 	}
 	if out.String() != "unreachable\n" {
 		t.Errorf("stdout = %q, want unreachable", out.String())
+	}
+}
+
+func TestFirstAnswer(t *testing.T) {
+	type answer struct {
+		state   string
+		healthy bool
+	}
+	tests := []struct {
+		name       string
+		answers    map[string]answer
+		want       answer
+		wantProbed []string
+	}{
+		{
+			name:       "first non-unreachable answer is final",
+			answers:    map[string]answer{"a": {"starting", false}, "b": {"ok", true}},
+			want:       answer{"starting", false},
+			wantProbed: []string{"a"},
+		},
+		{
+			name:       "healthy first answer is final",
+			answers:    map[string]answer{"a": {"ok", true}, "b": {"unknown", false}},
+			want:       answer{"ok", true},
+			wantProbed: []string{"a"},
+		},
+		{
+			name:       "unreachable moves on to the next",
+			answers:    map[string]answer{"a": {healthUnreachable, false}, "b": {"paused", true}},
+			want:       answer{"paused", true},
+			wantProbed: []string{"a", "b"},
+		},
+		{
+			name:       "all unreachable",
+			answers:    map[string]answer{"a": {healthUnreachable, false}, "b": {healthUnreachable, false}},
+			want:       answer{healthUnreachable, false},
+			wantProbed: []string{"a", "b"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var probed []string
+			state, healthy := firstAnswer(context.Background(), []string{"a", "b"}, func(_ context.Context, addr string) (string, bool) {
+				probed = append(probed, addr)
+				a := tc.answers[addr]
+
+				return a.state, a.healthy
+			})
+			if got := (answer{state, healthy}); got != tc.want {
+				t.Errorf("answer = %+v, want %+v", got, tc.want)
+			}
+			if !slices.Equal(probed, tc.wantProbed) {
+				t.Errorf("probed %v, want %v", probed, tc.wantProbed)
+			}
+		})
+	}
+}
+
+func TestFirstAnswerWithoutCandidates(t *testing.T) {
+	state, healthy := firstAnswer(context.Background(), nil, func(context.Context, string) (string, bool) {
+		t.Fatal("query must not be called")
+
+		return "", false
+	})
+	if state != healthUnreachable || healthy {
+		t.Errorf("got %q, %v; want %q, false", state, healthy, healthUnreachable)
 	}
 }
 

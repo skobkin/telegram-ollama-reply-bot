@@ -234,6 +234,8 @@ fragment rounds it up to `1700m`. Recompute it when you change `STATE__MAX_BYTES
 - Reaching the budget trims history (the oldest messages of a conversation, or whole
   conversations); the daemon does not grow past it.
 - A limit set too low turns into an OOM kill, which is a daemon restart: a full reset. Err high.
+- With the [health check](#container-health), add 50 MiB: each check runs a second process (about
+  40 MiB at its peak) inside the same limit. The fragment's `1700m` covers it with the defaults.
 - The bot's history settings keep its reads small: one read asks for at most *History window* +
   2 × *Summarize after* messages (💬 Replies & history in the admin menu). A window of 0 reads the
   whole history (see [Known limitations](#known-limitations)).
@@ -464,28 +466,35 @@ A paused bot keeps running, so container status alone does not show a pause. Wit
 `HTTP__LISTEN_ADDR` set, the bot's `GET /healthz` answers `paused` (status 200) while it is paused, and
 `app health bot` exits 0 for it: the bot's health check (README, "Health check") stays healthy,
 because restarting the bot does not end a history outage. Watch the alerts and the logs for pauses.
-The daemon's `Health` call needs the daemon's epoch, so it cannot serve as a container health check.
 
-The image has busybox `nc`, so an optional TCP check works for the daemon. It assumes an empty or
-loopback listen host. Adding it to a running daemon recreates the daemon on the next `up -d`, which
-resets history:
+For the daemon, `app health historyd` runs inside its own container. It reads the daemon's
+`HISTORYD__LISTEN_ADDR` and `HISTORYD__AUTH_TOKEN`, so the check command carries no token, and calls
+`Hello` and then `Health` over loopback (an empty, `0.0.0.0` or `[::]` host is dialed as loopback).
+It prints one word and exits 0 only for `ok`; otherwise it prints `unreachable` (no answer within
+3 s, or not answering as the daemon), `rejected` (the token was refused), `incompatible` (another
+protocol version) or `error`, and exits 1. A configuration it cannot load prints nothing on stdout
+and a `health check failed: …` line on stderr, also with exit 1. A successful check is not logged by
+the daemon and does not touch history; a rejected one shows in the daemon's `historyd requests
+rejected` warning, at most once a minute. Each check runs a second process inside the daemon's
+memory limit (see [Sizing](#sizing)). Adding the check to a
+running daemon recreates the daemon on the next `up -d`, which resets history: add it before the
+first start or with the next planned daemon update.
 
 ```yaml
 # Fragment: add to the historyd service.
 services:
   historyd:
     healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "8091"]
+      test: ["CMD", "/app/app", "health", "historyd"]
       interval: 30s
       timeout: 5s
       retries: 3
 ```
 
-It proves only that the port accepts connections. **Never wire it to anything that restarts the
-daemon** (autoheal, orchestrator liveness checks): a daemon restart is a full reset. Do not make the
-bot wait on it with `depends_on: condition: service_healthy` either: the bot does not need it, as
-it starts paused, and with `depends_on` Compose recreates a changed daemon when you bring up the bot
-(see [Start order](#start-order)).
+**Never wire it to anything that restarts the daemon** (autoheal, orchestrator liveness checks): a
+daemon restart is a full reset. Do not make the bot wait on it with `depends_on: condition:
+service_healthy` either: the bot does not need it, as it starts paused, and with `depends_on`
+Compose recreates a changed daemon when you bring up the bot (see [Start order](#start-order)).
 
 ## Known limitations
 

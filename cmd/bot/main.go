@@ -69,9 +69,19 @@ func (e usageFailure) Error() string { return string(e) }
 // what is wrong: the dispatcher exits with code 1 and prints nothing more.
 var errReported = errors.New("failure already reported")
 
-// commandUsageArgs are the arguments shown after a command's name in the
-// usage; commands without an entry take none.
-var commandUsageArgs = map[string]string{"health": " bot"}
+// commandUsageArgs lists, per command, the argument forms shown in the usage,
+// one line each; commands without an entry take none.
+var commandUsageArgs = map[string][]string{"health": {healthTargetBot, healthTargetHistoryd}}
+
+// checkHistorydHealth is the daemon's health check; tests replace it, as the
+// real one hardens the process.
+var checkHistorydHealth = historyd.CheckHealth
+
+// The targets of the health command.
+const (
+	healthTargetBot      = "bot"
+	healthTargetHistoryd = "historyd"
+)
 
 // noArgs adapts a command that takes no arguments, rejecting any.
 func noArgs(name string, run func(context.Context) error) command {
@@ -84,20 +94,26 @@ func noArgs(name string, run func(context.Context) error) command {
 	}
 }
 
-// healthCommand is `app health bot`: it prints the bot's state to stdout and
-// exits 0 only when it is healthy (see app.CheckHealth). An unhealthy answer
-// is a result, not a startup failure, so it never gets that wording.
+// healthCommand is `app health bot` and `app health historyd`: it prints the
+// target's state to stdout and exits 0 only when it is healthy (see
+// app.CheckHealth and historyd.CheckHealth). An unhealthy answer is a result,
+// not a startup failure, so it never gets that wording.
 func healthCommand(stdout, stderr io.Writer) command {
 	return func(ctx context.Context, args []string) error {
-		if len(args) != 1 || args[0] != "bot" {
-			return usageFailure(fmt.Sprintf("health takes exactly one argument, bot, got %q", args))
+		var err error
+		switch {
+		case len(args) == 1 && args[0] == healthTargetBot:
+			err = app.CheckHealth(ctx, args[0], stdout)
+		case len(args) == 1 && args[0] == healthTargetHistoryd:
+			err = checkHistorydHealth(ctx, stdout)
+		default:
+			return usageFailure(fmt.Sprintf("health takes exactly one argument, bot or historyd, got %q", args))
 		}
 
-		err := app.CheckHealth(ctx, args[0], stdout)
 		switch {
 		case err == nil:
 			return nil
-		case errors.Is(err, app.ErrUnhealthy):
+		case errors.Is(err, app.ErrUnhealthy), errors.Is(err, historyd.ErrUnhealthy):
 			// The state is on stdout already.
 			return errReported
 		default:
@@ -172,9 +188,18 @@ func writeUsage(w io.Writer, commands map[string]command) {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	for i, name := range names {
-		names[i] = name + commandUsageArgs[name]
+	lines := make([]string, 0, len(names))
+	for _, name := range names {
+		forms := commandUsageArgs[name]
+		if len(forms) == 0 {
+			lines = append(lines, name)
+
+			continue
+		}
+		for _, form := range forms {
+			lines = append(lines, name+" "+form)
+		}
 	}
 
-	_, _ = fmt.Fprintf(w, "usage: %s <command>\n\ncommands:\n  %s\n", programName, strings.Join(names, "\n  "))
+	_, _ = fmt.Fprintf(w, "usage: %s <command>\n\ncommands:\n  %s\n", programName, strings.Join(lines, "\n  "))
 }

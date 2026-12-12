@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+
+	"telegram-ollama-reply-bot/internal/historyd"
 )
 
 type recorder struct {
@@ -231,7 +235,7 @@ func TestDispatchReportedErrorExitsOneWithoutStartupFailed(t *testing.T) {
 }
 
 func TestHealthCommandArguments(t *testing.T) {
-	for _, args := range [][]string{nil, {"foo"}, {"bot", "extra"}} {
+	for _, args := range [][]string{nil, {"foo"}, {"bot", "extra"}, {"historyd", "extra"}} {
 		var stdout, stderr bytes.Buffer
 		err := healthCommand(&stdout, &stderr)(context.Background(), args)
 
@@ -297,8 +301,8 @@ func TestUsageShowsTheArgumentOfHealth(t *testing.T) {
 	dispatch(context.Background(), nil, commands, &stderr)
 
 	out := stderr.String()
-	if !strings.Contains(out, "\n  health bot\n") || !strings.Contains(out, "\n  bot\n") {
-		t.Errorf("usage %q does not show `health bot` and plain `bot`", out)
+	if !strings.Contains(out, "\n  health bot\n  health historyd\n") || !strings.Contains(out, "\n  bot\n") {
+		t.Errorf("usage %q does not show both health targets and plain `bot`", out)
 	}
 }
 
@@ -320,7 +324,51 @@ func TestCommandsRegistersBotHealthAndHistoryd(t *testing.T) {
 	if code := dispatchTo(context.Background(), []string{"help"}, registered, &stdout, &bytes.Buffer{}); code != 0 {
 		t.Fatalf("help exit code = %d, want 0", code)
 	}
-	if want := "usage: app <command>\n\ncommands:\n  bot\n  health bot\n  historyd\n"; stdout.String() != want {
+	if want := "usage: app <command>\n\ncommands:\n  bot\n  health bot\n  health historyd\n  historyd\n"; stdout.String() != want {
 		t.Errorf("usage = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestHealthCommandHistorydTarget(t *testing.T) {
+	orig := checkHistorydHealth
+	t.Cleanup(func() { checkHistorydHealth = orig })
+
+	tests := []struct {
+		name       string
+		result     error
+		wantCode   int
+		wantStderr string
+	}{
+		{"healthy", nil, 0, ""},
+		{"unhealthy", fmt.Errorf("%w: unreachable", historyd.ErrUnhealthy), 1, ""},
+		{"failed", errors.New("load config: config: HISTORYD__AUTH_TOKEN is required"), 1, "health check failed: load config: config: HISTORYD__AUTH_TOKEN is required\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			checkHistorydHealth = func(_ context.Context, stdout io.Writer) error {
+				calls++
+				_, _ = fmt.Fprintln(stdout, "state")
+
+				return tc.result
+			}
+			var stdout, stderr bytes.Buffer
+			commands := map[string]command{"health": healthCommand(&stdout, &stderr)}
+
+			code := dispatchTo(context.Background(), []string{"health", "historyd"}, commands, &stdout, &stderr)
+
+			if calls != 1 {
+				t.Fatalf("daemon check called %d times, want 1", calls)
+			}
+			if code != tc.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tc.wantCode)
+			}
+			if stdout.String() != "state\n" {
+				t.Errorf("stdout = %q", stdout.String())
+			}
+			if stderr.String() != tc.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tc.wantStderr)
+			}
+		})
 	}
 }
