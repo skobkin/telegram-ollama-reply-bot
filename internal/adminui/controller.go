@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/interactivity"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/statistics/pngreport"
@@ -270,10 +272,24 @@ type ControllerOptions struct {
 	// statistics screen, once per render. Nil keeps the screen to the
 	// general counters. The block is never persisted or exported.
 	LiveStatus func(context.Context) statistics.LiveStatus
+	// Audit receives the statistics resets made from the menu (#117);
+	// configuration changes are recorded by the configuration service. Nil
+	// turns it off.
+	Audit audit.Recorder
+	// Logger receives audit failures; nil uses slog.Default().
+	Logger *slog.Logger
 }
 
 // ControllerOption mutates ControllerOptions at wiring time.
 type ControllerOption func(*ControllerOptions)
+
+// WithAuditRecorder sets the recorder of statistics resets and the logger of
+// its failures (#117).
+func WithAuditRecorder(recorder audit.Recorder, logger *slog.Logger) ControllerOption {
+	return func(o *ControllerOptions) {
+		o.Audit, o.Logger = recorder, logger
+	}
+}
 
 // WithUnavailableOption marks one option of an enum or list field as
 // unusable in this deployment, with the reason the editor shows.
@@ -543,6 +559,9 @@ func (c *Controller) HandleCallback(ctx context.Context, adminID int64, msgID in
 		return Outcome{Answer: AnswerDenied}, nil
 	}
 
+	// Configuration writes made from here are audited as Telegram changes.
+	ctx = audit.WithSource(ctx, audit.SourceTelegram)
+
 	action, err := DecodeAction(data)
 	if err != nil {
 		// A malformed callback is a handled outcome (toast), not a propagated
@@ -620,6 +639,9 @@ func (c *Controller) HandleReply(ctx context.Context, adminID int64, in ReplyInp
 	if !c.IsAdmin(adminID) {
 		return Outcome{}, nil
 	}
+
+	// Configuration writes made from here are audited as Telegram changes.
+	ctx = audit.WithSource(ctx, audit.SourceTelegram)
 
 	var effects fx
 	result, err := c.manager.Apply(adminID, 0, func(s *Session) error {
@@ -707,6 +729,9 @@ func (c *Controller) CompleteChatAdd(ctx context.Context, adminID int64, entry a
 	if !c.IsAdmin(adminID) {
 		return Outcome{}, nil
 	}
+
+	// Configuration writes made from here are audited as Telegram changes.
+	ctx = audit.WithSource(ctx, audit.SourceTelegram)
 
 	var effects fx
 	result, err := c.manager.Apply(adminID, 0, func(s *Session) error {
@@ -1711,7 +1736,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 
 			break
 		}
-		if err := c.service.ResetChatPrompt(ctx, confirm.Feature, confirm.ChatID); err != nil {
+		if err := c.service.ResetChatPrompt(ctx, confirm.Feature, confirm.ChatID, adminID); err != nil {
 			return err
 		}
 		notice = "Chat template removed — using the global template."
@@ -1724,7 +1749,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 
 			break
 		}
-		if err := c.service.RestoreBuiltinGlobalPrompt(ctx, confirm.Feature); err != nil {
+		if err := c.service.RestoreBuiltinGlobalPrompt(ctx, confirm.Feature, adminID); err != nil {
 			return err
 		}
 		notice = "Built-in template restored."
@@ -1741,6 +1766,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 			return errInvalidArg
 		}
 		generation := c.stats.ResetInteraction()
+		c.recordStatsReset(ctx, adminID, "interaction")
 		kind, notice = c.resetNotice(ctx, statistics.InteractionDatasetName, generation,
 			"Interaction statistics reset — the observation period restarted.")
 	case ConfirmStatsTools:
@@ -1748,6 +1774,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 			return errInvalidArg
 		}
 		generation := c.stats.ResetToolUsage()
+		c.recordStatsReset(ctx, adminID, "tools")
 		kind, notice = c.resetNotice(ctx, statistics.ToolDatasetName, generation,
 			"Tool statistics reset — the observation period restarted.")
 	case ConfirmStatsGeneral:
@@ -1755,6 +1782,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 			return errInvalidArg
 		}
 		c.stats.ResetGeneral()
+		c.recordStatsReset(ctx, adminID, "general")
 		notice = "General statistics reset — process uptime kept."
 	default:
 		return errInvalidArg

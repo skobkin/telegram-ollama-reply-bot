@@ -22,8 +22,11 @@ Never shown by any page, and never written to a log line at normal levels:
 
 - chat history, summaries or message text;
 - endpoint URLs, credentials, tokens or the client secret;
-- admin user IDs. The web UI writes none to any log line, at any level; who made a change is recorded only in the
-  stored audit fields (`updated_by`), as with the Telegram menu. The statistics reset line, for example, names the
+- admin user IDs. No page prints one, and the web UI writes none to any log line, at any level. Who made a change is
+  recorded in the stored audit fields (`updated_by`) and in the administrative audit log (`docs/specs/admin_audit_log.md`,
+  #117). The audit log page shows administrators by name, never by ID: the display name of the administrator's private
+  chat in the chat catalog, else "Administrator #N" (their 1-based position in `BOT__ADMIN_IDS`), else "Former
+  administrator"; its administrator filter is keyed by that position. The statistics reset line, for example, names the
   dataset and the outcome, not the admin.
 
 Chats are named by what the chat catalog holds (title, display name or username), as in the Telegram menu. The
@@ -122,6 +125,7 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/schedule/{id}` | One item with its full text and configuration. `{id}` is a reminder ID; an unknown or removed one is a 404 that does not echo it. |
 | GET | `/schedule/{id}/{action}` | Confirmation page for `remove`, `pause` or `resume`. An action that would change nothing redirects to the list with a message. |
 | POST | `/schedule/{id}/{action}` | Runs the action, only with `confirm=1`; otherwise it changes nothing and redirects to the confirmation. Success and no-op both redirect to the list with a message. |
+| GET | `/audit` | Audit log (section 8, "Audit log"): who changed what, and when. Filters `admin` (position in the administrator list), `chat` (`global` or a group chat ID), `action`; `before=<record id>` pages to older records, 50 per page. Read-only. Only with the audit service wired (`Deps.AuditLog`); otherwise a 404. |
 | GET | `/statistics` | Overview (general counters). |
 | GET | `/statistics/participation`, `/scores`, `/latency`, `/compare` | Interaction views with the scope bar. `/compare` takes `by=profile\|model\|chat`. |
 | GET | `/statistics/tools` | Tools table. `view=models` compares generation models; `sort` and `dir` sort the table; `chat` narrows to one group. |
@@ -133,13 +137,13 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | any | everything else | A signed-in admin gets the not-found page; anyone else is redirected to sign-in, so paths cannot be probed anonymously. |
 
 `{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation has two levels. The
-primary row lists the sections: Status, Settings, Chats, Access, Statistics. A section with children links to its first
+primary row lists the sections: Status, Settings, Chats, Access, Statistics, Audit log. A section with children links to its first
 child, and while it is active a secondary row under the primary one lists its pages: Settings (Global settings,
 Prompts, Backup), Chats (List, Overrides, Schedule). Each row marks exactly one entry with `aria-current="page"`; a path belongs to the
 entry with the longest matching path prefix, so `/chats/5/settings` is under Chats, List and `/statistics/tools/x` under
 Statistics. A section with children has no `Href` of its own (it takes its first child's) and is never matched by path
 itself. The navigation is built per server: an entry whose dependency is not configured is left out (Schedule, without the
-reminder service).
+reminder service; Audit log, without the audit service).
 Prompts and the overrides overview are views inside Settings and Chats, not top-level pages.
 
 ## 4. Sign-in
@@ -508,6 +512,31 @@ stays with the model; the pages only remove, pause and resume.
   resuming an overdue one-shot says it will be delivered at once. An action that changes nothing (already paused,
   already active, already removed) writes nothing and says so in a message; an item delivering at that moment gives a
   "try again" message. A normal log line records the action and the reminder ID, never the text.
+
+### Audit log
+
+The audit log page (#117) is the read-only viewer of the administrative audit log (`docs/specs/admin_audit_log.md`). It
+reads `audit.Service.List` through the narrow `AuditReader` interface (`Deps.AuditLog`) and is absent, with its
+navigation entry, without it. Recording is separate: the web layer hands `Deps.Audit` the actions it performs itself
+(statistics resets, backup exports), and the services record the rest.
+
+- **Table.** Newest first: time (UTC), who, via (a `web`, `telegram` or `unknown` tag), action, chat, target, change
+  (old value, an arrow, new value) and detail. A setting is shown by its label and its values as the settings pages show
+  them (`adminconfig.DisplayValue`); an unset chat override reads "not set (inherited)". A prompt or multiline value is
+  shown as stored, a fingerprint (`sha256:<12 hex>, <N> bytes, <M> lines`), never text. A setting the bot no longer
+  knows keeps its stored name and values.
+- **Who.** Name of the administrator's private chat in the catalog (display name, else `@username`, else title), else
+  "Administrator #N" by position in `BOT__ADMIN_IDS`, else "Former administrator". No administrator ID appears anywhere in
+  the HTML, in a filter value or in a link. A former administrator cannot be selected in the filter (only the configured
+  ones are offered); their records stay visible in the unfiltered list.
+- **Chat.** "Global" for bot-wide records. A group chat is named from the catalog and links to its page (`chat <id>` when
+  the catalog does not know it, as on the Chats pages). A private chat (positive ID) is "Private chat", never named,
+  numbered or linked. The chat filter offers "all", "Global" and the catalog's group chats; its value is the group chat
+  ID, as in the Chats pages' URLs, and a private chat's ID is ignored.
+- **Filters and paging.** The filter bar submits on change with the script and has an Apply button without it. A filter
+  value that is malformed or not one of the offered options is ignored. Paging is keyset: the "Older" link carries
+  `before=<id of the last record shown>` and the filters, so records added meanwhile do not shift a page; "Newest"
+  leads back. An empty log, a filter without matches and the end of the log are each an empty state.
 
 ## 9. Statistics
 

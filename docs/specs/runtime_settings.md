@@ -65,6 +65,7 @@ never affects a request that is already running.
 | Fetch redirects | int | 1–20 | 5 | `CONTENT__FETCH__MAX_REDIRECTS` | Tools ▸ Web |
 | Fetch user agent | text (printable ASCII, ≤ 512) | — | desktop Firefox | `CONTENT__FETCH__USER_AGENT` | Tools ▸ Web |
 | Log level | debug / info / warn / error | — | info | `LOG__LEVEL` | ⚙ System |
+| Audit log retention | int (days) | 0–3650 (0 = keep forever) | 180 | — (new, #117) | ⚙ System |
 | Chat / summarize / image recognition model | model name | — | — | `LLM__FEATURES__*__MODEL` | Models |
 
 Notes:
@@ -107,6 +108,11 @@ Notes:
 - **Log level**: applied as soon as the database is open, before the Telegram
   checks. Only the lines before that use info. While it is debug, the
   dashboard warns: debug logs may contain private details.
+
+- **Audit log retention** (`audit_retention_days`): how long the administrative
+  audit log keeps its records. The bot deletes older records at start and once a
+  day, using the value at that time; lowering it takes effect at the next run, 0
+  keeps everything. See `docs/specs/admin_audit_log.md`.
 
 ## 3. Admin menu
 

@@ -3,6 +3,8 @@ package adminconfig
 import (
 	"context"
 	"fmt"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // AllowlistEntry is a whitelist membership enriched with catalog display
@@ -66,7 +68,28 @@ func (s *Service) SetAccessPolicy(ctx context.Context, policy AccessPolicy, acto
 		return fmt.Errorf("unsupported access policy %q; supported values: allowlist, allow_all", policy)
 	}
 
-	return s.locked(func() error { return s.store.SetAccessPolicy(ctx, policy, actorID) })
+	return s.locked(func() error {
+		current, err := s.store.GetAccessPolicy(ctx)
+		if err != nil {
+			return err
+		}
+		if current == policy {
+			return nil
+		}
+
+		if err := s.store.SetAccessPolicy(ctx, policy, actorID); err != nil {
+			return err
+		}
+		s.recordAudit(ctx, actorID, audit.Event{
+			Action:   audit.ActionAccessPolicy,
+			Scope:    audit.ScopeGlobal,
+			Target:   "access_policy",
+			OldValue: string(current),
+			NewValue: string(policy),
+		})
+
+		return nil
+	})
 }
 
 // Allowlist lists whitelist memberships joined with catalog display data.
@@ -101,17 +124,35 @@ func (s *Service) Allowlist(ctx context.Context) ([]AllowlistEntry, error) {
 	return result, nil
 }
 
-// SetAllowlist adds or removes one chat from the whitelist. Adding an
-// already-listed chat refreshes its audit fields (the store upserts). Like
-// every configuration write it serializes on the service write lock, so a
-// snapshot fingerprint check cannot miss it.
+// SetAllowlist adds or removes one chat from the whitelist. Adding a chat
+// that is already listed, or removing one that is not, changes nothing and is
+// not written or recorded. Like every configuration write it serializes on the
+// service write lock, so a snapshot fingerprint check cannot miss it.
 func (s *Service) SetAllowlist(ctx context.Context, chatID int64, member bool, actorID int64) error {
 	return s.locked(func() error {
-		if member {
-			return s.store.AddWhitelistChat(ctx, chatID, actorID)
+		listed, err := s.store.IsChatWhitelisted(ctx, chatID)
+		if err != nil {
+			return err
+		}
+		if listed == member {
+			return nil
 		}
 
-		return s.store.RemoveWhitelistChat(ctx, chatID)
+		action := audit.ActionAccessAllowlistDrop
+		if member {
+			err = s.store.AddWhitelistChat(ctx, chatID, actorID)
+			action = audit.ActionAccessAllowlistAdd
+		} else {
+			err = s.store.RemoveWhitelistChat(ctx, chatID)
+		}
+		if err != nil {
+			return err
+		}
+
+		scope, scopeChatID := auditScope(chatID)
+		s.recordAudit(ctx, actorID, audit.Event{Action: action, Scope: scope, ChatID: scopeChatID, Target: "allowlist"})
+
+		return nil
 	})
 }
 

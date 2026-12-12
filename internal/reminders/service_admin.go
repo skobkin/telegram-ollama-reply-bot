@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // ActionResult reports what an admin action did. A no-op (already paused,
@@ -46,9 +48,31 @@ func (s *Service) AdminGet(ctx context.Context, reminderID string) (Reminder, er
 	return s.storedReminder(ctx, reminderID)
 }
 
+// SetAuditRecorder installs the recorder the admin actions (AdminRemove, Pause,
+// Resume) report to (#117); nil turns auditing off. It is set once at wiring
+// time. An action is recorded only when it changed the item, after the store
+// write succeeded and still under the write lock, so records follow commit
+// order. Recording is best-effort: a failure is logged (action and reason
+// only) and never undoes or fails the action. The interface comes from the
+// context (audit.WithSource). Events carry the item ID and its chat, never the
+// reminder text.
+func (s *Service) SetAuditRecorder(recorder audit.Recorder) {
+	s.auditor = recorder
+}
+
+// recordAudit reports one changed item. It runs under the write lock.
+func (s *Service) recordAudit(ctx context.Context, actorID int64, action string, item Reminder) {
+	audit.RecordBestEffort(ctx, s.auditor, s.logger, actorID, audit.Event{
+		Action: action,
+		Scope:  audit.ScopeChat,
+		ChatID: item.Scope.ChatID,
+		Target: item.ID,
+	})
+}
+
 // AdminRemove removes a reminder of any chat. The admin who acts is passed for
-// the audit trail (Stage 7) and is deliberately not logged here.
-func (s *Service) AdminRemove(ctx context.Context, reminderID string, _ int64) (ActionResult, error) {
+// the audit trail and is deliberately not logged here.
+func (s *Service) AdminRemove(ctx context.Context, reminderID string, actorID int64) (ActionResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return ActionResult{}, err
 	}
@@ -72,13 +96,14 @@ func (s *Service) AdminRemove(ctx context.Context, reminderID string, _ int64) (
 	s.signalWake()
 
 	stored.State = StateDone
+	s.recordAudit(ctx, actorID, audit.ActionScheduleRemove, stored)
 
 	return ActionResult{Reminder: stored, Changed: true}, nil
 }
 
 // Pause stops an active reminder from being delivered or advanced until it is
 // resumed. The due time is kept. Pausing a paused or removed item is a no-op.
-func (s *Service) Pause(ctx context.Context, reminderID string, _ int64) (ActionResult, error) {
+func (s *Service) Pause(ctx context.Context, reminderID string, actorID int64) (ActionResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return ActionResult{}, err
 	}
@@ -101,6 +126,7 @@ func (s *Service) Pause(ctx context.Context, reminderID string, _ int64) (Action
 	delete(s.nextAttempt, reminderID)
 	s.mu.Unlock()
 	s.signalWake()
+	s.recordAudit(ctx, actorID, audit.ActionSchedulePause, stored)
 
 	return ActionResult{Reminder: stored, Changed: true}, nil
 }
@@ -110,7 +136,7 @@ func (s *Service) Pause(ctx context.Context, reminderID string, _ int64) (Action
 // are skipped, not delivered; an overdue one-shot keeps its due time and is
 // delivered at once (DeliversNow). Resuming an active or removed item is a
 // no-op.
-func (s *Service) Resume(ctx context.Context, reminderID string, _ int64, now time.Time) (ActionResult, error) {
+func (s *Service) Resume(ctx context.Context, reminderID string, actorID int64, now time.Time) (ActionResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return ActionResult{}, err
 	}
@@ -145,6 +171,7 @@ func (s *Service) Resume(ctx context.Context, reminderID string, _ int64, now ti
 	delete(s.nextAttempt, reminderID)
 	s.mu.Unlock()
 	s.signalWake()
+	s.recordAudit(ctx, actorID, audit.ActionScheduleResume, stored)
 
 	return ActionResult{
 		Reminder:    stored,

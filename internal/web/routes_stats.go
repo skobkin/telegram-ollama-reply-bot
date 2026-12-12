@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/web/stats"
 )
@@ -232,6 +233,7 @@ func (s *Server) resetApply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	generation, persisted := ds.apply(s.deps.Stats)
+	s.recordAudit(r, audit.Event{Action: audit.ActionStatsReset, Scope: audit.ScopeGlobal, Target: name})
 	f := Flash{Kind: "ok", Text: ds.done}
 
 	if persisted {

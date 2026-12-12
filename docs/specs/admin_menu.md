@@ -150,7 +150,16 @@ Access (allowlist membership) is not an override and is never touched.
 - `➕ Add chat` lives in Access only.
 - Spelling: "built-in".
 
-## 4. Close
+## 4. Audit trail
+
+Every change the menu makes to the stored configuration is recorded in the administrative audit log (#117): settings
+and chat overrides, prompts, access policy and allowlist, statistics resets and chat override resets. The records come from
+the services, not from the menu, so they match what the web UI records for the same change, and they carry the source
+`telegram`. A write that leaves the stored value unchanged records nothing. The menu has no audit screen and its texts
+are unchanged: the log is read in the web admin UI (`docs/specs/admin_audit_log.md`). The sticker catalog's edits are not
+audited.
+
+## 5. Close
 
 `✕ Close` ends the session, deletes the menu message and any waiting input
 prompt, and removes a chat-picker keyboard. The menu is then not re-created
@@ -162,7 +171,7 @@ after new messages. `/admin` opens a new one.
   "Menu closed." without buttons.
 - Close must not be undone by a concurrent re-render or re-creation.
 
-## 5. Out of scope
+## 6. Out of scope
 
 Telegram Widgets (#163) are not used by the menu: they have no text input and
 tight size limits. Bot-level settings are tracked in #219.

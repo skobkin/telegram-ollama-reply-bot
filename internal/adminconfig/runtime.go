@@ -66,6 +66,8 @@ type RuntimeSettings struct {
 	FetchUserAgent    string
 
 	LogLevel string
+
+	AuditRetentionDays int
 }
 
 // ImageGenerationTurnReserve is the time an image turn needs beyond the
@@ -407,4 +409,10 @@ var runtimeFields = []runtimeField{
 		Help:    "How much the bot writes to its log. Debug may include private details from chats; turn it off when you are done.",
 		Default: LogLevelInfo,
 	}, func(s *RuntimeSettings) *string { return &s.LogLevel }),
+
+	intField(FieldSpec{
+		Name: "audit_retention_days", Label: "Audit log retention", Unit: "days",
+		Help: "How long the record of administrative changes is kept. Older records are deleted once a day. 0 keeps them forever.",
+		Min:  0, Max: 3650, Default: "180", Presets: []string{"30", "90", "180", "365", "0"},
+	}, func(s *RuntimeSettings) *int { return &s.AuditRetentionDays }),
 }

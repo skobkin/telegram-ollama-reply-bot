@@ -835,3 +835,15 @@ html:not(.js) .js-only { display: none; }
 .backup-form input[type="password"], .backup-form input[type="file"] { width: 100%; }
 .backup-form .flash, .backup-form p { margin: 0; }
 .problems { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); color: var(--error); overflow-wrap: anywhere; }
+
+/* ===== 18. Audit log ===== */
+/*
+ * Markup contract: <table class="table table--dense audit-table"> inside
+ * <div class="scroll-x">. td.audit-time keeps a timestamp on one line;
+ * td.audit-value holds setting values and fingerprints, which may be long
+ * unbroken strings, so it wraps anywhere. .audit-old is the value before the
+ * change (muted), .audit-new the value after it.
+ */
+.audit-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.audit-value { min-width: 8rem; max-width: 24rem; overflow-wrap: anywhere; }
+.audit-old { color: var(--muted); }

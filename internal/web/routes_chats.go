@@ -514,7 +514,7 @@ func (s *Server) resetChatEverything(ctx context.Context, chatID, actor int64) (
 			continue
 		}
 
-		if err := admin.ResetChatPrompt(ctx, status.Feature, chatID); err != nil {
+		if err := admin.ResetChatPrompt(ctx, status.Feature, chatID, actor); err != nil {
 			s.logger.Error("web chat reset left a prompt behind", "chat_id", chatID, "feature", string(status.Feature), "error", err)
 
 			return Flash{Kind: "warn", Text: "Settings were reset, but not every prompt template could be removed. Check the chat's prompts."}, nil

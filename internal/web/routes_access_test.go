@@ -281,7 +281,7 @@ func TestConfirmedPolicyAlreadyActiveIsANoOp(t *testing.T) {
 
 	const earlier = int64(77)
 
-	if err := env.service.SetAccessPolicy(context.Background(), adminconfig.AccessPolicyAllowlist, earlier); err != nil {
+	if err := env.service.SetAccessPolicy(context.Background(), adminconfig.AccessPolicyAllowAll, earlier); err != nil {
 		t.Fatal(err)
 	}
 
@@ -290,7 +290,7 @@ func TestConfirmedPolicyAlreadyActiveIsANoOp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := env.postForm("/access/policy", url.Values{"policy": {"allowlist"}, "confirm": {"1"}})
+	rec := env.postForm("/access/policy", url.Values{"policy": {"allow_all"}, "confirm": {"1"}})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/access" {
 		t.Fatalf("confirmed POST of the active policy = %d to %q", rec.Code, rec.Header().Get("Location"))
 	}

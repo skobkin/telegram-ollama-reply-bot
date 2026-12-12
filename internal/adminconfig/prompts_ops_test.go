@@ -177,7 +177,7 @@ func TestPromptResets(t *testing.T) {
 	svc := NewService(store, testBuiltins(), nil)
 	ctx := context.Background()
 
-	if err := svc.ResetChatPrompt(ctx, PromptFeatureChat, 42); err != nil {
+	if err := svc.ResetChatPrompt(ctx, PromptFeatureChat, 42, 7); err != nil {
 		t.Fatalf("reset chat prompt: %v", err)
 	}
 	if _, ok := store.prompts["chat:42"]; ok {
@@ -187,17 +187,17 @@ func TestPromptResets(t *testing.T) {
 		t.Fatalf("global row must be untouched by chat reset, got %q", got)
 	}
 
-	if err := svc.RestoreBuiltinGlobalPrompt(ctx, PromptFeatureChat); err != nil {
+	if err := svc.RestoreBuiltinGlobalPrompt(ctx, PromptFeatureChat, 7); err != nil {
 		t.Fatalf("restore builtin: %v", err)
 	}
 	if _, ok := store.prompts["chat:0"]; ok {
 		t.Fatalf("global row must be deleted")
 	}
 
-	if err := svc.ResetChatPrompt(ctx, PromptFeature("nope"), 42); err == nil {
+	if err := svc.ResetChatPrompt(ctx, PromptFeature("nope"), 42, 7); err == nil {
 		t.Fatalf("unknown feature must be rejected")
 	}
-	if err := svc.RestoreBuiltinGlobalPrompt(ctx, PromptFeature("nope")); err == nil {
+	if err := svc.RestoreBuiltinGlobalPrompt(ctx, PromptFeature("nope"), 7); err == nil {
 		t.Fatalf("unknown feature must be rejected")
 	}
 }
@@ -284,8 +284,8 @@ func TestPromptWritesSerializeOnTheServiceWriteLock(t *testing.T) {
 	writes := map[string]func(*Service) error{
 		"SetPrompt":                  func(s *Service) error { return s.SetPrompt(ctx, PromptFeatureChat, 0, "x", 7) },
 		"SetPromptIfUnchanged":       func(s *Service) error { return s.SetPromptIfUnchanged(ctx, PromptFeatureChat, 0, "builtin", "x", 7) },
-		"ResetChatPrompt":            func(s *Service) error { return s.ResetChatPrompt(ctx, PromptFeatureChat, 5) },
-		"RestoreBuiltinGlobalPrompt": func(s *Service) error { return s.RestoreBuiltinGlobalPrompt(ctx, PromptFeatureChat) },
+		"ResetChatPrompt":            func(s *Service) error { return s.ResetChatPrompt(ctx, PromptFeatureChat, 5, 7) },
+		"RestoreBuiltinGlobalPrompt": func(s *Service) error { return s.RestoreBuiltinGlobalPrompt(ctx, PromptFeatureChat, 7) },
 	}
 
 	for name, write := range writes {

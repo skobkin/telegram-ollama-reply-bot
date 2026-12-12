@@ -62,7 +62,7 @@ func (c *Controller) resetChatEverything(ctx context.Context, chatID, adminID in
 		if !status.HasChatStored {
 			continue
 		}
-		if err := c.service.ResetChatPrompt(ctx, status.Feature, chatID); err != nil {
+		if err := c.service.ResetChatPrompt(ctx, status.Feature, chatID, adminID); err != nil {
 			return NoticeWarning, "Settings were reset, but not every prompt template could be removed: " + err.Error(), nil //nolint:nilerr // reported as a partial reset
 		}
 	}

@@ -7,7 +7,7 @@ import (
 	"log/slog"
 )
 
-const targetSchemaVersion = 21
+const targetSchemaVersion = 22
 
 // migrationStep is one schema version. Exactly one of apply and applyEnv is
 // set; applyEnv also receives the environment snapshot, for steps that move
@@ -41,6 +41,7 @@ var schemaMigrations = []migrationStep{
 	{version: 19, name: "add_describe_images_before_deciding", apply: migrateV19AddDescribeImagesBeforeDeciding},
 	{version: 20, name: "add_stale_message_age", apply: migrateV20AddStaleMessageAge},
 	{version: 21, name: "add_reminder_state", apply: migrateV21AddReminderState},
+	{version: 22, name: "add_admin_audit_log", apply: migrateV22AddAdminAuditLog},
 }
 
 func Apply(ctx context.Context, db *sql.DB, log *slog.Logger, opts ...Option) error {

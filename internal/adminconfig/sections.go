@@ -108,7 +108,7 @@ var sectionTable = []Section{
 	{
 		Code:   "sy",
 		Title:  "⚙ System",
-		Global: []string{"log_level"},
+		Global: []string{"log_level", "audit_retention_days"},
 	},
 }
 

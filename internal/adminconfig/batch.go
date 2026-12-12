@@ -156,8 +156,30 @@ func (s *Service) applyLocked(ctx context.Context, chatID int64, changes []Setti
 	if err := s.store.ApplySettingChanges(ctx, chatID, applied, actorID); err != nil {
 		return nil, err
 	}
+	s.recordAppliedChanges(ctx, chatID, applied, current, actorID)
 
 	return applied, nil
+}
+
+// recordAppliedChanges records one event per written change, with the value
+// each replaced.
+func (s *Service) recordAppliedChanges(ctx context.Context, chatID int64, applied []StoredChange, current func(field string) StoredValue, actorID int64) {
+	if s.auditor == nil {
+		return
+	}
+
+	specs := GlobalFieldSpecs()
+	if chatID != 0 {
+		specs = ChatFieldSpecs()
+	}
+	byName := make(map[string]FieldSpec, len(specs))
+	for _, spec := range specs {
+		byName[spec.Name] = spec
+	}
+
+	for _, change := range applied {
+		s.recordAudit(ctx, actorID, auditSettingChange(chatID, byName[change.Field], change.Clear, current(change.Field).Value, change.Value))
+	}
 }
 
 // unchangedStoredValue reports whether writing the change would leave the

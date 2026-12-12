@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // PromptBodyLimit is the cap on a prompt template body accepted from the admin
@@ -142,7 +144,45 @@ func (s *Service) SetPrompt(ctx context.Context, feature PromptFeature, chatID i
 		return err
 	}
 
-	return s.locked(func() error { return s.store.SetPromptTemplate(ctx, feature, chatID, body, actorID) })
+	return s.locked(func() error { return s.storePrompt(ctx, feature, chatID, body, actorID) })
+}
+
+// storePrompt writes a prompt template unless the scope already stores exactly
+// this body, and records the change. It runs under the write lock.
+func (s *Service) storePrompt(ctx context.Context, feature PromptFeature, chatID int64, body string, actorID int64) error {
+	stored, hadStored, err := s.store.GetPromptTemplate(ctx, feature, chatID)
+	if err != nil {
+		return err
+	}
+	if hadStored && stored == body {
+		return nil
+	}
+
+	if err := s.store.SetPromptTemplate(ctx, feature, chatID, body, actorID); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actorID, auditPromptChange(audit.ActionPromptSet, feature, chatID, stored, hadStored, body))
+
+	return nil
+}
+
+// clearPrompt removes a stored prompt template, if the scope has one, and
+// records the reset. It runs under the write lock.
+func (s *Service) clearPrompt(ctx context.Context, feature PromptFeature, chatID int64, actorID int64) error {
+	stored, hadStored, err := s.store.GetPromptTemplate(ctx, feature, chatID)
+	if err != nil {
+		return err
+	}
+	if !hadStored {
+		return nil
+	}
+
+	if err := s.store.ClearPromptTemplate(ctx, feature, chatID); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actorID, auditPromptChange(audit.ActionPromptReset, feature, chatID, stored, true, ""))
+
+	return nil
 }
 
 // SetPromptIfUnchanged is SetPrompt for a caller that edited a text it read
@@ -168,28 +208,29 @@ func (s *Service) SetPromptIfUnchanged(ctx context.Context, feature PromptFeatur
 			return ErrPromptChanged
 		}
 
-		return s.store.SetPromptTemplate(ctx, feature, chatID, body, actorID)
+		return s.storePrompt(ctx, feature, chatID, body, actorID)
 	})
 }
 
 // ResetChatPrompt removes a chat-scoped template so the chat falls back to
-// the global one.
-func (s *Service) ResetChatPrompt(ctx context.Context, feature PromptFeature, chatID int64) error {
+// the global one. A chat without a stored template is left untouched.
+func (s *Service) ResetChatPrompt(ctx context.Context, feature PromptFeature, chatID int64, actorID int64) error {
 	if !IsPromptFeature(feature) {
 		return fmt.Errorf("unknown prompt feature %q", feature)
 	}
 
-	return s.locked(func() error { return s.store.ClearPromptTemplate(ctx, feature, chatID) })
+	return s.locked(func() error { return s.clearPrompt(ctx, feature, chatID, actorID) })
 }
 
 // RestoreBuiltinGlobalPrompt removes the globally stored template so the
-// runtime falls back to the compiled-in builtin.
-func (s *Service) RestoreBuiltinGlobalPrompt(ctx context.Context, feature PromptFeature) error {
+// runtime falls back to the compiled-in builtin. Without a stored template
+// it does nothing.
+func (s *Service) RestoreBuiltinGlobalPrompt(ctx context.Context, feature PromptFeature, actorID int64) error {
 	if !IsPromptFeature(feature) {
 		return fmt.Errorf("unknown prompt feature %q", feature)
 	}
 
-	return s.locked(func() error { return s.store.ClearPromptTemplate(ctx, feature, 0) })
+	return s.locked(func() error { return s.clearPrompt(ctx, feature, 0, actorID) })
 }
 
 // ValidatePromptBody checks a prompt body against the injected validator

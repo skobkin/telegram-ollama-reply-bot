@@ -215,6 +215,7 @@ var fieldCodes = map[string]string{
 	"fetch_max_redirects":             "fr",
 	"fetch_user_agent":                "fu",
 	"log_level":                       "ll",
+	"audit_retention_days":            "ad",
 }
 
 var codeFields = func() map[string]string {

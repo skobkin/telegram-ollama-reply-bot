@@ -393,7 +393,7 @@ func TestChatPromptDiffAgainstEffectiveGlobal(t *testing.T) {
 	mustContain(t, body, "global template", "- Global line.", "+ Chat line.", "  Shared.")
 
 	// Without a global template the base is the built-in one.
-	if err := p.svc.RestoreBuiltinGlobalPrompt(ctx, adminconfig.PromptFeatureChat); err != nil {
+	if err := p.svc.RestoreBuiltinGlobalPrompt(ctx, adminconfig.PromptFeatureChat, 7); err != nil {
 		t.Fatal(err)
 	}
 

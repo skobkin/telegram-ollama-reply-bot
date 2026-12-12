@@ -4,10 +4,13 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"text/template"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // BuiltinTemplates supplies the built-in prompt body per feature. The wiring
@@ -29,6 +32,11 @@ type Service struct {
 	recognizerAvailable func(name string) bool
 	// globalChanged is notified after a global setting is stored.
 	globalChanged func(ctx context.Context, field, value string, actorID int64)
+	// auditor receives one event per stored configuration change; nil means
+	// no auditing.
+	auditor audit.Recorder
+	// logger receives audit failures; nil means slog.Default().
+	logger *slog.Logger
 	// writeMu serializes settings writes: batches read current values and
 	// write under it, so single-field writes (the Telegram menu) cannot slip
 	// in between a batch's staleness check and its commit.

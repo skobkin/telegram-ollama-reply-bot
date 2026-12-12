@@ -669,9 +669,10 @@ func TestPreviewEditors(t *testing.T) {
 	c, store := newTestController(t)
 	session := mustOpen(t, c)
 
-	// Master on so the editors operate normally.
+	// Master off at first: switching it on below is a change; the editors
+	// operate normally once it is on.
 	store.mu.Lock()
-	store.global.ShowReplyPreviews = true
+	store.global.ShowReplyPreviews = false
 	store.global.DefaultPreviewMode = adminconfig.PreviewModeTools
 	store.global.KeepToolHistory = true
 	store.mu.Unlock()

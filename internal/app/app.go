@@ -11,6 +11,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	core "telegram-ollama-reply-bot/internal/adminui"
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/buildinfo"
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/content/extractor"
@@ -29,6 +30,7 @@ import (
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/statistics/pngreport"
 	"telegram-ollama-reply-bot/internal/stickers"
+	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/support/httpclient"
 	"telegram-ollama-reply-bot/internal/support/markdown"
 	"telegram-ollama-reply-bot/internal/support/modelcaps"
@@ -383,6 +385,25 @@ func Run(ctx context.Context) (runErr error) {
 	}, llm.ValidatePromptTemplate)
 	adminService.OnGlobalSettingChanged(followLogLevel(ctx, adminService, logManager, logger))
 
+	// The audit log is durable operator data kept for audit_retention_days;
+	// the pruner trims it at start and daily. It is joined before the store
+	// closes, and stops with the runtime context or when Run returns.
+	auditService := audit.NewService(persistentStore, nil)
+	// A failed audit write reaches Sentry as an action and a reason, never values.
+	auditService.SetFailureReporter(errreport.Capture)
+	adminService.SetLogger(logManager.Logger("adminconfig"))
+	adminService.SetAuditRecorder(auditService)
+	auditPruneCtx, stopAuditPruner := context.WithCancel(ctx)
+	auditPrunerDone := make(chan struct{})
+	go func() {
+		defer close(auditPrunerDone)
+		runAuditPruner(auditPruneCtx, auditService, adminService, auditPruneInterval, logManager.Logger("audit"))
+	}()
+	defer func() {
+		stopAuditPruner()
+		<-auditPrunerDone
+	}()
+
 	botUser, err := verifyTelegramIdentity(ctx, telegramAPI, logger, startupIdentityPolicy(telegramHTTP.CloseIdleConnections))
 	if err != nil {
 		// A shutdown signal during the check is not a failure to report.
@@ -644,6 +665,8 @@ func Run(ctx context.Context) (runErr error) {
 
 		return adminService.ShouldAllowChat(ctx, chatID, false)
 	}, logManager.Logger("reminders"))
+	// Admin schedule actions (pause, resume, remove) are audited (#117).
+	reminderService.SetAuditRecorder(auditService)
 	go func() {
 		if err := reminderService.Run(ctx); err != nil {
 			logger.Error("reminder scheduler exited with error", "error", err)
@@ -822,6 +845,8 @@ func Run(ctx context.Context) (runErr error) {
 	// model only narrow a configured backend.
 	adminDeployment.HideImageGeneration = imageGenerator == nil
 	controllerOpts = append(controllerOpts, core.WithDeployment(adminDeployment))
+	// Statistics resets from the menu are audited like the web ones.
+	controllerOpts = append(controllerOpts, core.WithAuditRecorder(auditService, logManager.Logger("telegram/adminui")))
 	// The web admin UI shares the settings catalogue and the deployment with
 	// the Telegram menu. It is built here, where an early return is still
 	// clean (no worker has started), and mounted just before the bot runs.
@@ -833,6 +858,10 @@ func Run(ctx context.Context) (runErr error) {
 			AdminIDs:   cfg.Bot.AdminIDs,
 			Deployment: adminDeployment,
 			Stats:      statsCollector,
+			// Statistics resets and backup exports are audited from the web layer.
+			Audit: auditService,
+			// The audit log page reads the same service.
+			AuditLog: auditService,
 			// The same persister the Telegram menu uses acknowledges statistics resets.
 			StatsPersistence: statsPersister,
 			Models:           newWebModelLister(chatDiscovery, visionDiscovery, systemOneDiscovery, imageGenDiscovery),

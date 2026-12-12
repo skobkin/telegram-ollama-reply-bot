@@ -25,7 +25,7 @@
 - Opt-in interactive participation: when a chat's interaction profile enables it, a System One decision engine evaluates ordinary group messages that did not explicitly trigger the bot and reacts or replies when the profile finds them suitable (private chats are never evaluated proactively)
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
-- Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
+- Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
 - Optional `historyd` daemon that keeps conversation history and image descriptions in RAM across bot restarts and updates (see [External history daemon](docs/external_history.md))
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 
@@ -128,6 +128,7 @@ no longer read.
 | 🛠 Tools ▸ 🖼 Images ▸ Generation timeout         | `IMAGE_GENERATION__TIMEOUT`                       | `1m`                     |
 | 🛠 Tools ▸ 🖼 Images ▸ Parallel generations       | `IMAGE_GENERATION__MAX_CONCURRENT`                | `2`                      |
 | ⚙ System ▸ Log level                              | `LOG__LEVEL`                                      | `info`                   |
+| ⚙ System ▸ Audit log retention                    | — (new)                                           | `180` days (`0` keeps everything) |
 
 Search providers can only be selected while their API key is set
 (`PROVIDERS__TAVILY__API_KEY`, `PROVIDERS__KAGI__API_KEY`); MiniMax image
@@ -652,7 +653,7 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
   | `🛠 Tools ▸ ⚙ General` | tool-call rounds, keep tool history, sticker cooldown | keep tool history |
   | `🛠 Tools ▸ 🔍 Web` | web search, search providers, URL fetching, fetch timeout, size limit, redirects, user agent, extractors | web search, URL fetching |
   | `🛠 Tools ▸ 🖼 Images` | image recognition, image recognizer, image generation, generation cooldown, timeout, parallel generations | image recognition, image generation |
-  | `⚙ System` | log level | — |
+  | `⚙ System` | log level, audit log retention | — |
   | `📝 Prompts` | chat, summarize, image recognition, decision instructions | same |
 
   Every setting shows its help text, and numeric settings their range and default.
@@ -691,11 +692,22 @@ denied chats are skipped (schedules advance), while reminders to admin DMs alway
 The legacy IRC-style admin commands were removed; typing one is silently ignored. Unknown `/commands` are dropped in
 all chats and never reach the model.
 
+### Audit log
+
+Every change an administrator makes to the stored configuration, from the Telegram menu or the web UI, is recorded in a
+persistent audit log in the SQLite database: who (shown as a display name, never a user ID), when, through which
+interface, what changed (settings, chat overrides, prompts, the access policy and allowlist, configuration imports and
+exports, statistics resets, scheduled-item actions) and the old and new values. Prompt texts are never stored, only a
+fingerprint with the size, and a failed audit write never undoes the change. Records are kept for the `Audit log
+retention` setting (`⚙ System`, default 180 days, `0` keeps everything). The log is read in the web admin UI, under
+`Audit log`, with filters by administrator, chat and action; see
+[`docs/specs/admin_audit_log.md`](docs/specs/admin_audit_log.md). Sticker catalog edits are not audited yet.
+
 ### Web admin UI
 
 The bot can also serve a web admin UI from the same binary: the settings of the Telegram menu on one page with a
 review step before saving, prompts with a diff, chats and an overrides overview, access, a status page and statistics
-views, and an encrypted backup of the settings, prompts and allowlist (export to a `.torbak` file, import with a review
+views, the audit log, and an encrypted backup of the settings, prompts and allowlist (export to a `.torbak` file, import with a review
 that replaces the whole configuration; the file holds chat IDs, including private chats, and no environment values). It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
 Telegram and are the users listed in `BOT__ADMIN_IDS`. The full contract (routes, sign-in, sessions, headers,
 statistics rules, limits) is in [`docs/specs/web_admin.md`](docs/specs/web_admin.md).

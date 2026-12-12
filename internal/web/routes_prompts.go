@@ -612,10 +612,10 @@ func (p *promptPages) reset(w http.ResponseWriter, r *http.Request, sc promptSco
 		err = admin.ClearChatOverride(ctx, sc.chatID, string(feature), adminID(r))
 		notice = "Chat instructions removed — using the global ones."
 	case sc.global():
-		err = admin.RestoreBuiltinGlobalPrompt(ctx, feature)
+		err = admin.RestoreBuiltinGlobalPrompt(ctx, feature, adminID(r))
 		notice = "Built-in template restored."
 	default:
-		err = admin.ResetChatPrompt(ctx, feature, sc.chatID)
+		err = admin.ResetChatPrompt(ctx, feature, sc.chatID, adminID(r))
 		notice = "Chat template removed — using the global template."
 	}
 

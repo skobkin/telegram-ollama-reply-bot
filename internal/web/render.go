@@ -37,7 +37,7 @@ type NavItem struct {
 
 // navItems returns the navigation of this server, in display order. It is
 // built per server so that an entry whose dependency is not configured (the
-// schedule pages) is left out.
+// schedule and audit log pages) is left out.
 func (s *Server) navItems() []NavItem {
 	chats := []NavItem{
 		{Key: "chats-list", Label: "List", Href: "/chats"},
@@ -47,7 +47,7 @@ func (s *Server) navItems() []NavItem {
 		chats = append(chats, NavItem{Key: "chats-schedule", Label: "Schedule", Href: "/schedule"})
 	}
 
-	return buildNav([]NavItem{
+	items := []NavItem{
 		{Key: "status", Label: "Status", Href: "/status"},
 		{Key: "settings", Label: "Settings", Children: []NavItem{
 			{Key: "global-settings", Label: "Global settings", Href: "/global/settings"},
@@ -57,7 +57,12 @@ func (s *Server) navItems() []NavItem {
 		{Key: "chats", Label: "Chats", Children: chats},
 		{Key: "access", Label: "Access", Href: "/access"},
 		{Key: "statistics", Label: "Statistics", Href: "/statistics"},
-	})
+	}
+	if s.deps.AuditLog != nil {
+		items = append(items, NavItem{Key: "audit", Label: "Audit log", Href: "/audit"})
+	}
+
+	return buildNav(items)
 }
 
 // buildNav gives every section without a page of its own the Href of its

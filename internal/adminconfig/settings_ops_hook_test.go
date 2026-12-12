@@ -10,7 +10,7 @@ import (
 func TestGlobalSettingChangesNotifyTheHook(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(&stubStore{}, nil, nil)
+	svc := NewService(&stubStore{global: GlobalSettings{ChatModel: "model-a"}}, nil, nil)
 	type change struct {
 		field, value string
 		actor        int64

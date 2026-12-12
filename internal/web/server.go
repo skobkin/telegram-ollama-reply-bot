@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/reminders"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/web/ui"
@@ -79,7 +80,14 @@ type Deps struct {
 	// LiveStatus computes the status page's live history and alerts
 	// blocks, once per request. Nil leaves them out.
 	LiveStatus func(context.Context) statistics.LiveStatus
-	Logger     *slog.Logger
+	// Audit receives the administrative actions the web layer performs itself
+	// (statistics resets, backup exports; #117). Configuration and schedule
+	// changes are recorded by their services. Nil turns it off.
+	Audit audit.Recorder
+	// AuditLog is the read side of the audit log, for the audit log page.
+	// Nil leaves the page and its navigation entry out.
+	AuditLog AuditReader
+	Logger   *slog.Logger
 	// Now is the clock; default time.Now.
 	Now func() time.Time
 }
@@ -247,6 +255,7 @@ func (s *Server) routes() {
 	s.registerBackupRoutes()
 	s.registerStatsRoutes()
 	s.registerScheduleRoutes()
+	s.registerAuditRoutes()
 	s.registerStaticRoutes()
 
 	// Everything else: the not-found page for a signed-in admin, the sign-in
@@ -368,7 +377,9 @@ func (s *Server) authenticated(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess)))
+		// Every configuration write below is audited as made from the web UI.
+		ctx := audit.WithSource(context.WithValue(r.Context(), ctxKey{}, sess), audit.SourceWeb)
+		next(w, r.WithContext(ctx))
 	}
 }
 

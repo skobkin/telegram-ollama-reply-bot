@@ -123,6 +123,8 @@ func TestSetGlobalSettingRejectsInvalidWithoutWrite(t *testing.T) {
 
 func TestSetChatSettingAndClearOverride(t *testing.T) {
 	service, store := newSettingsTestService(t)
+	store.chat = ChatSettings{ChatID: -1, InteractivityMode: InteractivityMode("mentions_only"), HasInteractivity: true}
+	store.chatFound = true
 
 	if err := service.SetChatSetting(context.Background(), -1, "auto_summary_enabled", "false", 1); err != nil {
 		t.Fatalf("valid tri-state value: %v", err)
@@ -150,6 +152,7 @@ func TestSetChatSettingAndClearOverride(t *testing.T) {
 // when a middle write fails.
 func TestClearAllChatOverridesIsSingleAtomicWrite(t *testing.T) {
 	service, store := newSettingsTestService(t)
+	store.chat, store.chatFound = ChatSettings{ChatID: -100, Language: "English"}, true
 
 	if err := service.ClearAllChatOverrides(context.Background(), -100, 1); err != nil {
 		t.Fatalf("clear all: %v", err)
@@ -168,6 +171,7 @@ func TestClearAllChatOverridesIsSingleAtomicWrite(t *testing.T) {
 // produce a partially reset chat configuration.
 func TestClearAllChatOverridesFailureLeavesNothingWritten(t *testing.T) {
 	service, store := newSettingsTestService(t)
+	store.chat, store.chatFound = ChatSettings{ChatID: -100, Language: "English"}, true
 	store.failOnce("ClearChatField", context.DeadlineExceeded)
 
 	if err := service.ClearAllChatOverrides(context.Background(), -100, 1); err == nil {
@@ -228,6 +232,10 @@ func TestSetGlobalSettingRejectsInvalidModelAndProfileValues(t *testing.T) {
 
 func TestClearGlobalSettingClearsClearableFieldsOnly(t *testing.T) {
 	svc, store := newSettingsTestService(t)
+	store.global = GlobalSettings{
+		ChatModel: "chat", SummarizeModel: "summary", ImageRecognitionModel: "vision",
+		SystemOneModel: "laya", DecisionInstructions: "engage",
+	}
 
 	for _, field := range []string{"chat_model", "summarize_model", "image_recognition_model", "systemone_model", "decision_instructions"} {
 		if err := svc.ClearGlobalSetting(context.Background(), field, 42); err != nil {

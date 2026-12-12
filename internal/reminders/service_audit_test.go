@@ -1,0 +1,130 @@
+package reminders
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
+)
+
+// auditSpy collects the events the admin actions report, with the source of
+// the context they were recorded under.
+type auditSpy struct {
+	events  []audit.Event
+	sources []audit.Source
+	err     error
+}
+
+func (s *auditSpy) Record(ctx context.Context, event audit.Event) error {
+	if s.err != nil {
+		return s.err
+	}
+	source, _ := audit.SourceFrom(ctx)
+	s.events = append(s.events, event)
+	s.sources = append(s.sources, source)
+
+	return nil
+}
+
+func TestAdminActionsRecordOneEventEach(t *testing.T) {
+	store := newStoreStub()
+	svc := newStateService(store, &senderStub{})
+	spy := &auditSpy{}
+	svc.SetAuditRecorder(spy)
+	seed(svc, store, oneShot("rem_a", stateNow.Add(time.Hour), StateActive))
+	seed(svc, store, oneShot("rem_b", stateNow.Add(time.Hour), StateActive))
+	ctx := audit.WithSource(context.Background(), audit.SourceWeb)
+
+	steps := []struct {
+		name   string
+		call   func() (ActionResult, error)
+		action string
+		target string
+	}{
+		{"pause", func() (ActionResult, error) { return svc.Pause(ctx, "rem_a", 42) }, audit.ActionSchedulePause, "rem_a"},
+		{"resume", func() (ActionResult, error) { return svc.Resume(ctx, "rem_a", 42, stateNow) }, audit.ActionScheduleResume, "rem_a"},
+		{"remove", func() (ActionResult, error) { return svc.AdminRemove(ctx, "rem_b", 42) }, audit.ActionScheduleRemove, "rem_b"},
+	}
+	for i, step := range steps {
+		if res, err := step.call(); err != nil || !res.Changed {
+			t.Fatalf("%s = %+v, %v", step.name, res, err)
+		}
+		if len(spy.events) != i+1 {
+			t.Fatalf("after %s: %d events, want %d: %+v", step.name, len(spy.events), i+1, spy.events)
+		}
+
+		got := spy.events[i]
+		if got.Action != step.action || got.Target != step.target || got.ActorID != 42 ||
+			got.Scope != audit.ScopeChat || got.ChatID != -100 || got.OldValue != "" || got.NewValue != "" || got.Detail != "" {
+			t.Errorf("%s event = %+v", step.name, got)
+		}
+		if spy.sources[i] != audit.SourceWeb {
+			t.Errorf("%s source = %q, want web", step.name, spy.sources[i])
+		}
+	}
+}
+
+func TestNoOpAdminActionsRecordNothing(t *testing.T) {
+	store := newStoreStub()
+	svc := newStateService(store, &senderStub{})
+	spy := &auditSpy{}
+	svc.SetAuditRecorder(spy)
+	seed(svc, store, oneShot("rem_a", stateNow.Add(time.Hour), StateActive))
+	seed(svc, store, oneShot("rem_p", stateNow.Add(time.Hour), StatePaused))
+	store.items["rem_d"] = oneShot("rem_d", stateNow.Add(time.Hour), StateDone)
+	ctx := context.Background()
+
+	_, _ = svc.Resume(ctx, "rem_a", 1, stateNow)
+	_, _ = svc.Pause(ctx, "rem_p", 1)
+	_, _ = svc.Pause(ctx, "rem_d", 1)
+	_, _ = svc.Resume(ctx, "rem_d", 1, stateNow)
+	_, _ = svc.AdminRemove(ctx, "rem_d", 1)
+	if _, err := svc.Pause(ctx, "rem_missing", 1); !errors.Is(err, ErrReminderNotFound) {
+		t.Fatalf("Pause(missing) = %v", err)
+	}
+
+	if len(spy.events) != 0 {
+		t.Fatalf("recorded events for no-ops or failures: %+v", spy.events)
+	}
+}
+
+func TestAdminActionsWorkWithoutARecorder(t *testing.T) {
+	store := newStoreStub()
+	svc := newStateService(store, &senderStub{})
+	seed(svc, store, oneShot("rem_a", stateNow.Add(time.Hour), StateActive))
+
+	if res, err := svc.Pause(context.Background(), "rem_a", 1); err != nil || !res.Changed {
+		t.Fatalf("Pause() = %+v, %v", res, err)
+	}
+}
+
+func TestARecorderFailureNeitherFailsNorUndoesTheAction(t *testing.T) {
+	var logs strings.Builder
+	store := newStoreStub()
+	svc := NewService(store, &senderStub{}, []int64{updateAdminID}, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	svc.now = func() time.Time { return stateNow }
+	svc.SetAuditRecorder(&auditSpy{err: errors.New("audit store unavailable: secret-value-3")})
+	seed(svc, store, oneShot("rem_a", stateNow.Add(time.Hour), StateActive))
+
+	res, err := svc.Pause(context.Background(), "rem_a", 424242)
+	if err != nil || !res.Changed {
+		t.Fatalf("an audit failure must not fail the action: %+v, %v", res, err)
+	}
+	if store.items["rem_a"].State != StatePaused {
+		t.Fatalf("the action must stand, state = %q", store.items["rem_a"].State)
+	}
+
+	logged := logs.String()
+	if !strings.Contains(logged, "level=ERROR") || !strings.Contains(logged, "action=schedule.pause") || !strings.Contains(logged, "reason=store_error") {
+		t.Fatalf("expected an error log naming the action and reason, got %q", logged)
+	}
+	for _, leaked := range []string{"424242", "secret-value-3", "rem_a", "text rem_a"} {
+		if strings.Contains(logged, leaked) {
+			t.Errorf("the audit failure log leaks %q: %q", leaked, logged)
+		}
+	}
+}

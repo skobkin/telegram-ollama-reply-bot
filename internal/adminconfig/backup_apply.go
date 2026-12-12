@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // ErrSnapshotStale reports that the configuration changed after the snapshot
@@ -196,6 +198,12 @@ func (s *Service) ReplaceConfiguration(ctx context.Context, snap Snapshot, finge
 				changed = append(changed, StoredChange{Field: spec.Name, Value: incoming[spec.Name]})
 			}
 		}
+		s.recordAudit(ctx, actorID, audit.Event{
+			Action: audit.ActionBackupImport,
+			Scope:  audit.ScopeGlobal,
+			Target: "configuration",
+			Detail: importDetail(len(changed), snap),
+		})
 
 		return nil
 	})
@@ -208,6 +216,22 @@ func (s *Service) ReplaceConfiguration(ctx context.Context, snap Snapshot, finge
 	}
 
 	return nil
+}
+
+// importDetail is the audit detail of a configuration import: how many global
+// fields it changed, then what the snapshot holds in total (chats with
+// overrides, prompts, allowlist entries; not how many of those changed), never
+// its content.
+func importDetail(globalChanged int, snap Snapshot) string {
+	chats := 0
+	for _, chat := range snap.Chats {
+		if len(chat.Settings) > 0 {
+			chats++
+		}
+	}
+
+	return fmt.Sprintf("global fields changed: %d; snapshot holds %d chats with overrides, %d prompts, %d allowlist entries",
+		globalChanged, chats, len(snap.Prompts), len(snap.Access.Allowlist))
 }
 
 // replacementOf converts a validated, normalized snapshot to the store form.

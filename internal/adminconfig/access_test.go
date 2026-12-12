@@ -90,7 +90,7 @@ func TestSetAccessPolicyValidatesBeforeStore(t *testing.T) {
 }
 
 func TestSetAllowlistAddAndRemove(t *testing.T) {
-	store := &stubStore{whitelist: []int64{5}, whitelistHit: true}
+	store := &stubStore{whitelist: []int64{5}}
 	svc := NewService(store, nil, nil)
 
 	if err := svc.SetAllowlist(context.Background(), 7, true, 1); err != nil {
@@ -102,6 +102,9 @@ func TestSetAllowlistAddAndRemove(t *testing.T) {
 
 	if err := svc.SetAllowlist(context.Background(), 7, false, 1); err != nil {
 		t.Fatalf("remove allowlist chat: %v", err)
+	}
+	if got := store.whitelist; len(got) != 1 || got[0] != 5 {
+		t.Fatalf("expected only chat 5 left, got %v", got)
 	}
 }
 

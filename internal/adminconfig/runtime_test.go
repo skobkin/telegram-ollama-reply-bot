@@ -30,6 +30,7 @@ func TestDefaultRuntimeSettingsKeepTodaysDefaults(t *testing.T) {
 		FetchMaxRedirects:            5,
 		FetchUserAgent:               DefaultFetchUserAgent,
 		LogLevel:                     LogLevelInfo,
+		AuditRetentionDays:           180,
 	}
 	if !got.Equal(want) {
 		t.Fatalf("defaults drifted:\n got %+v\nwant %+v", got, want)
@@ -90,8 +91,8 @@ func TestRuntimeFieldSpecsAreComplete(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 22 {
-		t.Fatalf("expected 22 runtime fields, got %d", len(seen))
+	if len(seen) != 23 {
+		t.Fatalf("expected 23 runtime fields, got %d", len(seen))
 	}
 }
 
@@ -107,6 +108,7 @@ func TestRuntimeSettingsSetFieldValueRoundTrip(t *testing.T) {
 		"image_recognizer":                "minimax_vlm",
 		"sticker_proactive_cooldown":      "0s",
 		"image_generation_max_concurrent": "4",
+		"audit_retention_days":            "0",
 	}
 	settings := DefaultRuntimeSettings()
 	for name, value := range cases {

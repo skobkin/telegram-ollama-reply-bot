@@ -2,6 +2,29 @@
 
 ## 0.36.0 — changes since 0.35.0
 
+### Administrative audit log (#117)
+
+The database is migrated automatically (schema v22). No configuration change is needed.
+
+- **New**: changes made in the admin menu or the web admin UI are recorded in a persistent audit log: settings, chat
+  overrides, prompts, the access policy and allowlist, configuration imports and exports, statistics resets and
+  schedule pause, resume and remove. Each record keeps the time, the interface (`web`, `telegram`), the administrator's
+  user ID, the action, the chat and shortened old and new values; prompt texts are stored only as a fingerprint with the
+  size. With `WEB__ENABLED=true`, the web UI's `Audit log` page lists the records (newest first, filters by
+  administrator, chat and action); it names administrators by their private chat's display name, else "Administrator #N"
+  by their position in `BOT__ADMIN_IDS`, and never shows their IDs. There is no Telegram screen for it. A failed audit
+  write is logged and never undoes the change. The sticker catalog is not audited yet.
+- **New setting**: `Audit log retention` (`⚙ System`, and the web global settings page), 180 days by default; `0` keeps
+  records forever. Older records are deleted at start and once a day. The log starts empty.
+- **Behavior change**: a write that equals the stored value is now skipped entirely: no database write, no `updated_by`
+  change, and the settings change hook is not called. Adding a chat that is already on the allowlist keeps its original
+  "added by"; resetting a chat with no overrides records nothing. A configuration import is the exception and is
+  recorded even for an identical file.
+- **Privacy**: the log is durable operator data and keeps administrator user IDs (never displayed or logged) and chat IDs
+  for as long as the retention setting says. Chat history and message text are not part of it.
+- **Downgrade**: schema v22 adds the `admin_audit_log` table and the `audit_retention_days` column. An older version
+  ignores both; the records stay in the database and are shown again after you upgrade.
+
 ### Scheduled items: pause, resume and a web admin page (#224)
 
 The database is migrated automatically (schema v21). No configuration change is needed.

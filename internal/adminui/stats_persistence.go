@@ -3,6 +3,7 @@ package adminui
 import (
 	"context"
 
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/statistics"
 )
 
@@ -51,4 +52,15 @@ func persistenceReason(state statistics.PersistState) string {
 	default:
 		return string(state)
 	}
+}
+
+// recordStatsReset reports a confirmed statistics reset to the audit log
+// (#117). The dataset names match the web UI's, so both interfaces produce the
+// same records. Best-effort: a failure never undoes the reset.
+func (c *Controller) recordStatsReset(ctx context.Context, adminID int64, dataset string) {
+	audit.RecordBestEffort(ctx, c.opts.Audit, c.opts.Logger, adminID, audit.Event{
+		Action: audit.ActionStatsReset,
+		Scope:  audit.ScopeGlobal,
+		Target: dataset,
+	})
 }

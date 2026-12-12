@@ -91,7 +91,13 @@ func (s *stubStore) RemoveWhitelistChat(_ context.Context, chatID int64) error {
 	return nil
 }
 func (s *stubStore) ListWhitelistChats(context.Context) ([]int64, error) { return s.whitelist, nil }
-func (s *stubStore) IsChatWhitelisted(context.Context, int64) (bool, error) {
+func (s *stubStore) IsChatWhitelisted(_ context.Context, chatID int64) (bool, error) {
+	for _, existing := range s.whitelist {
+		if existing == chatID {
+			return true, nil
+		}
+	}
+
 	return s.whitelistHit, nil
 }
 func (s *stubStore) GetAccessPolicy(context.Context) (AccessPolicy, error) {

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/state"
 
 	t "github.com/mymmrac/telego"
@@ -103,6 +104,11 @@ type Service struct {
 	// recorder is attached after the scheduler is already running (the bot is
 	// built later), so it is read and written under mu.
 	recorder DeliveryRecorder
+	// auditor receives one event per admin action that changed an item (#117);
+	// nil means auditing is off. It is set once at wiring time, before Run
+	// and before any admin can act, and is only read afterwards, so it needs
+	// no lock.
+	auditor audit.Recorder
 }
 
 // AttachDeliveryRecorder wires the history recorder for delivered reminders.

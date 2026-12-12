@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/audit"
 	"telegram-ollama-reply-bot/internal/backup"
 )
 
@@ -150,6 +151,11 @@ func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 
 	s.logger.Info("web backup exported", "encrypted", passphrase != "", "bytes", len(file),
 		"chats", len(snap.Chats), "prompts", len(snap.Prompts), "allowlist", len(snap.Access.Allowlist))
+
+	s.recordAudit(r, audit.Event{
+		Action: audit.ActionBackupExport, Scope: audit.ScopeGlobal, Target: "configuration",
+		Detail: "encrypted: " + yesNo(passphrase != ""),
+	})
 
 	name := "bot-settings-" + s.now().UTC().Format("20060102-150405") + backupFileExtension
 
@@ -456,4 +462,13 @@ func (s *Server) buildReview(ctx context.Context, snap adminconfig.Snapshot) (st
 	changes := adminconfig.DiffSnapshot(current, snap)
 
 	return fingerprint, newBackupReview(snap, current, changes, names, s.deps.Deployment), nil
+}
+
+// yesNo spells a flag the way audit details do.
+func yesNo(flag bool) string {
+	if flag {
+		return "yes"
+	}
+
+	return "no"
 }
