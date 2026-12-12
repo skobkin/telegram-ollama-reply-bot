@@ -1,8 +1,10 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -555,6 +557,95 @@ func TestCallbackFailuresAreRateLimitedPerRemoteAddress(t *testing.T) {
 
 	if rec := h.get("/auth/callback?code=c&state=s"); rec.Code != http.StatusSeeOther {
 		t.Fatalf("after the window got %d", rec.Code)
+	}
+}
+
+// behindProxy is a callback request as the trusted reverse proxy at
+// 10.0.0.1 forwards it for the client, with extra left of the entry the proxy
+// appended.
+func behindProxy(client, spoofedLeft string) reqOpt {
+	xff := client
+	if spoofedLeft != "" {
+		xff = spoofedLeft + ", " + client
+	}
+
+	return func(r *http.Request) {
+		r.RemoteAddr = "10.0.0.1:4321"
+		r.Header.Set("X-Forwarded-For", xff)
+	}
+}
+
+func TestCallbackFailuresAreRateLimitedPerClientBehindATrustedProxy(t *testing.T) {
+	t.Parallel()
+
+	h := newHarnessOptions(t, &fakeAuth{userID: testAdminID, err: errTest}, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+
+	const callback = "/auth/callback?code=c&state=s"
+
+	for i := range callbackFailureLimit {
+		if rec := h.get(callback, behindProxy("203.0.113.7", "")); rec.Code != http.StatusBadRequest {
+			t.Fatalf("failure %d got %d", i+1, rec.Code)
+		}
+	}
+
+	calls := h.auth.finishCalls()
+
+	if rec := h.get(callback, behindProxy("203.0.113.7", "")); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("client A got %d, want 429", rec.Code)
+	}
+
+	if h.auth.finishCalls() != calls {
+		t.Fatal("a rate-limited callback must not reach the authenticator")
+	}
+
+	// Client B comes through the same proxy and is not affected.
+	h.auth.err = nil
+
+	if rec := h.get(callback, behindProxy("198.51.100.9", "")); rec.Code != http.StatusSeeOther {
+		t.Fatalf("client B got %d, want sign-in", rec.Code)
+	}
+
+	if h.auth.finishCalls() != calls+1 {
+		t.Fatal("client B must reach the authenticator")
+	}
+}
+
+func TestCallbackFailureLimitCannotBeDodgedByRotatingTheLeftOfTheHeader(t *testing.T) {
+	t.Parallel()
+
+	h := newHarnessOptions(t, &fakeAuth{userID: testAdminID, err: errTest}, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+
+	const callback = "/auth/callback?code=c&state=s"
+
+	for i := range callbackFailureLimit {
+		spoof := fmt.Sprintf("6.6.6.%d", i+1)
+
+		if rec := h.get(callback, behindProxy("203.0.113.7", spoof)); rec.Code != http.StatusBadRequest {
+			t.Fatalf("failure %d got %d", i+1, rec.Code)
+		}
+	}
+
+	if rec := h.get(callback, behindProxy("203.0.113.7", "6.6.6.250")); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("a fresh spoofed entry got %d, want 429", rec.Code)
+	}
+}
+
+func TestForwardedForIsIgnoredWithoutTrustedProxies(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.auth.err = errTest
+
+	for i := range callbackFailureLimit {
+		spoof := fmt.Sprintf("6.6.6.%d", i+1)
+
+		if rec := h.get("/auth/callback?code=c&state=s", withHeader("X-Forwarded-For", spoof)); rec.Code != http.StatusBadRequest {
+			t.Fatalf("failure %d got %d", i+1, rec.Code)
+		}
+	}
+
+	if rec := h.get("/auth/callback?code=c&state=s", withHeader("X-Forwarded-For", "6.6.6.250")); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("a spoofed header must not buy a fresh limit, got %d", rec.Code)
 	}
 }
 

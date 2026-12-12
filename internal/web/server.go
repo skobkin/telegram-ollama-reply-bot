@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -71,6 +72,10 @@ type Options struct {
 	PublicURL string
 	// Auth is the sign-in method.
 	Auth Authenticator
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header
+	// identifies the client for the sign-in failure limit. Empty: the
+	// connecting peer is the client.
+	TrustedProxies []netip.Prefix
 }
 
 // Server is the web UI's handler.

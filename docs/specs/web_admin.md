@@ -179,8 +179,22 @@ sequenceDiagram
 - **Rate limiting of callbacks.** More than 10 failed callbacks from one address within 60 seconds end in 429 (with
   `Retry-After: 60`) until the window passes. Only failures of a sign-in that really started count: a callback without
   a valid login cookie is rejected cheaply and not counted, and neither is a verified non-administrator. The limiter
-  keeps at most 1024 addresses. The address is the connecting peer; forwarding headers are not trusted (a client could
-  set them to dodge the limit). Log lines say only that a sign-in succeeded, failed, was refused or was rate limited,
+  keeps at most 1024 addresses. The address is the connecting peer, unless the peer is inside `WEB__TRUSTED_PROXIES`:
+  then it is read from `X-Forwarded-For` (every header line, split on commas), walking the entries from the right. A
+  trusted entry is another proxy and the walk continues; the first entry that is not trusted is the client. If every
+  entry is trusted the leftmost is used. An entry that is not an IP address (or is empty), or no header at all, falls
+  back to the peer, so a misconfigured proxy shares one limit instead of opening a way around it. The rightmost
+  untrusted entry is what the nearest trusted proxy appended, so a client cannot choose its key by writing to the
+  left of the header. Without `WEB__TRUSTED_PROXIES`, or from a peer outside it, forwarding headers are ignored;
+  `X-Real-IP` and `Forwarded` are never read. Entries must be bare addresses: one with a port (`203.0.113.7:51234`) or
+  brackets (`[2001:db8::1]`), as some proxies and load balancers write them, counts as malformed and leaves the limit
+  shared, so configure the proxy to write the bare address. Addresses are normalized (IPv4-mapped IPv6 unmapped, zone
+  dropped); the key is the IPv4 address or, for IPv6, its /64, because one subscriber usually holds a whole /64 and
+  would otherwise get a fresh key per request. Keys are never logged. The list must contain only proxies: a host
+  inside a listed range can choose its own key (connecting directly, its header is believed; through the proxy, the
+  entry the proxy appends for it is trusted and the walk continues into what it wrote), so keep the ranges narrow
+  and make the listener reachable only through the proxy. A zero-length range (`0.0.0.0/0`, `::/0`) is refused at
+  boot. Log lines say only that a sign-in succeeded, failed, was refused or was rate limited,
   with the error text of the check that failed; they carry no user ID, name or token.
 
 Operator setup is in the README ("Web admin UI").
@@ -372,12 +386,14 @@ Notes:
 ## 10. Known limits
 
 - Sessions end when the bot restarts. There are no persistent sessions by design.
-- The callback failure limit is per connecting address. Behind a reverse proxy that address is the proxy's, so the
-  limit is shared by every client: an anonymous client that sends failing callbacks (about 11 requests a minute are
-  enough, and it must keep sending) can trip it and block new web sign-ins for everyone while it continues. Existing
-  sessions and the Telegram menu are unaffected. Starts are not limited (nothing is stored per start). Forwarding
-  headers are not trusted; keying by the real client address behind a trusted proxy is a follow-up. A forward-auth
-  proxy in front removes anonymous access altogether, but the UI does not depend on one.
+- The callback failure limit is per client address, as `WEB__TRUSTED_PROXIES` lets the UI see it (see "Rate limiting
+  of callbacks"). Without that setting the address is the connecting peer, which behind a reverse proxy is the
+  proxy's, so the limit is shared by every client: an anonymous client that sends failing callbacks (about 11
+  requests a minute are enough, and it must keep sending) can trip it and block new web sign-ins for everyone while
+  it continues. The same happens when the proxy does not append to `X-Forwarded-For`, or a proxy in the chain is
+  missing from the list. Existing sessions and the Telegram menu are unaffected. Starts are not limited (nothing is
+  stored per start). A forward-auth proxy in front removes anonymous access altogether, but the UI does not depend
+  on one.
 - The chat list and the overrides overview read the chat catalog, so they cover only chats the bot has seen. The
   overview reads settings and prompts once per chat of the catalog (several small SQLite reads each) and is not
   paginated: fine for hundreds of chats, slower for many thousands. A chat that has overrides but no catalog entry is

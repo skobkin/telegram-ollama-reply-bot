@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -105,13 +106,20 @@ func newHarness(t *testing.T) *harness {
 func newHarnessAuth(t *testing.T, auth *fakeAuth) *harness {
 	t.Helper()
 
+	return newHarnessOptions(t, auth, nil)
+}
+
+// newHarnessOptions is newHarnessAuth with the trusted reverse proxies set.
+func newHarnessOptions(t *testing.T, auth *fakeAuth, trustedProxies []netip.Prefix) *harness {
+	t.Helper()
+
 	clock := &testClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 
 	srv, err := newServer(Deps{
 		AdminIDs:  []int64{testAdminID},
 		BuildInfo: BuildInfo{AppName: "test-bot", Version: "v1.2.3"},
 		Now:       clock.now,
-	}, Options{PublicURL: testPublicURL, Auth: auth})
+	}, Options{PublicURL: testPublicURL, Auth: auth, TrustedProxies: trustedProxies})
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}

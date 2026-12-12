@@ -211,11 +211,13 @@ No database change is needed. Nothing changes until you set one of the new varia
   users in `BOT__ADMIN_IDS`; sessions are kept in memory and end when the bot restarts. There is no database change
   and no new stored data. See `docs/specs/web_admin.md`.
 - **Web admin UI variables**: `WEB__ENABLED` (default `false`), `WEB__PUBLIC_URL` (an `https://` origin without a
-  path; `http://localhost` and `http://127.0.0.1` are accepted for testing) and `WEB__OIDC__CLIENT_SECRET`. With
-  `WEB__ENABLED=true` the bot refuses to start unless `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL` and the client secret are
-  all set. The secret is scrubbed from logs and error reports.
-- **To enable the web UI**: set the three variables above together with `HTTP__LISTEN_ADDR`, then, in @BotFather, open
-  the bot's Login Widget settings and add two Allowed URLs: your `WEB__PUBLIC_URL` origin and
+  path; `http://localhost` and `http://127.0.0.1` are accepted for testing) and `WEB__OIDC__CLIENT_SECRET`, plus the
+  optional `WEB__TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges of your reverse proxies; set it so that
+  the failed sign-in limit is kept per client and not shared by everyone behind the proxy, which must append to
+  `X-Forwarded-For`). With `WEB__ENABLED=true` the bot refuses to start unless `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL`
+  and the client secret are all set. The secret is scrubbed from logs and error reports.
+- **To enable the web UI**: set the three required variables above together with `HTTP__LISTEN_ADDR`, then, in
+  @BotFather, open the bot's Login Widget settings and add two Allowed URLs: your `WEB__PUBLIC_URL` origin and
   `<WEB__PUBLIC_URL>/auth/callback`. The Client Secret shown in the same Login Widget settings is the value of
   `WEB__OIDC__CLIENT_SECRET`. Put a reverse proxy in front for TLS; the UI must be served at the root of its own host
   name, and both the admin's browser and the bot must reach `oauth.telegram.org`. No forward-auth exception is needed.

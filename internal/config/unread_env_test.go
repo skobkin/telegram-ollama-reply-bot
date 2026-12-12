@@ -21,6 +21,7 @@ func TestUnreadEnvVarsNamesOnlyWhatTheConfigDoesNotRead(t *testing.T) {
 		"WEB__ENABLED=true",
 		"WEB__PUBLIC_URL=https://bot.example.com",
 		"WEB__OIDC__CLIENT_SECRET=secret-oidc",
+		"WEB__TRUSTED_PROXIES=10.0.0.0/8",
 		// Retired or mistyped under our prefixes: reported.
 		"LLM__FEATURES__CHAT__MODEL=gemma",
 		"BOT__PROCESSING_TIMEOUT=30s",

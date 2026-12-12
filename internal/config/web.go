@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -27,6 +28,12 @@ type WebConfig struct {
 	// trailing slash is stripped at load time so that paths can be appended.
 	PublicURL string        `koanf:"public_url"`
 	OIDC      WebOIDCConfig `koanf:"oidc"`
+	// TrustedProxies lists the reverse proxies whose X-Forwarded-For header
+	// the UI believes: IPv4/IPv6 addresses or CIDR ranges, a bare address
+	// meaning that one host. Empty means no proxy is trusted and the
+	// connecting peer is the client. Use TrustedProxyPrefixes for the parsed
+	// form.
+	TrustedProxies []string `koanf:"trusted_proxies"`
 }
 
 // WebOIDCConfig holds the sign-in client credentials.
@@ -63,6 +70,13 @@ func (c HTTPConfig) Validate() error {
 // a booting bot instead of a refused one. The error texts never quote the
 // client secret.
 func (c WebConfig) Validate(httpCfg HTTPConfig) error {
+	// The proxy list is checked whenever it is set, even with the UI off: a
+	// mistyped entry would otherwise surface only on the day the UI is
+	// turned on.
+	if _, err := c.TrustedProxyPrefixes(); err != nil {
+		return err
+	}
+
 	if !c.Enabled {
 		return nil
 	}
@@ -83,6 +97,76 @@ func (c WebConfig) Validate(httpCfg HTTPConfig) error {
 	}
 
 	return nil
+}
+
+// TrustedProxyPrefixes parses TrustedProxies. A bare address becomes a
+// single-host prefix, and IPv4-mapped IPv6 forms are unmapped so that they
+// match the unmapped addresses the web package compares them with. Blank
+// entries are ignored. Errors name the variable and the position of the bad
+// entry among the non-empty ones, never its text: configuration errors reach
+// plain stderr before the secret registry exists, and a mispasted credential
+// must stay out of it.
+func (c WebConfig) TrustedProxyPrefixes() ([]netip.Prefix, error) {
+	var out []netip.Prefix
+
+	n := 0
+
+	for _, raw := range c.TrustedProxies {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+
+		n++
+
+		prefix, ok := parseTrustedProxy(entry)
+		if !ok {
+			return nil, fmt.Errorf(
+				"web.trusted_proxies non-empty entry %d is not a valid IP address or CIDR range, "+
+					"or it is a prefix of length 0 (env WEB__TRUSTED_PROXIES)", n,
+			)
+		}
+
+		out = append(out, prefix)
+	}
+
+	return out, nil
+}
+
+// parseTrustedProxy reads one address or CIDR range. Zones are refused, and
+// so are IPv4-mapped ranges shorter than ::ffff:0:0/96: they cannot be
+// expressed as an IPv4 range. A range of length 0 (also ::ffff:0:0/96, which
+// unmaps to 0.0.0.0/0) is refused: it would trust every address.
+func parseTrustedProxy(entry string) (netip.Prefix, bool) {
+	var prefix netip.Prefix
+
+	if strings.Contains(entry, "/") {
+		parsed, err := netip.ParsePrefix(entry)
+		if err != nil {
+			return netip.Prefix{}, false
+		}
+		prefix = parsed
+	} else {
+		addr, err := netip.ParseAddr(entry)
+		if err != nil || addr.Zone() != "" {
+			return netip.Prefix{}, false
+		}
+		prefix = netip.PrefixFrom(addr, addr.BitLen())
+	}
+
+	if addr := prefix.Addr(); addr.Is4In6() {
+		if prefix.Bits() < 96 {
+			return netip.Prefix{}, false
+		}
+		prefix = netip.PrefixFrom(addr.Unmap(), prefix.Bits()-96)
+	}
+
+	// Trusting every address would let any client choose its own key.
+	if prefix.Bits() == 0 {
+		return netip.Prefix{}, false
+	}
+
+	return prefix.Masked(), true
 }
 
 // validateWebPublicURL accepts an absolute https origin without a path, and,

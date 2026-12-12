@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,7 +13,7 @@ import (
 func clearWebEnv(t *testing.T) {
 	t.Helper()
 
-	for _, name := range []string{"HTTP__LISTEN_ADDR", "WEB__ENABLED", "WEB__PUBLIC_URL", "WEB__OIDC__CLIENT_SECRET"} {
+	for _, name := range []string{"HTTP__LISTEN_ADDR", "WEB__ENABLED", "WEB__PUBLIC_URL", "WEB__OIDC__CLIENT_SECRET", "WEB__TRUSTED_PROXIES"} {
 		t.Setenv(name, "")
 	}
 }
@@ -178,5 +180,100 @@ func TestLoadTrimsTheClientSecret(t *testing.T) {
 	}
 	if cfg.Web.OIDC.ClientSecret != "s3cret" {
 		t.Fatalf("client secret = %q, want it trimmed", cfg.Web.OIDC.ClientSecret)
+	}
+}
+
+func TestLoadWebTrustedProxies(t *testing.T) {
+	cases := []struct {
+		name string
+		env  string
+		want []string
+	}{
+		{name: "unset", env: "", want: nil},
+		{name: "blank", env: "   ", want: nil},
+		{
+			name: "addresses and ranges",
+			env:  "10.0.0.1, 172.16.0.0/12 ,::1,fd00::/8",
+			want: []string{"10.0.0.1/32", "172.16.0.0/12", "::1/128", "fd00::/8"},
+		},
+		{name: "trailing comma and empty entries", env: "10.0.0.1,, ,192.168.0.0/16,", want: []string{"10.0.0.1/32", "192.168.0.0/16"}},
+		{name: "host bits are masked", env: "10.1.2.3/8", want: []string{"10.0.0.0/8"}},
+		{name: "mapped address is unmapped", env: "::ffff:10.0.0.1", want: []string{"10.0.0.1/32"}},
+		{name: "mapped range is unmapped", env: "::ffff:10.0.0.0/104", want: []string{"10.0.0.0/8"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearWebEnv(t)
+			t.Setenv("WEB__TRUSTED_PROXIES", tc.env)
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+
+			prefixes, err := cfg.Web.TrustedProxyPrefixes()
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+
+			var got []string
+			for _, p := range prefixes {
+				got = append(got, p.String())
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("trusted proxies = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidWebTrustedProxies(t *testing.T) {
+	cases := map[string]string{
+		"not an address":      "10.0.0.1,proxy.internal",
+		"bad prefix length":   "10.0.0.0/33",
+		"credential mispaste": "hunter2-secret-token",
+		"zone":                "fe80::1%eth0",
+		"mapped wide prefix":  "::ffff:0:0/80",
+		"empty prefix part":   "/8",
+		"ipv4 everything":     "10.0.0.1,0.0.0.0/0",
+		"ipv6 everything":     "::/0",
+		"mapped everything":   "::ffff:0:0/96",
+	}
+
+	for name, value := range cases {
+		t.Run(name, func(t *testing.T) {
+			clearWebEnv(t)
+			t.Setenv("WEB__TRUSTED_PROXIES", value)
+
+			// The web UI is off: the list is still checked when set.
+			_, err := Load()
+			if err == nil {
+				t.Fatal("expected load to fail")
+			}
+			if !strings.Contains(err.Error(), "WEB__TRUSTED_PROXIES") {
+				t.Fatalf("error %q does not name WEB__TRUSTED_PROXIES", err)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("error echoes the bad entry: %q", err)
+			}
+		})
+	}
+}
+
+func TestTrustedProxyPrefixesErrorCountsNonEmptyEntries(t *testing.T) {
+	_, err := WebConfig{TrustedProxies: []string{"10.0.0.1", "", "bad"}}.TrustedProxyPrefixes()
+	if err == nil || !strings.Contains(err.Error(), "non-empty entry 2") {
+		t.Fatalf("error = %v, want it to name non-empty entry 2", err)
+	}
+}
+
+func TestTrustedProxyPrefixesIgnoresBlankEntries(t *testing.T) {
+	got, err := WebConfig{TrustedProxies: []string{"", " 10.0.0.1 ", "  "}}.TrustedProxyPrefixes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []netip.Prefix{netip.MustParsePrefix("10.0.0.1/32")}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

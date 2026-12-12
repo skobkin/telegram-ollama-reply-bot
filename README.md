@@ -69,8 +69,9 @@ under its prefixes that it does not read.
 | `SENTRY__DSN`                                       | Sentry DSN for error tracking                                                                                     | No       | empty                    |
 | `HTTP__LISTEN_ADDR`                                 | Address of the bot's HTTP listener, e.g. `:8080` or `0.0.0.0:8080`. It serves `GET /healthz` and, with `WEB__ENABLED`, the web admin UI. Empty means no listener. See "Health check". | No | empty |
 | `WEB__ENABLED`                                      | Serve the web admin UI on the HTTP listener. Needs `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL` and `WEB__OIDC__CLIENT_SECRET`; the bot refuses to start without them. | No | `false` |
-| `WEB__PUBLIC_URL`                                   | Origin the admin's browser opens the UI at, e.g. `https://bot.example.com`: `https://`, no path (the UI is served at the root of its own host name). `http://localhost` and `http://127.0.0.1` are accepted for local testing. Required with `WEB__ENABLED`. Failed sign-ins are rate limited per connecting address, so behind a reverse proxy the limit is shared by all clients. | Cond. | empty |
+| `WEB__PUBLIC_URL`                                   | Origin the admin's browser opens the UI at, e.g. `https://bot.example.com`: `https://`, no path (the UI is served at the root of its own host name). `http://localhost` and `http://127.0.0.1` are accepted for local testing. Required with `WEB__ENABLED`. | Cond. | empty |
 | `WEB__OIDC__CLIENT_SECRET`                          | Client Secret of the bot's Telegram Login (OpenID Connect) setup, used to sign admins in to the web UI. Required with `WEB__ENABLED`; scrubbed from logs and errors. | Cond. | empty |
+| `WEB__TRUSTED_PROXIES`                              | Comma-separated IPv4/IPv6 addresses or CIDR ranges of the reverse proxies in front of the UI (a bare address means that one host), e.g. `10.0.0.2,172.18.0.0/24`. For connections from these, the failed sign-in limit is keyed by the client address in `X-Forwarded-For` instead of the proxy's. List only proxies: a host inside a listed range can choose its own limit key, so the listener must be reachable only through the proxy. Empty means no proxy is trusted. See "Behind a reverse proxy". | No | empty |
 | `PERSISTENT__STORE_PATH`                            | Path to the SQLite database used for durable bot data                                                             | No       | `/data/db.sqlite`        |
 | `BOT__ADMIN_IDS`                                    | Comma-separated list of admin user IDs                                                                            | No       | empty                    |
 | `BOT__DM_ADMINS_ONLY`                               | When `true`, private-chat messages from non-admin users are silently dropped before any processing (history, catalog, stats, commands, LLM). Group chats are unaffected. With an empty `BOT__ADMIN_IDS` this drops **all** private messages. | No       | `false`                  |
@@ -708,7 +709,11 @@ Behind a reverse proxy:
 - Serve the UI at the root of its own host name, and make sure the proxy passes the `Origin` header through unchanged:
   state-changing requests must name `WEB__PUBLIC_URL` as their origin.
 - Sessions are kept in memory and end when the bot restarts, and so do sign-ins in progress. Failed sign-ins are rate
-  limited per connecting address, which behind a proxy is the proxy's address, so the limit is shared by all clients.
+  limited per client: set `WEB__TRUSTED_PROXIES` to the proxy's address (every proxy in a chain), and the proxy must
+  append to `X-Forwarded-For` (Traefik and Caddy do by default; nginx:
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`), with bare addresses (no port, no brackets).
+  Without it the limit is shared by all clients. List only the proxies: a host inside a listed range can choose its
+  own limit key, so keep the ranges narrow and make the bot's listener reachable only through the proxy.
 
 ### Model capabilities
 

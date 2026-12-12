@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
+	"strings"
 )
 
 // ErrNoPendingSignIn is what Authenticator.Finish returns when the callback
@@ -61,7 +63,7 @@ func (s *Server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
-	ip := remoteIP(r)
+	ip := clientKey(r, s.opts.TrustedProxies)
 
 	if !s.failures.allow(ip) {
 		s.logger.Warn("web sign-in rate limited")
@@ -130,16 +132,83 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
 
-// remoteIP is the peer address. Forwarding headers are not trusted: a client
-// could set them to dodge the limit. Behind a reverse proxy this is the
-// proxy's address, so the limit is then shared by every client. Only
-// failures of sign-ins that were really started count (see
-// ErrNoPendingSignIn), so anonymous requests cannot use up the limit.
-func remoteIP(r *http.Request) string {
+// clientKey identifies the client of r for the sign-in failure limit. It is
+// the connecting peer, unless the peer is one of the trusted proxies: then it
+// is the rightmost X-Forwarded-For entry that is not itself a trusted proxy.
+// A client can write anything at the left of the header, but a trusted proxy
+// appends the address it saw at the right, so walking from the right skips
+// the proxy chain and stops at the first address nobody trusted vouches for.
+// If every entry is a trusted proxy the leftmost one is used. A malformed
+// entry on the way (empty, or with a port or brackets: entries must be bare
+// addresses), or no usable header, falls back to the peer: with a
+// misconfigured proxy the limit is shared by all clients rather than
+// spoofable. With no trusted proxies configured the headers are ignored, and
+// X-Real-IP and Forwarded are never read. Only failures of sign-ins that were
+// really started count (see ErrNoPendingSignIn), so anonymous requests cannot
+// use up the limit. The result is a normalized key (see limiterKey), not for
+// logging.
+func clientKey(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
 	}
 
-	return host
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+
+	peer = normalizeAddr(peer)
+	if !isTrustedProxy(peer, trusted) {
+		return limiterKey(peer)
+	}
+
+	var entries []string
+
+	for _, line := range r.Header.Values("X-Forwarded-For") {
+		for _, entry := range strings.Split(line, ",") {
+			entries = append(entries, strings.TrimSpace(entry))
+		}
+	}
+
+	for i := len(entries) - 1; i >= 0; i-- {
+		addr, err := netip.ParseAddr(entries[i])
+		if err != nil {
+			return limiterKey(peer)
+		}
+
+		addr = normalizeAddr(addr)
+		if !isTrustedProxy(addr, trusted) || i == 0 {
+			return limiterKey(addr)
+		}
+	}
+
+	return limiterKey(peer)
+}
+
+// limiterKey is the key of a normalized address: an IPv4 address as is, an
+// IPv6 address as its /64. A single IPv6 subscriber usually holds a whole /64
+// and could otherwise take a fresh key for every request.
+func limiterKey(addr netip.Addr) string {
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 64).Masked().String()
+	}
+
+	return addr.String()
+}
+
+// normalizeAddr drops the zone and the IPv4-mapped form, so that one client
+// has one key and matches the unmapped trusted prefixes.
+func normalizeAddr(addr netip.Addr) netip.Addr {
+	return addr.WithZone("").Unmap()
+}
+
+func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
+	for _, prefix := range trusted {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+
+	return false
 }

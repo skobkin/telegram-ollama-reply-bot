@@ -27,9 +27,15 @@ func newWebHandler(cfg config.WebConfig, botID int64, deps web.Deps) (http.Handl
 		return nil, fmt.Errorf("web sign-in: %w", err)
 	}
 
+	trusted, err := cfg.TrustedProxyPrefixes()
+	if err != nil {
+		return nil, fmt.Errorf("web admin UI: %w", err)
+	}
+
 	handler, err := web.New(deps, web.Options{
-		PublicURL: cfg.PublicURL,
-		Auth:      web.NewOIDCAuthenticator(oidc, deps.Now),
+		PublicURL:      cfg.PublicURL,
+		Auth:           web.NewOIDCAuthenticator(oidc, deps.Now),
+		TrustedProxies: trusted,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("web admin UI: %w", err)
