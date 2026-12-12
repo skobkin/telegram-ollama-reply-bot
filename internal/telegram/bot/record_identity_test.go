@@ -19,7 +19,7 @@ func TestRecordBotMessageUsesIdentitySeededBeforeRun(t *testing.T) {
 	scope := state.ConversationScope{ChatID: attachmentChatID}
 
 	p.bot.SetIdentity(&tg.BotFullInfo{ID: 999, FirstName: "Kitsu Bot", Username: "kitsubot", IsBot: true})
-	p.bot.RecordBotMessage(context.Background(), scope, state.Message{Text: "Reminder: water plants", MessageID: 31})
+	p.bot.RecordBotMessage(context.Background(), scope, state.Message{Text: "🔔 water plants", MessageID: 31})
 
 	messages := mustSnapshot(t, p.store, scope).Messages
 	if len(messages) != 1 {

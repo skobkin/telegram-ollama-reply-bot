@@ -129,6 +129,11 @@ func effectiveChatField(spec FieldSpec, global GlobalSettings, chat ChatSettings
 		if found && chat.DescribeImagesBeforeDeciding != nil {
 			field.Effective, field.Source, field.Overridden = strconv.FormatBool(*chat.DescribeImagesBeforeDeciding), SourceChatOverride, true
 		}
+	case "scheduled_tasks_enabled":
+		field.GlobalValue = strconv.FormatBool(global.ScheduledTasksEnabled)
+		if found && chat.ScheduledTasksEnabled != nil {
+			field.Effective, field.Source, field.Overridden = strconv.FormatBool(*chat.ScheduledTasksEnabled), SourceChatOverride, true
+		}
 	case "chat_model":
 		field.GlobalValue = global.ChatModel
 		if found && chat.ChatModel != "" {

@@ -64,7 +64,12 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 	}
 	var reminderInput *reminders.ValidationError
 	if errors.As(err, &reminderInput) {
-		return NewToolError("invalid_arguments", ErrorArguments, reminderInput.Message, true, "Correct the selected schedule fields before retrying.")
+		hint := "Correct the selected schedule fields before retrying."
+		if reminderInput.Hint != "" {
+			hint = reminderInput.Hint
+		}
+
+		return NewToolError("invalid_arguments", ErrorArguments, reminderInput.Message, !reminderInput.Final, hint)
 	}
 	var syntax *json.SyntaxError
 	var value *json.UnmarshalTypeError

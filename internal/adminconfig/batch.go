@@ -341,6 +341,8 @@ func GlobalFieldValue(settings GlobalSettings, field string) string {
 		return strconv.FormatBool(settings.ImageRecognitionEnabled)
 	case "describe_images_before_deciding":
 		return strconv.FormatBool(settings.DescribeImagesBeforeDeciding)
+	case "scheduled_tasks_enabled":
+		return strconv.FormatBool(settings.ScheduledTasksEnabled)
 	default:
 		value, _ := settings.RuntimeOrDefault().FieldValue(field)
 

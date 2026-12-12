@@ -76,7 +76,7 @@ var sectionTable = []Section{
 	{
 		Code:     "tl",
 		Title:    "🛠 Tools",
-		Children: []string{"tg", "tw", "ti"},
+		Children: []string{"tg", "tw", "ti", "ts"},
 	},
 	{
 		Code:   "tg",
@@ -104,6 +104,16 @@ var sectionTable = []Section{
 			"image_generation_cooldown", "image_generation_timeout", "image_generation_max_concurrent",
 		},
 		Chat: []string{"image_recognition_enabled", "image_generation_enabled"},
+	},
+	{
+		Code:   "ts",
+		Title:  "🕛 Scheduled tasks",
+		Parent: "tl",
+		Global: []string{
+			"scheduled_tasks_enabled", "scheduled_tasks_max_per_chat",
+			"scheduled_tasks_pause_after_failures", "scheduled_task_timeout",
+		},
+		Chat: []string{"scheduled_tasks_enabled"},
 	},
 	{
 		Code:   "sy",

@@ -231,6 +231,7 @@ Ordinary chat replies always use the tool-capable chat workflow. The generation 
 - `send_quiz` for explicit quiz and trivia requests
 - `send_dice` for explicit dice-roll and mini-game requests
 - `list_chat_schedule`, `add_schedule_item`, `update_schedule_item`, `remove_schedule_item` for durable chat reminders
+- `add_scheduled_task` for scheduled model runs (a stored prompt run on a schedule), offered only in chats where scheduled tasks are enabled; `list_chat_schedule` and `remove_schedule_item` cover both reminders and tasks
 
 ### Sticker catalog
 

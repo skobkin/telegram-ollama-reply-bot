@@ -30,7 +30,7 @@ func slowTelegram(t *testing.T, sendDelay time.Duration) *httptest.Server {
 		switch method := strings.TrimPrefix(r.URL.Path, "/bot"+bootTestToken+"/"); method {
 		case "sendMessage":
 			time.Sleep(sendDelay)
-			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":321,"date":1700000000,"chat":{"id":100500,"type":"private"},"text":"Reminder: buy milk"}}`))
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":321,"date":1700000000,"chat":{"id":100500,"type":"private"},"text":"🔔 buy milk"}}`))
 		case "getUpdates":
 			time.Sleep(100 * time.Millisecond)
 			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
@@ -74,6 +74,18 @@ func (s *overdueReminderStore) UpdateReminder(context.Context, reminders.Reminde
 
 func (s *overdueReminderStore) UpdateReminderLastDelivered(context.Context, string, time.Time) error {
 	return nil
+}
+
+func (s *overdueReminderStore) RecordReminderOutcome(context.Context, string, reminders.Outcome, time.Time) (reminders.Reminder, error) {
+	return reminders.Reminder{}, nil
+}
+
+func (s *overdueReminderStore) PauseTaskForFailures(context.Context, string, time.Time) error {
+	return nil
+}
+
+func (s *overdueReminderStore) ReopenOneShotTask(context.Context, string, reminders.State) (reminders.Reminder, error) {
+	return reminders.Reminder{}, reminders.ErrNotReopenable
 }
 
 // apiReminderSender is the reminder sender without the event publication.
@@ -147,7 +159,7 @@ func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
 	if !recorded.IsMe || recorded.Name != "TestBot" || recorded.Username != "testbot" {
 		t.Fatalf("a reminder recorded during startup must carry the bot identity: %+v", recorded)
 	}
-	if recorded.Text != "Reminder: buy milk" || recorded.MessageID != 321 {
+	if recorded.Text != "🔔 buy milk" || recorded.MessageID != 321 {
 		t.Fatalf("recorded entry = %+v", recorded)
 	}
 

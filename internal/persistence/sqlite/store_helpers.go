@@ -79,6 +79,10 @@ func globalFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "describe_images_before_deciding", boolToSQLite(parsed), err
+	case "scheduled_tasks_enabled":
+		parsed, err := parseBoolValue(value)
+
+		return "scheduled_tasks_enabled", boolToSQLite(parsed), err
 	default:
 		column, stored, ok, err := runtimeAssignment(field, value)
 		if ok {
@@ -137,6 +141,10 @@ func chatFieldAssignment(field, value string) (string, any, error) {
 		parsed, err := parseBoolValue(value)
 
 		return "describe_images_before_deciding", boolToSQLite(parsed), err
+	case "scheduled_tasks_enabled":
+		parsed, err := parseBoolValue(value)
+
+		return "scheduled_tasks_enabled", boolToSQLite(parsed), err
 	case "chat_model", "systemone_model", "decision_instructions":
 		return field, value, nil
 	case "interaction_profile":
@@ -177,6 +185,8 @@ func chatFieldClearValue(field string) (string, any, error) {
 		return "image_recognition_enabled", nil, nil
 	case "describe_images_before_deciding":
 		return "describe_images_before_deciding", nil, nil
+	case "scheduled_tasks_enabled":
+		return "scheduled_tasks_enabled", nil, nil
 	case "chat_model", "systemone_model", "interaction_profile", "decision_instructions":
 		return field, "", nil
 	default:
@@ -315,6 +325,8 @@ func globalFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE global_settings SET image_recognition_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "describe_images_before_deciding":
 		return `UPDATE global_settings SET describe_images_before_deciding = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
+	case "scheduled_tasks_enabled":
+		return `UPDATE global_settings SET scheduled_tasks_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	default:
 		// Runtime columns come from the fixed spec table (isRuntimeColumn is
 		// the whitelist), so the name is safe to place in the statement.
@@ -352,6 +364,8 @@ func chatFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE chat_settings SET image_recognition_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "describe_images_before_deciding":
 		return `UPDATE chat_settings SET describe_images_before_deciding = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
+	case "scheduled_tasks_enabled":
+		return `UPDATE chat_settings SET scheduled_tasks_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "chat_model":
 		return `UPDATE chat_settings SET chat_model = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE chat_id = ?`, nil
 	case "systemone_model":
@@ -381,4 +395,13 @@ func parseSQLiteTime(raw string) time.Time {
 	}
 
 	return time.Time{}
+}
+
+// nullableSQLiteTime stores a zero time as NULL, for optional timestamp columns.
+func nullableSQLiteTime(ts time.Time) any {
+	if ts.IsZero() {
+		return nil
+	}
+
+	return formatSQLiteTime(ts)
 }

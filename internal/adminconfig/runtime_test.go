@@ -31,6 +31,10 @@ func TestDefaultRuntimeSettingsKeepTodaysDefaults(t *testing.T) {
 		FetchUserAgent:               DefaultFetchUserAgent,
 		LogLevel:                     LogLevelInfo,
 		AuditRetentionDays:           180,
+
+		ScheduledTasksMaxPerChat:         5,
+		ScheduledTasksPauseAfterFailures: 3,
+		ScheduledTaskTimeout:             0,
 	}
 	if !got.Equal(want) {
 		t.Fatalf("defaults drifted:\n got %+v\nwant %+v", got, want)
@@ -91,8 +95,8 @@ func TestRuntimeFieldSpecsAreComplete(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 23 {
-		t.Fatalf("expected 23 runtime fields, got %d", len(seen))
+	if len(seen) != 26 {
+		t.Fatalf("expected 26 runtime fields, got %d", len(seen))
 	}
 }
 

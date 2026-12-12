@@ -28,6 +28,9 @@ var (
 	// in-flight reminder delivery (or another change) because its context ended.
 	// Nothing was changed. The returned error also wraps the context's error.
 	ErrReminderBusy = errors.New("reminder is busy being delivered")
+	// ErrNotReopenable reports that only a finished one-shot task can be
+	// reopened (see Store.ReopenOneShotTask).
+	ErrNotReopenable = errors.New("only a finished one-shot task can be reopened")
 )
 
 type Sender interface {
@@ -64,6 +67,9 @@ const accessRetryBackoff = 5 * time.Minute
 // history runs on the recorder's own bounded budget for a confirmed send (see
 // DeliveryRecorder).
 const reminderDeliveryTimeout = 30 * time.Second
+
+// reminderPrefix starts the text of every delivered reminder.
+const reminderPrefix = "🔔 "
 
 type Service struct {
 	store      Store
@@ -104,6 +110,29 @@ type Service struct {
 	// recorder is attached after the scheduler is already running (the bot is
 	// built later), so it is read and written under mu.
 	recorder DeliveryRecorder
+	// taskRunner, historyGate and taskSettings are attached late like the
+	// recorder (see task_dispatch.go) and are read and written under mu.
+	taskRunner   TaskRunner
+	historyGate  HistoryGate
+	taskSettings TaskSettings
+	// inFlight holds the tasks whose run is under way; dispatchable keeps them
+	// out of the schedule, so one task never overlaps itself. Under mu.
+	inFlight map[string]runInfo
+	// taskRuns tracks the run goroutines; Run waits for them when it stops. Add
+	// is called under the write lock, and only while stopping is false: Run sets
+	// stopping (under mu) before it waits, so no Add races the Wait.
+	taskRuns sync.WaitGroup
+	// lifecycle is the context Run was given; it ends when the scheduler is
+	// stopped, and the runs of tasks see it end (an interruption, not a
+	// failure). stopping is set once Run is winding down. Both under mu.
+	lifecycle context.Context
+	stopping  bool
+	// drainTimeout bounds Run's wait for in-flight task runs. Under mu.
+	drainTimeout time.Duration
+	// failureNotifier is told about failed scheduled runs (attached late).
+	failureNotifier FailureNotifier
+	// lastDeferLog rate-limits the debug line about deferred tasks. Under mu.
+	lastDeferLog time.Time
 	// auditor receives one event per admin action that changed an item (#117);
 	// nil means auditing is off. It is set once at wiring time, before Run
 	// and before any admin can act, and is only read afterwards, so it needs
@@ -158,10 +187,12 @@ func NewService(store Store, sender Sender, adminIDs []int64, canDeliver CanDeli
 		now:         func() time.Time { return time.Now().UTC() },
 		reminders:   make(map[string]Reminder),
 		nextAttempt: make(map[string]time.Time),
+		inFlight:    make(map[string]runInfo),
 		wake:        make(chan struct{}, 1),
 
 		writeSem:        make(chan struct{}, 1),
 		deliveryTimeout: reminderDeliveryTimeout,
+		drainTimeout:    taskDrainTimeout,
 	}
 }
 
@@ -178,7 +209,18 @@ func (s *Service) lockWrite(ctx context.Context) error {
 
 func (s *Service) unlockWrite() { <-s.writeSem }
 
+// Run loads the stored items and delivers them as they fall due, until ctx is
+// cancelled. Scheduled task runs are asynchronous and see ctx end, which
+// interrupts them; Run then waits for them to wind down, for at most the drain
+// timeout (see SetTaskDrainTimeout), before it returns. A service runs once:
+// the stopping flag is never reset, so after Run returns it takes no manual
+// runs and cannot be started again.
 func (s *Service) Run(ctx context.Context) error {
+	s.mu.Lock()
+	s.lifecycle = ctx
+	s.mu.Unlock()
+	defer s.drainTaskRuns()
+
 	// Paused items are loaded too: they stay in the working set so that a
 	// resume after a restart finds them; schedulable keeps them out of the
 	// wait and the delivery. The write lock covers the load and the fill, so a
@@ -233,7 +275,30 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
-// ListChatReminders returns the live (active and paused) reminders of one chat
+// drainTaskRuns stops accepting runs and waits for the ones in flight, but not
+// longer than the drain timeout: runs still going then finish on their own.
+func (s *Service) drainTaskRuns() {
+	s.mu.Lock()
+	s.stopping = true
+	timeout := s.drainTimeout
+	s.mu.Unlock()
+
+	idle := make(chan struct{})
+	go func() {
+		s.taskRuns.Wait()
+		close(idle)
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-idle:
+	case <-timer.C:
+		s.logger.Warn("scheduled task runs still in flight after the drain timeout", "running", s.RunningTasks(), "timeout", timeout)
+	}
+}
+
+// ListChatReminders returns the live (active, paused and failed) items of one chat
 // ordered by due time; State tells them apart.
 func (s *Service) ListChatReminders(ctx context.Context, chatID int64) ([]Reminder, error) {
 	if chatID == 0 {
@@ -308,8 +373,8 @@ func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationSc
 	return reminder, nil
 }
 
-// manageableReminder loads a live (active or paused) reminder of the request's
-// chat that the requester may change. A reminder of another chat is reported as not found.
+// manageableReminder loads a live (active, paused or failed) item of the request's
+// chat that the requester may change. An item of another chat is reported as not found.
 // The caller holds writeMu.
 func (s *Service) manageableReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
 	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
@@ -346,6 +411,14 @@ func (s *Service) UpdateReminder(ctx context.Context, scope state.ConversationSc
 	now := s.now()
 	updated := reminder
 	updated.UpdatedAt = now
+
+	if req.Text != nil && reminder.Kind.OrDefault() == KindTask {
+		// A task's text is only its title (the legacy column an older binary
+		// reads, D20c) and the model's words live in the prompt; editing one
+		// here would let the two drift apart. Tasks get their own edit tools
+		// later; until then only the schedule can change.
+		return Reminder{}, &ValidationError{Message: "text cannot be changed on a scheduled task: only its schedule can be updated."}
+	}
 
 	if req.Text != nil {
 		text := strings.TrimSpace(*req.Text)
@@ -413,7 +486,7 @@ func (s *Service) nextWait() time.Duration {
 	now := s.now()
 	wait := time.Duration(-1)
 	for _, reminder := range s.reminders {
-		if !schedulable(reminder) {
+		if !s.dispatchable(reminder) {
 			continue
 		}
 		delta := reminder.NextDueAt.Sub(now)
@@ -442,7 +515,7 @@ func (s *Service) processDue(ctx context.Context) {
 	s.mu.Lock()
 	due := make([]Reminder, 0)
 	for _, reminder := range s.reminders {
-		if !schedulable(reminder) || reminder.NextDueAt.After(now) {
+		if !s.dispatchable(reminder) || reminder.NextDueAt.After(now) {
 			continue
 		}
 		if s.nextAttempt[reminder.ID].After(now) {
@@ -470,10 +543,11 @@ func (s *Service) processDue(ctx context.Context) {
 	}
 }
 
-// deliverDue delivers one due reminder under writeMu. The reminder is looked
-// up again once the lock is held: the copy processDue took may predate an
-// update or removal, and a reminder that is gone, no longer due or backing off
-// is left alone.
+// deliverDue handles one due item under writeMu: a reminder is delivered, a
+// task is dispatched to its runner (dispatchTask). The item is looked up again
+// once the lock is held: the copy processDue took may predate an update or
+// removal, and an item that is gone, no longer due, backing off or (a task)
+// already running is left alone.
 func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
 	if err := s.lockWrite(ctx); err != nil {
 		return err
@@ -484,9 +558,13 @@ func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
 	s.mu.Lock()
 	reminder, ok := s.reminders[reminderID]
 	backoff := s.nextAttempt[reminderID]
+	dispatchable := ok && s.dispatchable(reminder)
 	s.mu.Unlock()
-	if !ok || !schedulable(reminder) || reminder.NextDueAt.After(now) || backoff.After(now) {
+	if !dispatchable || reminder.NextDueAt.After(now) || backoff.After(now) {
 		return nil
+	}
+	if reminder.Kind.OrDefault() == KindTask {
+		return s.dispatchTask(ctx, reminder)
 	}
 
 	return s.deliverReminder(ctx, reminder)
@@ -525,13 +603,13 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 				"reminder_id", reminder.ID,
 				"chat_id", reminder.Scope.ChatID)
 
-			return s.recordOutcome(ctx, reminder, nextDue, active)
+			return s.recordOutcome(ctx, reminder, nextDue, active, OutcomeSkippedAccess)
 		}
 	}
 
 	params := &t.SendMessageParams{
 		ChatID: tu.ID(reminder.Scope.ChatID),
-		Text:   "Reminder: " + reminder.Text,
+		Text:   reminderPrefix + reminder.Text,
 	}
 	if reminder.Scope.TopicID != 0 {
 		params.MessageThreadID = reminder.Scope.TopicID
@@ -558,20 +636,23 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 	}
 	s.recordDelivered(deliveryCtx, reminder, sent, params.Text)
 
-	return s.recordOutcome(ctx, reminder, nextDue, active)
+	return s.recordOutcome(ctx, reminder, nextDue, active, OutcomeDelivered)
 }
 
-// recordOutcome records a handled occurrence (sent or skipped by policy). When
-// the store read or write fails, the occurrence stays due, so it is backed off:
-// otherwise the scheduler would send it again at once, and keep resending for
-// as long as the store fails. The retry after the backoff may duplicate a
-// message that was already sent, which is preferred to losing the reminder.
-func (s *Service) recordOutcome(ctx context.Context, reminder Reminder, nextDue time.Time, active bool) error {
+// recordOutcome records a handled occurrence (sent or skipped by policy) and
+// counts it under outcome. When the store read or write that advances the
+// schedule fails, the occurrence stays due, so it is backed off: otherwise the
+// scheduler would send it again at once, and keep resending for as long as the
+// store fails. The retry after the backoff may duplicate a message that was
+// already sent, which is preferred to losing the reminder. Counting happens
+// only once the occurrence is settled and is best-effort (see countOutcome).
+func (s *Service) recordOutcome(ctx context.Context, reminder Reminder, nextDue time.Time, active bool, outcome Outcome) error {
 	if err := s.recordDelivery(ctx, reminder, s.now(), nextDue, active); err != nil {
 		s.deferRetry(reminder.ID)
 
 		return fmt.Errorf("record delivery: %w", err)
 	}
+	s.countOutcome(ctx, reminder.ID, outcome)
 
 	return nil
 }
@@ -647,8 +728,12 @@ func changedSince(stored, delivered Reminder) bool {
 	return !SameDeliveryState(stored, delivered)
 }
 
-// SameDeliveryState reports whether two copies of a reminder agree on what a
-// delivery decides on: text, schedule and due time. It compares content rather
+// SameDeliveryState reports whether two copies of an item agree on what a
+// delivery decides on: text, title, prompt, schedule and due time. Title and
+// prompt belong to tasks, whose run uses a snapshot taken at dispatch and whose
+// occurrence advances before it starts, so the comparison never guards a task
+// delivery today; it stays complete so that an edit of the prompt is a change
+// exactly like an edit of a reminder's text, whoever compares next. It compares content rather
 // than UpdatedAt: the store keeps whole seconds, so the in-memory stamp of a
 // reminder created or delivered in this process never equals the stored one.
 // Due times are compared at the store's precision for the same reason: a
@@ -658,6 +743,8 @@ func changedSince(stored, delivered Reminder) bool {
 // schedule type still compares equal to the in-memory one.
 func SameDeliveryState(a, b Reminder) bool {
 	return a.Text == b.Text &&
+		a.Title == b.Title &&
+		a.Prompt == b.Prompt &&
 		a.Schedule == b.Schedule &&
 		wholeSeconds(a.NextDueAt).Equal(wholeSeconds(b.NextDueAt))
 }

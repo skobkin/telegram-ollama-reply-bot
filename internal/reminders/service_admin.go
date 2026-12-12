@@ -102,7 +102,10 @@ func (s *Service) AdminRemove(ctx context.Context, reminderID string, actorID in
 }
 
 // Pause stops an active reminder from being delivered or advanced until it is
-// resumed. The due time is kept. Pausing a paused or removed item is a no-op.
+// resumed. The due time is kept. Pausing a paused or removed item is a no-op,
+// except that pausing a task the scheduler paused after repeated failures makes
+// the pause the admin's own: the mark is cleared, so a later successful run
+// does not resume it.
 func (s *Service) Pause(ctx context.Context, reminderID string, actorID int64) (ActionResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return ActionResult{}, err
@@ -113,7 +116,8 @@ func (s *Service) Pause(ctx context.Context, reminderID string, actorID int64) (
 	if err != nil {
 		return ActionResult{}, err
 	}
-	if stored.State != StateActive {
+	failurePause := stored.State == StatePaused && stored.PausedByFailures
+	if stored.State != StateActive && !failurePause {
 		return ActionResult{Reminder: stored}, nil
 	}
 	if err := s.store.SetReminderState(ctx, reminderID, StatePaused, stored.NextDueAt); err != nil {
@@ -121,6 +125,7 @@ func (s *Service) Pause(ctx context.Context, reminderID string, actorID int64) (
 	}
 
 	stored.State = StatePaused
+	stored.PausedByFailures = false
 	s.mu.Lock()
 	s.reminders[reminderID] = stored
 	delete(s.nextAttempt, reminderID)
@@ -153,18 +158,16 @@ func (s *Service) Resume(ctx context.Context, reminderID string, actorID int64, 
 	if now.IsZero() {
 		now = s.now()
 	}
-	nextDue := stored.NextDueAt
-	if stored.Schedule.Type != ScheduleTypeOneShot && !nextDue.After(now) {
-		_, nextDue, _, err = computeDeliveryWindow(stored, now)
-		if err != nil {
-			return ActionResult{}, err
-		}
+	nextDue, err := resumeDue(stored, now)
+	if err != nil {
+		return ActionResult{}, err
 	}
 	if err := s.store.SetReminderState(ctx, reminderID, StateActive, nextDue); err != nil {
 		return ActionResult{}, err
 	}
 
 	stored.State = StateActive
+	stored.PausedByFailures = false
 	stored.NextDueAt = nextDue
 	s.mu.Lock()
 	s.reminders[reminderID] = stored

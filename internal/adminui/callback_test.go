@@ -128,6 +128,45 @@ func TestFieldCodesCoverRegistry(t *testing.T) {
 	}
 }
 
+// Two settings may share a code only when they are the same setting in the
+// global and the chat scope; any other clash would make a button edit the
+// wrong field.
+func TestFieldCodesAreUniquePerSetting(t *testing.T) {
+	owner := map[string]string{}
+	for name, code := range fieldCodes {
+		if other, taken := owner[code]; taken {
+			scoped, ok := scopedFieldNames[code]
+			if !ok || (name != scoped.global && name != scoped.chat) || (other != scoped.global && other != scoped.chat) {
+				t.Errorf("code %q is used by both %q and %q", code, other, name)
+			}
+
+			continue
+		}
+		owner[code] = name
+	}
+}
+
+func TestScheduledTaskFieldCodesRoundTrip(t *testing.T) {
+	for name, code := range map[string]string{
+		"scheduled_tasks_enabled":              "te",
+		"scheduled_tasks_max_per_chat":         "tm",
+		"scheduled_tasks_pause_after_failures": "tp",
+		"scheduled_task_timeout":               "tk",
+	} {
+		if got, ok := FieldCode(name); !ok || got != code {
+			t.Fatalf("FieldCode(%q) = %q, %v; want %q", name, got, ok, code)
+		}
+		for _, global := range []bool{true, false} {
+			if name != "scheduled_tasks_enabled" && !global {
+				continue // global-only runtime settings
+			}
+			if resolved, ok := FieldName(code, global); !ok || resolved != name {
+				t.Fatalf("FieldName(%q, global=%v) = %q, %v; want %q", code, global, resolved, ok, name)
+			}
+		}
+	}
+}
+
 func TestFieldNameScopeDisambiguation(t *testing.T) {
 	global, ok := FieldName("im", true)
 	if !ok || global != "default_interactivity_mode" {

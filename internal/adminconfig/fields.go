@@ -103,6 +103,7 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBool, Help: imageGenerationHelp},
 		{Name: "image_recognition_enabled", Label: "Image recognition", Kind: KindBool, Help: imageRecognitionHelp},
 		{Name: "describe_images_before_deciding", Label: "Describe images before deciding", Kind: KindBool, Help: describeImagesBeforeDecidingHelp},
+		{Name: "scheduled_tasks_enabled", Label: "Scheduled tasks", Kind: KindBool, Help: scheduledTasksHelp},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "summarize_model", Label: "Summarize model", Kind: KindString, MaxLen: 128, Clearable: true},
 		{Name: "image_recognition_model", Label: "Image recognition model", Kind: KindString, MaxLen: 128, Clearable: true},
@@ -124,6 +125,7 @@ const (
 	imageRecognitionHelp = "Describes images users send, so replies and decisions can take them into account. Off keeps images out of both."
 
 	describeImagesBeforeDecidingHelp = "Whether the proactive decision may call the image recognizer. Off: the decision sees a description only if the image was already described and otherwise just knows a picture is attached; a reaction or reply still describes the pictures it answers. On: pictures are described first, so the decision sees them, at the cost of a vision request for each picture even when the bot then stays silent. History summaries describe images either way. Applies only while image recognition and a decision model are set."
+	scheduledTasksHelp               = "Whether the bot may create scheduled tasks (prompts it runs on a schedule) and run the ones that exist. Off hides the tool; existing tasks are kept and skipped until it is turned back on."
 	staleMessageAgeHelp              = "Messages that waited longer than this, for example while the bot was paused or offline, are saved to history but get no reply, reaction or summary. Old commands are ignored."
 )
 
@@ -142,6 +144,7 @@ func ChatFieldSpecs() []FieldSpec {
 		{Name: "image_generation_enabled", Label: "Image generation", Kind: KindBoolTriState, Help: imageGenerationHelp},
 		{Name: "image_recognition_enabled", Label: "Image recognition", Kind: KindBoolTriState, Help: imageRecognitionHelp},
 		{Name: "describe_images_before_deciding", Label: "Describe images before deciding", Kind: KindBoolTriState, Help: describeImagesBeforeDecidingHelp},
+		{Name: "scheduled_tasks_enabled", Label: "Scheduled tasks", Kind: KindBoolTriState, Help: scheduledTasksHelp},
 		{Name: "chat_model", Label: "Generation model", Kind: KindString, MaxLen: 128},
 		{Name: "systemone_model", Label: "System One decision model", Kind: KindString, MaxLen: 128},
 		{Name: "interaction_profile", Label: "Interaction profile", Kind: KindEnum, Enum: InteractionProfileEnumOptions()},

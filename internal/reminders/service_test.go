@@ -21,8 +21,10 @@ type storeStub struct {
 	// getErr, deliveryErr and lastDeliveredErr make GetReminder,
 	// UpdateReminderDelivery and UpdateReminderLastDelivered fail.
 	getErr, deliveryErr, lastDeliveredErr error
+	// recordErr and reopenErr make RecordReminderOutcome and ReopenOneShotTask fail.
+	recordErr, reopenErr error
 	// setStateCalls and cancelCalls count the writes of the admin actions.
-	setStateCalls, cancelCalls int
+	setStateCalls, cancelCalls, reopenCalls int
 }
 
 func newStoreStub() *storeStub {
@@ -89,6 +91,20 @@ func (s *storeStub) SetReminderState(_ context.Context, reminderID string, state
 	s.setStateCalls++
 	reminder.State = state
 	reminder.NextDueAt = nextDueAt
+	reminder.PausedByFailures = false
+	s.items[reminderID] = reminder
+
+	return nil
+}
+
+func (s *storeStub) PauseTaskForFailures(_ context.Context, reminderID string, nextDueAt time.Time) error {
+	reminder, ok := s.items[reminderID]
+	if !ok || !reminder.State.Live() {
+		return ErrReminderNotFound
+	}
+	reminder.State = StatePaused
+	reminder.NextDueAt = nextDueAt
+	reminder.PausedByFailures = true
 	s.items[reminderID] = reminder
 
 	return nil
@@ -117,6 +133,60 @@ func (s *storeStub) UpdateReminderLastDelivered(_ context.Context, reminderID st
 	s.items[reminderID] = reminder
 
 	return nil
+}
+
+func (s *storeStub) RecordReminderOutcome(_ context.Context, reminderID string, outcome Outcome, at time.Time) (Reminder, error) {
+	if s.recordErr != nil {
+		return Reminder{}, s.recordErr
+	}
+	reminder, ok := s.items[reminderID]
+	if !ok {
+		return Reminder{}, ErrReminderNotFound
+	}
+	if at.IsZero() {
+		return Reminder{}, errors.New("zero outcome time")
+	}
+	reminder.LastOutcome, reminder.LastOutcomeAt = outcome, at
+	if outcome.Ran() {
+		reminder.LastRunAt = at
+	}
+	switch outcome {
+	case OutcomeDelivered:
+		reminder.Counters.Delivered++
+		reminder.ConsecutiveFailures = 0
+	case OutcomeSilent:
+		reminder.Counters.Silent++
+		reminder.ConsecutiveFailures = 0
+	case OutcomeFailed:
+		reminder.Counters.Failed++
+		reminder.ConsecutiveFailures++
+	case OutcomeSkippedAccess:
+		reminder.Counters.SkippedAccess++
+	case OutcomeSkippedDisabled:
+		reminder.Counters.SkippedDisabled++
+	}
+	s.items[reminderID] = reminder
+
+	return reminder, nil
+}
+
+func (s *storeStub) ReopenOneShotTask(_ context.Context, taskID string, state State) (Reminder, error) {
+	if s.reopenErr != nil {
+		return Reminder{}, s.reopenErr
+	}
+	task, ok := s.items[taskID]
+	if !ok {
+		return Reminder{}, ErrReminderNotFound
+	}
+	if (state != StateFailed && state != StateActive) || task.Kind != KindTask || task.Schedule.Type != ScheduleTypeOneShot || task.State != StateDone {
+		return Reminder{}, ErrNotReopenable
+	}
+	s.reopenCalls++
+	task.State = state
+	task.PausedByFailures = false
+	s.items[taskID] = task
+
+	return task, nil
 }
 
 type senderStub struct {

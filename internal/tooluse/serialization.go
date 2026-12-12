@@ -121,7 +121,7 @@ type reduction struct {
 
 func reducibleText(key string) bool {
 	switch key {
-	case "text", "summary", "description", "snippet", "analysis", "title", "content", "text_snippet", "text_preview", "description_preview", "explanation", "note":
+	case "text", "summary", "description", "snippet", "analysis", "title", "prompt", "content", "text_snippet", "text_preview", "description_preview", "explanation", "note":
 		return true
 	default:
 		return false

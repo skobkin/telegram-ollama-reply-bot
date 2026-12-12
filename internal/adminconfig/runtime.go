@@ -65,6 +65,14 @@ type RuntimeSettings struct {
 	FetchMaxRedirects int
 	FetchUserAgent    string
 
+	// ScheduledTasksMaxPerChat caps the active scheduled tasks of one chat.
+	ScheduledTasksMaxPerChat int
+	// ScheduledTasksPauseAfterFailures pauses a task after this many failed
+	// runs in a row; 0 never pauses.
+	ScheduledTasksPauseAfterFailures int
+	// ScheduledTaskTimeout bounds one scheduled run; 0 uses ProcessingTimeout.
+	ScheduledTaskTimeout time.Duration
+
 	LogLevel string
 
 	AuditRetentionDays int
@@ -403,6 +411,22 @@ var runtimeFields = []runtimeField{
 		Help:    "The browser name sent with page downloads. A desktop browser name avoids blocks on some sites.",
 		Default: DefaultFetchUserAgent,
 	}, func(s *RuntimeSettings) *string { return &s.FetchUserAgent }),
+
+	intField(FieldSpec{
+		Name: "scheduled_tasks_max_per_chat", Label: "Tasks per chat",
+		Help: "How many scheduled tasks one chat may have. Paused tasks count; failed and finished ones do not. Tasks that already exist stay when the limit is lowered.",
+		Min:  1, Max: 50, Default: "5", Presets: []string{"3", "5", "10"},
+	}, func(s *RuntimeSettings) *int { return &s.ScheduledTasksMaxPerChat }),
+	intField(FieldSpec{
+		Name: "scheduled_tasks_pause_after_failures", Label: "Pause after failures", Unit: "failed runs",
+		Help: "A scheduled task that fails this many times in a row is paused until someone retries it successfully or resumes it. 0 never pauses a task.",
+		Min:  0, Max: 100, Default: "3", Presets: []string{"0", "3", "5"},
+	}, func(s *RuntimeSettings) *int { return &s.ScheduledTasksPauseAfterFailures }),
+	durationField(FieldSpec{
+		Name: "scheduled_task_timeout", Label: "Scheduled task timeout",
+		Help: "The longest one scheduled task run may take, including model calls and tools, before it is reported as failed. 0 uses the processing timeout.",
+		Min:  0, Max: ms(30 * time.Minute), ZeroLabel: "Same as processing timeout", Default: "0s", Presets: []string{"0s", "1m", "5m", "15m"},
+	}, func(s *RuntimeSettings) *time.Duration { return &s.ScheduledTaskTimeout }),
 
 	textField(FieldSpec{
 		Name: "log_level", Label: "Log level", Kind: KindEnum, Enum: LogLevelEnumOptions(),

@@ -85,6 +85,10 @@ type Definition struct {
 	InvocationPolicy InvocationPolicy
 	ResultCharBudget int
 	SideEffecting    bool
+	// ScheduleChanging marks a tool that creates, changes or removes scheduled
+	// items (reminders and scheduled tasks). A scheduled task run must not
+	// have them (see ScheduleChangingToolNames).
+	ScheduleChanging bool
 	Handler          Handler
 	// Resolve is a local, side-effect-free presentation/availability check.
 	// It runs before advertisement and again before dispatch. Parameters are
@@ -146,6 +150,9 @@ type runState struct {
 	// imageRecognitionEnabled is the run's effective image recognition
 	// switch from the operation snapshot; it gates the image tools.
 	imageRecognitionEnabled bool
+	// scheduledTasksEnabled is the chat's scheduled tasks switch from the
+	// operation snapshot; it gates add_scheduled_task.
+	scheduledTasksEnabled bool
 	// proactive mirrors ChatRequest.Proactive for this run.
 	proactive bool
 	// stickerAttempted is set immediately before a sticker send is
@@ -363,11 +370,11 @@ func newRegistry(runtime *Runtime) *Registry {
 		},
 		{
 			Name:             "list_chat_schedule",
-			Description:      "List the reminders of the current chat with their state (active, or paused by an admin and not delivered until resumed), for questions about reminders or the schedule.",
+			Description:      "List the scheduled items of the current chat, reminders and scheduled tasks, with their kind, state (active; paused, so not run until resumed; or failed, a one-shot task whose run failed and waits for a retry), schedule, last run and per-outcome counters (delivered, silent, failed, skipped). A task also carries its title and prompt. Use it for questions about reminders, scheduled tasks or the schedule.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyDiscretionary,
 			Visibility:       VisibilityStandard,
-			ResultCharBudget: reminderResultCharBudget,
+			ResultCharBudget: scheduleListResultCharBudget,
 			Handler:          runtime.listChatSchedule,
 		},
 		{
@@ -378,28 +385,35 @@ func newRegistry(runtime *Runtime) *Registry {
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: reminderResultCharBudget,
 			SideEffecting:    true,
+			ScheduleChanging: true,
 			Handler:          runtime.addScheduleItem,
+			// A proactive turn is nobody's request; hide the tool there like
+			// the other tools that act for a user.
+			Resolve: scheduleItemPresentation,
 		},
 		{
 			Name:             "remove_schedule_item",
-			Description:      "Remove a reminder (active or paused) from the current chat by stable reminder ID when the user explicitly asks to cancel one.",
+			Description:      "Remove a scheduled item (a reminder or a scheduled task, whether active, paused or failed) from the current chat by its stable ID from list_chat_schedule when the user explicitly asks to cancel one.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{"reminder_id":{"type":"string","description":"Stable reminder identifier returned by list_chat_schedule"}},"required":["reminder_id"],"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyExplicitRequestOnly,
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: reminderResultCharBudget,
 			SideEffecting:    true,
+			ScheduleChanging: true,
 			Handler:          runtime.removeScheduleItem,
 		},
 		{
 			Name:             "update_schedule_item",
-			Description:      "Change the text and/or the schedule of an existing reminder in the current chat when the user explicitly asks to change, move, reschedule or reword one. Get the reminder ID from list_chat_schedule. To change the schedule pass the full new schedule including schedule_type (and the fields it needs, as for add_schedule_item); omit the schedule fields to keep the current schedule. Use get_current_time first when you need to anchor relative time.",
+			Description:      "Change the text and/or the schedule of an existing reminder, or only the schedule of a scheduled task, in the current chat when the user explicitly asks to change, move, reschedule or reword one. Get the reminder ID from list_chat_schedule. To change the schedule pass the full new schedule including schedule_type (and the fields it needs, as for add_schedule_item); omit the schedule fields to keep the current schedule. Use get_current_time first when you need to anchor relative time.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{"reminder_id":{"type":"string","description":"Stable reminder identifier returned by list_chat_schedule"},"text":{"type":"string","description":"New reminder text. Omit to keep the current text."},"schedule_type":{"type":"string","enum":["one_shot","interval_days","interval_weeks","weekdays","monthly"],"description":"New schedule type. Required whenever the schedule is changed; then pass the full new schedule."},"run_at":{"type":"string","description":"RFC3339 timestamp with timezone offset for the first run. Required for one_shot and interval-based schedules."},"timezone":{"type":"string","description":"IANA timezone such as Europe/Moscow. Required for weekday and monthly schedules."},"interval_value":{"type":"integer","minimum":1,"description":"Positive interval count for interval_days and interval_weeks schedules."},"weekdays":{"type":"array","items":{"type":"string","enum":["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]},"minItems":1,"description":"Weekdays used by the weekdays schedule type."},"day_of_month":{"type":"integer","minimum":1,"maximum":31,"description":"Day of month used by the monthly schedule type."},"time_of_day":{"type":"string","description":"24-hour local time in HH:MM format for weekday and monthly schedules."}},"required":["reminder_id"],"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyExplicitRequestOnly,
 			Visibility:       VisibilityStandard,
 			ResultCharBudget: reminderResultCharBudget,
 			SideEffecting:    true,
+			ScheduleChanging: true,
 			Handler:          runtime.updateScheduleItem,
 		},
+		runtime.scheduledTaskDefinition(),
 	}
 
 	if runtime.searchSource != nil {

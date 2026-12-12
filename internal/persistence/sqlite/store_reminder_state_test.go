@@ -193,6 +193,33 @@ func TestStoreCancelAndDeliveryKeepMirror(t *testing.T) {
 	}
 }
 
+// A delivery that finishes after the reminder was cancelled must not move the
+// done row back to active.
+func TestStoreUpdateReminderDeliveryLeavesDoneRowsDone(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	due := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	addReminderIn(t, store, "rem_cancelled", -100, due)
+
+	if err := store.CancelReminder(ctx, "rem_cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateReminderDelivery(ctx, "rem_cancelled", due, due.Add(time.Hour), reminders.StateActive); err != nil {
+		t.Fatalf("UpdateReminderDelivery on a done row: %v", err)
+	}
+
+	got, ok, err := store.GetReminder(ctx, "rem_cancelled")
+	if err != nil || !ok {
+		t.Fatalf("GetReminder: ok=%v err=%v", ok, err)
+	}
+	if got.State != reminders.StateDone {
+		t.Errorf("state = %q, want done", got.State)
+	}
+	if ids := legacyActiveIDs(t, store); len(ids) != 0 {
+		t.Errorf("is_active = 1 returned %v for a done reminder", ids)
+	}
+}
+
 func TestStoreCreateReminderRejectsInvalidState(t *testing.T) {
 	store := openTestStore(t)
 	due := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
@@ -254,27 +281,27 @@ func TestStoreLegacyBinaryCompletionAndCancelStayDoneAfterReupgrade(t *testing.T
 	}
 }
 
-// The schema allows 'failed' for scheduled tasks, but the Go state set does not
-// accept it yet.
-func TestStoreRefusesFailedStateFromGo(t *testing.T) {
+// The state set is closed: failed is accepted since scheduled tasks use it, and
+// anything else is refused before it reaches the schema.
+func TestStoreRefusesUnknownStatesFromGo(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 	due := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 	addReminderIn(t, store, "rem_a", -100, due)
-	failed := reminders.State("failed")
+	unknown := reminders.State("bogus")
 
-	if err := store.SetReminderState(ctx, "rem_a", failed, due); err == nil {
-		t.Error("SetReminderState must refuse the failed state")
+	if err := store.SetReminderState(ctx, "rem_a", unknown, due); err == nil {
+		t.Error("SetReminderState must refuse an unknown state")
 	}
-	if err := store.UpdateReminderDelivery(ctx, "rem_a", due, due, failed); err == nil {
-		t.Error("UpdateReminderDelivery must refuse the failed state")
+	if err := store.UpdateReminderDelivery(ctx, "rem_a", due, due, unknown); err == nil {
+		t.Error("UpdateReminderDelivery must refuse an unknown state")
 	}
 	err := store.CreateReminder(ctx, reminders.Reminder{
 		ID: "rem_b", Scope: state.ConversationScope{ChatID: -100}, Schedule: reminders.Schedule{Type: reminders.ScheduleTypeOneShot},
-		NextDueAt: due, State: failed, CreatedAt: due, UpdatedAt: due,
+		NextDueAt: due, State: unknown, CreatedAt: due, UpdatedAt: due,
 	})
 	if err == nil {
-		t.Error("CreateReminder must refuse the failed state")
+		t.Error("CreateReminder must refuse an unknown state")
 	}
 	if got, _, _ := store.GetReminder(ctx, "rem_a"); got.State != reminders.StateActive {
 		t.Errorf("state = %q after refused writes", got.State)

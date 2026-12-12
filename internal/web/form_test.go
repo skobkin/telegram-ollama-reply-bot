@@ -59,7 +59,7 @@ func TestBuildSectionsGlobalFlattensSubHubsInCatalogueOrder(t *testing.T) {
 		codes = append(codes, s.Section.Code)
 	}
 
-	want := []string{"pe", "md", "ia", "rs", "ls", "tl", "tg", "tw", "ti", "sy"}
+	want := []string{"pe", "md", "ia", "rs", "ls", "tl", "tg", "tw", "ti", "ts", "sy"}
 	if !reflect.DeepEqual(codes, want) {
 		t.Fatalf("sections = %v, want %v", codes, want)
 	}

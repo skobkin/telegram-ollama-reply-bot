@@ -19,23 +19,15 @@ func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ j
 		return toolResult{}, err
 	}
 
+	requesterID := requesterUserID(callCtx)
 	result := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		result = append(result, map[string]any{
-			"id":              item.ID,
-			"text":            item.Text,
-			"summary":         reminders.ScheduleSummary(item),
-			"next_due_at":     item.NextDueAt.Format(time.RFC3339),
-			"state":           string(item.State),
-			"topic_id":        item.Scope.TopicID,
-			"creator_user_id": item.CreatorUserID,
-			"can_manage":      r.reminders.CanManage(item, requesterUserID(callCtx)),
-		})
+		result = append(result, r.scheduleItemData(item, requesterID))
 	}
 
 	toolResult := toolResult{
 		Status:  "ok",
-		Summary: fmt.Sprintf("Found %d reminder(s)", len(result)),
+		Summary: fmt.Sprintf("Found %d scheduled item(s)", len(result)),
 		Data: map[string]any{
 			"chat_id":   callCtx.Scope.ChatID,
 			"topic_id":  callCtx.Scope.TopicID,
@@ -50,6 +42,14 @@ func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ j
 func (r *Runtime) addScheduleItem(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	if r.reminders == nil {
 		return toolResult{}, NewToolError("tool_unavailable", ErrorUnavailable, "The reminder service is unavailable.", false, "")
+	}
+
+	// The definition is hidden on proactive turns; this keeps a handler
+	// reached any other way from acting on whoever wrote the triggering message.
+	if callCtx.run != nil && callCtx.run.proactive {
+		return toolResult{}, NewToolError("explicit_request_required", ErrorPermanent,
+			"Reminders can only be created when a user asks the bot directly.", false,
+			"Tell the user to mention the bot to create it.")
 	}
 
 	var payload reminders.CreateRequest
@@ -87,7 +87,7 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 	// the identity of whoever wrote the triggering message.
 	if callCtx.run != nil && callCtx.run.proactive {
 		return toolResult{}, NewToolError("explicit_request_required", ErrorPermanent,
-			"Reminders can only be removed when a user asks the bot directly.", false,
+			"Scheduled items can only be removed when a user asks the bot directly.", false,
 			// Not "reply": under mentions_only a reply is not an explicit turn.
 			"Tell the user to mention the bot to remove it.")
 	}
@@ -107,11 +107,13 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 		return toolResult{}, err
 	}
 
+	// For a task the stored text is its title.
 	result := toolResult{
 		Status:  "ok",
-		Summary: "Reminder removed",
+		Summary: scheduleItemLabel(reminder.Kind) + " removed",
 		Data: map[string]any{
 			"id":       reminder.ID,
+			"kind":     string(reminder.Kind.OrDefault()),
 			"text":     reminder.Text,
 			"chat_id":  reminder.Scope.ChatID,
 			"topic_id": reminder.Scope.TopicID,

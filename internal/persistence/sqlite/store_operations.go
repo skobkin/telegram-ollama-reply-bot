@@ -19,6 +19,7 @@ func (s *Store) GetGlobalSettings(ctx context.Context) (adminconfig.GlobalSettin
 	var imageGenerationEnabled int
 	var imageRecognitionEnabled int
 	var describeImagesBeforeDeciding int
+	var scheduledTasksEnabled int
 	var updatedAt string
 
 	err := s.db.QueryRowContext(ctx, `
@@ -26,7 +27,7 @@ SELECT character_name, language, gender, default_interactivity_mode, default_aut
        show_reply_previews, default_preview_mode, keep_tool_history, web_search_enabled, chat_model, summarize_model,
        image_recognition_model, systemone_model, default_interaction_profile, decision_instructions,
        image_generation_enabled, image_generation_model, url_fetch_policy, image_recognition_enabled,
-       describe_images_before_deciding, stale_message_age, updated_at, updated_by
+       describe_images_before_deciding, stale_message_age, scheduled_tasks_enabled, updated_at, updated_by
 FROM global_settings
 WHERE id = 1
 `).Scan(
@@ -51,6 +52,7 @@ WHERE id = 1
 		&imageRecognitionEnabled,
 		&describeImagesBeforeDeciding,
 		&settings.StaleMessageAge,
+		&scheduledTasksEnabled,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)
@@ -65,6 +67,7 @@ WHERE id = 1
 	settings.Runtime = runtime
 	settings.ImageRecognitionEnabled = imageRecognitionEnabled == 1
 	settings.DescribeImagesBeforeDeciding = describeImagesBeforeDeciding == 1
+	settings.ScheduledTasksEnabled = scheduledTasksEnabled == 1
 
 	settings.DefaultAutoSummaryEnabled = defaultAutoSummaryEnabled == 1
 	settings.ShowReplyPreviews = showReplyPreviews == 1
@@ -99,7 +102,7 @@ func (s *Store) SetGlobalField(ctx context.Context, field, value string, actorID
 const chatSettingsColumns = `chat_id, character_name, language, gender, interactivity_mode, auto_summary_enabled,
        preview_mode, keep_tool_history, web_search_enabled, chat_model, systemone_model, interaction_profile,
        decision_instructions, image_generation_enabled, url_fetch_policy, image_recognition_enabled,
-       describe_images_before_deciding, updated_at, updated_by`
+       describe_images_before_deciding, scheduled_tasks_enabled, updated_at, updated_by`
 
 // rowScanner is the Scan method of *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -119,6 +122,7 @@ func scanChatSettings(row rowScanner) (adminconfig.ChatSettings, error) {
 	var imageGenerationEnabled sql.NullInt64
 	var imageRecognitionEnabled sql.NullInt64
 	var describeImagesBeforeDeciding sql.NullInt64
+	var scheduledTasksEnabled sql.NullInt64
 	var updatedAt string
 
 	err := row.Scan(
@@ -139,6 +143,7 @@ func scanChatSettings(row rowScanner) (adminconfig.ChatSettings, error) {
 		&settings.URLFetchPolicy,
 		&imageRecognitionEnabled,
 		&describeImagesBeforeDeciding,
+		&scheduledTasksEnabled,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)
@@ -175,6 +180,10 @@ func scanChatSettings(row rowScanner) (adminconfig.ChatSettings, error) {
 	if describeImagesBeforeDeciding.Valid {
 		v := describeImagesBeforeDeciding.Int64 == 1
 		settings.DescribeImagesBeforeDeciding = &v
+	}
+	if scheduledTasksEnabled.Valid {
+		v := scheduledTasksEnabled.Int64 == 1
+		settings.ScheduledTasksEnabled = &v
 	}
 	settings.UpdatedAt = parseSQLiteTime(updatedAt)
 
@@ -242,7 +251,7 @@ UPDATE chat_settings SET
 	character_name = '', language = '', gender = '', interactivity_mode = '',
 	auto_summary_enabled = NULL, preview_mode = '', keep_tool_history = NULL,
 	web_search_enabled = NULL, image_generation_enabled = NULL, image_recognition_enabled = NULL,
-	describe_images_before_deciding = NULL, url_fetch_policy = '',
+	describe_images_before_deciding = NULL, scheduled_tasks_enabled = NULL, url_fetch_policy = '',
 	chat_model = '', systemone_model = '', interaction_profile = '',
 	updated_at = CURRENT_TIMESTAMP, updated_by = ?
 WHERE chat_id = ?

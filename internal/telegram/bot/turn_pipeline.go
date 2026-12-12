@@ -275,6 +275,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 				ImageGenerationEnabled:  resolved.ImageGenerationEnabled,
 				ImageGenerationModel:    resolved.ImageGenerationModel,
 				ImageRecognitionEnabled: resolved.ImageRecognitionEnabled,
+				ScheduledTasksEnabled:   resolved.ScheduledTasksEnabled,
 				Runtime:                 &runtime,
 			},
 			RequesterMediaGroupID:   message.MediaGroupID,

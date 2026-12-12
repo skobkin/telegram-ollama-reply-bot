@@ -12,7 +12,7 @@ import (
 
 // sectionPaths lists every leaf section as the codes tapped from the hub.
 var sectionPaths = [][]string{
-	{"pe"}, {"md"}, {"ia"}, {"rs"}, {"ls"}, {"tl", "tg"}, {"tl", "tw"}, {"tl", "ti"}, {"sy"},
+	{"pe"}, {"md"}, {"ia"}, {"rs"}, {"ls"}, {"tl", "tg"}, {"tl", "tw"}, {"tl", "ti"}, {"tl", "ts"}, {"sy"},
 }
 
 func openChatHub(t *testing.T, c *Controller, session *Session) *Screen {

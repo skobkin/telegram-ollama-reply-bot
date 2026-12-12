@@ -277,7 +277,7 @@ func TestResumeOverdueOneShotIsDeliveredAtOnce(t *testing.T) {
 	}
 
 	svc.processDue(context.Background())
-	if len(sender.sent) != 1 || *sender.sent[0] != "Reminder: text rem_p" {
+	if len(sender.sent) != 1 || *sender.sent[0] != "🔔 text rem_p" {
 		t.Fatalf("sent = %v, want the overdue one-shot once", sender.sent)
 	}
 	if got := store.items["rem_p"]; got.State != StateDone {

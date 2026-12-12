@@ -192,6 +192,7 @@ var fieldCodes = map[string]string{
 	"decision_instructions":           "di",
 	"image_recognition_enabled":       "ir",
 	"describe_images_before_deciding": "dd",
+	"scheduled_tasks_enabled":         "te",
 
 	// Runtime settings (global-only).
 	"tool_loop_max_iterations":        "tr",
@@ -217,6 +218,10 @@ var fieldCodes = map[string]string{
 	"fetch_user_agent":                "fu",
 	"log_level":                       "ll",
 	"audit_retention_days":            "ad",
+
+	"scheduled_tasks_max_per_chat":         "tm",
+	"scheduled_tasks_pause_after_failures": "tp",
+	"scheduled_task_timeout":               "tk",
 }
 
 var codeFields = func() map[string]string {
@@ -248,6 +253,7 @@ var scopedFieldNames = map[string]struct {
 	"ig": {global: "image_generation_enabled", chat: "image_generation_enabled"},
 	"ir": {global: "image_recognition_enabled", chat: "image_recognition_enabled"},
 	"dd": {global: "describe_images_before_deciding", chat: "describe_images_before_deciding"},
+	"te": {global: "scheduled_tasks_enabled", chat: "scheduled_tasks_enabled"},
 	"cm": {global: "chat_model", chat: "chat_model"},
 	"so": {global: "systemone_model", chat: "systemone_model"},
 	"ip": {global: "default_interaction_profile", chat: "interaction_profile"},

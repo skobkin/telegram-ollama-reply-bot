@@ -129,6 +129,7 @@ var freshGlobalDefaults = map[string]string{
 	"image_generation_enabled":        "true",
 	"image_recognition_enabled":       "true",
 	"describe_images_before_deciding": "false",
+	"scheduled_tasks_enabled":         "false",
 	"default_interaction_profile":     string(ProfileNonInteractive),
 }
 

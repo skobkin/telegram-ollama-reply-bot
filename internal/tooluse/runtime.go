@@ -456,6 +456,7 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		imageGenerationEnabled:  req.TurnConfig.ImageGenerationEnabled,
 		imageGenerationModel:    req.TurnConfig.ImageGenerationModel,
 		imageRecognitionEnabled: req.TurnConfig.ImageRecognitionEnabled,
+		scheduledTasksEnabled:   req.TurnConfig.ScheduledTasksEnabled,
 		proactive:               req.Proactive,
 		runtime:                 req.TurnConfig.RuntimeOrDefault(),
 	}

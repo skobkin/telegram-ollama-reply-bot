@@ -98,7 +98,7 @@ func (s *Service) GlobalFields() []string {
 		"character_name", "language", "gender", "default_interactivity_mode",
 		"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode", "stale_message_age",
 		"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled",
-		"image_recognition_enabled", "describe_images_before_deciding", "chat_model", "summarize_model",
+		"image_recognition_enabled", "describe_images_before_deciding", "scheduled_tasks_enabled", "chat_model", "summarize_model",
 		"image_recognition_model", "image_generation_model",
 		"systemone_model", "default_interaction_profile", "decision_instructions",
 	}
@@ -113,7 +113,7 @@ func (s *Service) ChatFields() []string {
 	return []string{
 		"character_name", "language", "gender", "interactivity_mode",
 		"auto_summary_enabled", "preview_mode", "keep_tool_history", "web_search_enabled", "url_fetch_policy",
-		"image_generation_enabled", "image_recognition_enabled", "describe_images_before_deciding",
+		"image_generation_enabled", "image_recognition_enabled", "describe_images_before_deciding", "scheduled_tasks_enabled",
 		"chat_model", "systemone_model", "interaction_profile",
 		"decision_instructions",
 	}
@@ -212,6 +212,7 @@ func (s *Service) resolveChatConfig(ctx context.Context, chatID int64) (Resolved
 		DecisionInstructions:         global.DecisionInstructions,
 		ImageRecognitionEnabled:      global.ImageRecognitionEnabled,
 		DescribeImagesBeforeDeciding: global.DescribeImagesBeforeDeciding,
+		ScheduledTasksEnabled:        global.ScheduledTasksEnabled,
 		Runtime:                      global.RuntimeOrDefault(),
 	}
 
@@ -265,6 +266,9 @@ func (s *Service) resolveChatConfig(ctx context.Context, chatID int64) (Resolved
 	}
 	if chat.DescribeImagesBeforeDeciding != nil {
 		resolved.DescribeImagesBeforeDeciding = *chat.DescribeImagesBeforeDeciding
+	}
+	if chat.ScheduledTasksEnabled != nil {
+		resolved.ScheduledTasksEnabled = *chat.ScheduledTasksEnabled
 	}
 	if chat.ChatModel != "" {
 		resolved.ChatModel = chat.ChatModel

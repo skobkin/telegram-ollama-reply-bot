@@ -86,7 +86,7 @@ func TestDeliveredReminderIsRecordedInHistory(t *testing.T) {
 	if got.scope != (state.ConversationScope{ChatID: -100500, TopicID: 9}) {
 		t.Errorf("scope = %+v", got.scope)
 	}
-	if got.msg.Text != "Reminder: water plants" || got.msg.MessageID != 321 || !got.msg.CreatedAt.Equal(sentAt) {
+	if got.msg.Text != "🔔 water plants" || got.msg.MessageID != 321 || !got.msg.CreatedAt.Equal(sentAt) {
 		t.Errorf("message = %+v", got.msg)
 	}
 	if store.items["rem_1"].State == StateActive {

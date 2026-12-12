@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,8 +28,9 @@ func (s *scheduleStoreStub) CreateReminder(_ context.Context, reminder reminders
 
 func (s *scheduleStoreStub) ListReminders(_ context.Context, filter reminders.ListFilter) ([]reminders.Reminder, error) {
 	result := make([]reminders.Reminder, 0, len(s.items))
+	states := filter.StatesOrLive()
 	for _, reminder := range s.items {
-		if reminder.State.Live() && (filter.ChatID == 0 || reminder.Scope.ChatID == filter.ChatID) {
+		if slices.Contains(states, reminder.State) && (filter.ChatID == 0 || reminder.Scope.ChatID == filter.ChatID) {
 			result = append(result, reminder)
 		}
 	}
@@ -82,6 +84,18 @@ func (s *scheduleStoreStub) SetReminderState(_ context.Context, id string, state
 
 func (s *scheduleStoreStub) UpdateReminderLastDelivered(context.Context, string, time.Time) error {
 	return nil
+}
+
+func (s *scheduleStoreStub) RecordReminderOutcome(context.Context, string, reminders.Outcome, time.Time) (reminders.Reminder, error) {
+	return reminders.Reminder{}, nil
+}
+
+func (s *scheduleStoreStub) PauseTaskForFailures(context.Context, string, time.Time) error {
+	return nil
+}
+
+func (s *scheduleStoreStub) ReopenOneShotTask(context.Context, string, reminders.State) (reminders.Reminder, error) {
+	return reminders.Reminder{}, reminders.ErrNotReopenable
 }
 
 // scheduleRuntime holds one active reminder of user 7 in chat 1.

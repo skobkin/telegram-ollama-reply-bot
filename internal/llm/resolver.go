@@ -53,6 +53,10 @@ type TurnConfig struct {
 	// recognizer (Runtime.ImageRecognizer) is available. Fail-closed like
 	// WebSearchEnabled: the zero value hides and rejects the image tools.
 	ImageRecognitionEnabled bool
+	// ScheduledTasksEnabled is the chat's effective scheduled tasks switch for
+	// this operation. Fail-closed like WebSearchEnabled: the zero value hides
+	// and rejects add_scheduled_task.
+	ScheduledTasksEnabled bool
 	// Runtime is the operation's runtime settings snapshot. Nil means the
 	// defaults: a caller that forgets to set it gets the documented
 	// behavior, never a zero limit.

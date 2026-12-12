@@ -35,8 +35,8 @@ Migration rules for retired values:
 
 ## 2. Settings
 
-All are global-only, except image recognition, which also has a per-chat
-override. Values are resolved once per operation into a snapshot: a change
+All are global-only, except image recognition, describing images before
+deciding and scheduled tasks, which also have a per-chat override. Values are resolved once per operation into a snapshot: a change
 never affects a request that is already running.
 
 | Setting | Kind | Range | Default | Former ENV | Section |
@@ -64,6 +64,10 @@ never affects a request that is already running.
 | Fetch size limit | bytes | 64 KiB–32 MiB | 2 MiB | `CONTENT__FETCH__MAX_BODY_BYTES` | Tools ▸ Web |
 | Fetch redirects | int | 1–20 | 5 | `CONTENT__FETCH__MAX_REDIRECTS` | Tools ▸ Web |
 | Fetch user agent | text (printable ASCII, ≤ 512) | — | desktop Firefox | `CONTENT__FETCH__USER_AGENT` | Tools ▸ Web |
+| Scheduled tasks | bool + chat override | — | off | — (new, #175) | Tools ▸ Scheduled tasks |
+| Tasks per chat | int | 1–50 | 5 | — (new, #175) | Tools ▸ Scheduled tasks |
+| Pause after failures | int | 0–100 (0 = never pause) | 3 | — (new, #175) | Tools ▸ Scheduled tasks |
+| Scheduled task timeout | duration | 0–30m (0 = processing timeout) | 0 | — (new, #175) | Tools ▸ Scheduled tasks |
 | Log level | debug / info / warn / error | — | info | `LOG__LEVEL` | ⚙ System |
 | Audit log retention | int (days) | 0–3650 (0 = keep forever) | 180 | — (new, #117) | ⚙ System |
 | Chat / summarize / image recognition model | model name | — | — | `LLM__FEATURES__*__MODEL` | Models |
@@ -109,6 +113,14 @@ Notes:
   checks. Only the lines before that use info. While it is debug, the
   dashboard warns: debug logs may contain private details.
 
+- **Scheduled tasks** (#175; see `docs/specs/scheduled_tasks.md` once it
+  lands): the switch is off globally and a chat may override it either way. Off
+  hides the creation tool; existing tasks are kept and skipped. **Tasks per
+  chat** caps the scheduled tasks of one chat (active and paused ones
+  count; failed and finished ones do not; lowering it never removes tasks). **Pause after failures** pauses a task
+  after that many failed runs in a row, 0 never. **Scheduled task timeout**
+  bounds one run; 0 uses the processing timeout. These values are resolved when
+  a run starts, like every other snapshot.
 - **Audit log retention** (`audit_retention_days`): how long the administrative
   audit log keeps its records. The bot deletes older records at start and once a
   day, using the value at that time; lowering it takes effect at the next run, 0
@@ -124,7 +136,7 @@ Notes:
   [📝 Prompts ›]          [⚙ System ›]       System: global only
 
 🛠 Tools
-  [⚙ General ›] [🔍 Web ›] [🖼 Images ›]
+  [⚙ General ›] [🔍 Web ›] [🖼 Images ›] [🕛 Scheduled tasks ›]
 ```
 
 Every setting shows a help text and its constraints ("Range 10s–15m · default

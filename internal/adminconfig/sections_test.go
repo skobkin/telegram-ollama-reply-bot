@@ -75,7 +75,7 @@ func TestSectionsTableShape(t *testing.T) {
 	for _, section := range Sections() {
 		codes = append(codes, section.Code)
 	}
-	want := []string{"pe", "md", "ia", "rs", "ls", "tl", "tg", "tw", "ti", "sy"}
+	want := []string{"pe", "md", "ia", "rs", "ls", "tl", "tg", "tw", "ti", "ts", "sy"}
 	if !slices.Equal(codes, want) {
 		t.Fatalf("section codes = %v, want %v", codes, want)
 	}
