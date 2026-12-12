@@ -378,7 +378,9 @@ listed in [the integration spec, §8](specs/history_service_integration.md#8-sta
 - `alerts.undelivered`: alerts that reached no administrator.
 
 While the bot is paused, `/stats` waits like every other command, and after a pause longer than
-the stale-message age it is dropped as old (see [Recovery](#recovery)): send it again.
+the stale-message age it is dropped as old (see [Recovery](#recovery)): send it again. The web
+admin UI's Status page (README, "Web admin UI") shows the same two blocks and does not wait for
+Telegram updates, so it keeps answering during a pause.
 
 ### Log lines
 
@@ -458,8 +460,11 @@ finds the rejection: the bot stays paused as `incompatible` and the administrato
 
 ### Container health
 
-Container status is not a health signal for the bot: a paused bot keeps running. The daemon's
-`Health` call needs the daemon's epoch, so it cannot serve as a container health check.
+A paused bot keeps running, so container status alone does not show a pause. With
+`HTTP__LISTEN_ADDR` set, the bot's `GET /healthz` answers `paused` (status 200) while it is paused, and
+`app health bot` exits 0 for it: the bot's health check (README, "Health check") stays healthy,
+because restarting the bot does not end a history outage. Watch the alerts and the logs for pauses.
+The daemon's `Health` call needs the daemon's epoch, so it cannot serve as a container health check.
 
 The image has busybox `nc`, so an optional TCP check works for the daemon. It assumes an empty or
 loopback listen host. Adding it to a running daemon recreates the daemon on the next `up -d`, which

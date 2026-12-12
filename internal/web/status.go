@@ -72,6 +72,9 @@ type statusView struct {
 
 	// UnreadEnv lists names only.
 	UnreadEnv []string
+
+	// Live is the history and alerts block; nil when no provider is wired.
+	Live *statusLive
 }
 
 // statusModelFields are the model settings the page shows, in order.
@@ -85,6 +88,7 @@ func (s *Server) buildStatusView(ctx context.Context) statusView {
 		AppName:   s.deps.BuildInfo.AppName,
 		Version:   s.deps.BuildInfo.Version,
 		UnreadEnv: envNames(s.deps.UnreadEnv),
+		Live:      s.buildStatusLive(ctx),
 	}
 
 	if !s.deps.StartedAt.IsZero() {

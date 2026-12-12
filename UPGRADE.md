@@ -24,6 +24,8 @@ Only for `STATE__BACKEND=remote`. No bot variable changes are needed; the deploy
   resumes once the daemon answers. A daemon that rejects the bot (token or protocol) still makes it exit.
 - **Behavior change**: while the daemon is unreachable or rejects the bot, the bot is paused: it reads no new
   Telegram messages, and commands (including `/stats`) wait. Telegram keeps the backlog for 24 hours.
+- With `HTTP__LISTEN_ADDR` set (#240), `GET /healthz` answers `paused` (status 200) while the bot is paused, and
+  `app health bot` exits `0` for it: a restart does not end a history outage.
 - **Behavior change**: a message whose history write fails on a transient error is recorded once the daemon is back,
   but it is not answered.
 - **Action needed**: outages are sent as direct messages to `BOT__ADMIN_IDS`. Each administrator must have opened a
@@ -225,13 +227,13 @@ changes are needed.
 No database change is needed. Nothing changes until you set one of the new variables.
 
 - **HTTP listener (off by default)**: `HTTP__LISTEN_ADDR` (for example `:8080`) makes the bot listen for HTTP. With only
-  that set, it serves `GET /healthz`: one word, `ok` or `starting`, without authentication. The bot refuses to start
-  when it cannot bind the address, or when the value is not a `host:port` address. Publish the port only to the
-  networks that need it.
+  that set, it serves `GET /healthz`: one word, `ok`, `starting` or, with `STATE__BACKEND=remote`, `paused` (see
+  "History daemon outages"), without authentication. The bot refuses to start when it cannot bind the address, or when
+  the value is not a `host:port` address. Publish the port only to the networks that need it.
 - **`app health bot`**: a new subcommand for Docker health checks. It reads only `HTTP__LISTEN_ADDR`, asks the listener
-  over loopback, prints the state and exits `0` (healthy) or `1` (starting, no answer, or no listener configured). The
-  image gets no default `HEALTHCHECK`, because the listener is off by default; add one to your compose service, which
-  needs `HTTP__LISTEN_ADDR`:
+  over loopback, prints the state and exits `0` (healthy: `ok` or `paused`) or `1` (starting, no answer, or no listener
+  configured). The image gets no default `HEALTHCHECK`, because the listener is off by default; add one to your compose
+  service, which needs `HTTP__LISTEN_ADDR`:
 
   ```yaml
   healthcheck:

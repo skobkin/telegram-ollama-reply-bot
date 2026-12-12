@@ -14,6 +14,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/persistence/sqlite"
+	"telegram-ollama-reply-bot/internal/statistics"
 )
 
 // statusHarness is a harness whose server reads a real (temporary) settings
@@ -343,4 +344,78 @@ func TestFormatUptime(t *testing.T) {
 			t.Errorf("formatUptime(%v) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+}
+
+func TestStatusShowsTheLiveHistoryAndAlertsBlocks(t *testing.T) {
+	t.Parallel()
+
+	since := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	h := newStatusHarness(t, func(d *Deps) {
+		d.LiveStatus = func(context.Context) statistics.LiveStatus {
+			return statistics.LiveStatus{
+				History: &statistics.HistoryStatus{
+					Backend:            "remote",
+					Availability:       statistics.AvailabilityStatus{State: "unavailable", Since: since},
+					ConversationsError: "unavailable",
+					ImageCache:         &statistics.ImageCacheTotals{Entries: 3, ApproxBytes: 2048, Hits: 5, Misses: 1},
+					Daemon:             &statistics.DaemonStatus{Error: "unavailable", Epoch: "abcdef12", EpochChanges: 2},
+					Gate:               &statistics.GateTotals{Closures: 1, ClosedTotal: "4m0s", ClosedSince: since},
+					Outbox:             &statistics.OutboxTotals{Depth: 2, Bytes: 512, Queued: 7, Flushed: 5},
+					OldMessagesSkipped: 9,
+				},
+				Alerts: &statistics.AlertsStatus{
+					Open:   []statistics.OpenAlert{{Key: "historyd.unavailable", Since: since, Notified: true}},
+					Raised: 1,
+					Sent:   2,
+				},
+			}
+		}
+	})
+
+	body := h.statusBody()
+
+	requireRegexp(t, body, `Backend</dt><dd>remote</dd>`)
+	requireRegexp(t, body, `Availability</dt><dd>unavailable since 2026-01-02 03:00:00 UTC</dd>`)
+	requireRegexp(t, body, `Conversations</dt><dd>not read: unavailable</dd>`)
+	requireRegexp(t, body, `Image cache</dt><dd>3 entries, about 2 KiB; 5 hits, 1 misses, 0 evictions</dd>`)
+	requireRegexp(t, body, `Daemon</dt><dd>not read: unavailable</dd>`)
+	requireRegexp(t, body, `Daemon epoch</dt><dd>abcdef12</dd>`)
+	requireRegexp(t, body, `Pauses</dt><dd>1, 4m0s in total; paused since 2026-01-02 03:00:00 UTC</dd>`)
+	requireRegexp(t, body, `Write outbox</dt><dd>2 waiting \(512 B\); 7 queued, 5 flushed, 0 dropped, 0 lost</dd>`)
+	requireRegexp(t, body, `Old messages not answered</dt><dd>9</dd>`)
+	requireRegexp(t, body, `<code>historyd.unavailable</code></th><td>2026-01-02 03:00:00 UTC</td><td>yes</td><td>open</td>`)
+	requireRegexp(t, body, `Messages sent</dt><dd>2</dd>`)
+}
+
+func TestStatusLiveBlocksForTheMemoryBackend(t *testing.T) {
+	t.Parallel()
+
+	h := newStatusHarness(t, func(d *Deps) {
+		d.LiveStatus = func(context.Context) statistics.LiveStatus {
+			return statistics.LiveStatus{
+				History: &statistics.HistoryStatus{
+					Backend:       "memory",
+					Availability:  statistics.AvailabilityStatus{State: "available"},
+					Conversations: &statistics.ConversationTotals{Streams: 2, Messages: 40, ApproxBytes: 3 << 20},
+					ImageCache:    &statistics.ImageCacheTotals{},
+				},
+				Alerts: &statistics.AlertsStatus{},
+			}
+		}
+	})
+
+	body := h.statusBody()
+
+	requireRegexp(t, body, `Availability</dt><dd>available</dd>`)
+	requireRegexp(t, body, `Conversations</dt><dd>2 streams, 40 messages, about 3 MiB</dd>`)
+	requireContains(t, body, "History storage", "Admin alerts", "No open alerts.")
+	requireAbsent(t, body, "Daemon epoch", "Pauses", "Write outbox")
+}
+
+func TestStatusWithoutLiveStatusLeavesTheBlocksOut(t *testing.T) {
+	t.Parallel()
+
+	body := newStatusHarness(t, nil).statusBody()
+
+	requireAbsent(t, body, "History storage", "Admin alerts")
 }

@@ -8,8 +8,6 @@ func (s *Server) registerStatusRoutes() {
 	})
 
 	s.handle("GET /status", func(w http.ResponseWriter, r *http.Request) {
-		// REBASE(#231): the history and alerts blocks, and the `paused`
-		// health state, plug into the status view here.
 		s.page(w, r, "status", s.buildStatusView(r.Context()))
 	})
 }

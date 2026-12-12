@@ -12,6 +12,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/httpserver"
+	"telegram-ollama-reply-bot/internal/state"
 )
 
 // ErrUnhealthy is returned by CheckHealth when the target answered with a
@@ -28,11 +29,6 @@ const (
 	healthUnreachable = "unreachable"
 	healthNoListener  = "no listener configured"
 	healthUnknown     = "unknown"
-
-	// healthPaused is the state of a bot whose history daemon is down.
-	// REBASE(#231): nothing produces it yet. Restarting a paused bot does
-	// not fix a history outage, so it is healthy for Docker.
-	healthPaused = "paused"
 )
 
 // CheckHealth asks the running bot, over loopback, for its /healthz state and
@@ -107,11 +103,11 @@ func queryHealth(ctx context.Context, addr string) (state string, healthy bool) 
 	switch {
 	case word == httpserver.StateOK && resp.StatusCode == http.StatusOK:
 		return word, true
-	case word == healthPaused && resp.StatusCode == http.StatusOK:
+	case word == httpserver.StatePaused && resp.StatusCode == http.StatusOK:
 		return word, true
 	case word == httpserver.StateStarting:
 		return word, false
-	case isStateWord(word) && word != httpserver.StateOK && word != healthPaused:
+	case isStateWord(word) && word != httpserver.StateOK && word != httpserver.StatePaused:
 		return word, false
 	default:
 		return healthUnknown, false
@@ -149,4 +145,10 @@ func loopbackAddr(listen string) (string, error) {
 	}
 
 	return net.JoinHostPort(host, port), nil
+}
+
+// pausedWhileUnavailable is the /healthz paused source: the bot is paused
+// while the source its update gate follows is not available.
+func pausedWhileUnavailable(src state.AvailabilitySource) func() bool {
+	return func() bool { return src.Status().State != state.Available }
 }

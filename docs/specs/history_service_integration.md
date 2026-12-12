@@ -83,6 +83,9 @@ While not `available` the bot consumes no Telegram updates, admin commands inclu
 - After recovery the backlog is released one update at a time, each waiting until it is recorded,
   so history keeps Telegram's order. One step waits at most 30 seconds, then the next update goes
   through. The catch-up ends at the first update dated at least 5 seconds after the reopening.
+- With `HTTP__LISTEN_ADDR` set, `GET /healthz` answers `paused` (status 200) while the gate is
+  closed, `unavailable` and `incompatible` alike, and `app health bot` exits 0 for it: restarting the
+  bot does not end a history outage. The memory backend never pauses.
 
 Telegram keeps undelivered updates for 24 hours.
 
@@ -163,7 +166,8 @@ normal failure path.
 ## 8. `/stats`
 
 `/stats` and the admin UI Statistics screen show the general counters, then two live blocks from
-one provider wired for both backends. The blocks are computed on each request and never persisted:
+one provider wired for both backends. The web admin UI's Status page (`docs/specs/web_admin.md` §8)
+shows the same two blocks, from the same provider, as labelled facts. The blocks are computed on each request and never persisted:
 they are not saved by the statistics persister and not part of the JSON export or the PNG reports.
 They carry counters, states and error kinds only: no chat IDs, keys, text, URLs, addresses, tokens
 or error text.

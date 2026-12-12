@@ -754,7 +754,7 @@ go build -o /tmp/telegram-ollama-reply-bot ./cmd/bot
 ```
 
 The binary requires a subcommand: `bot` runs the Telegram bot, `historyd` the optional history daemon (see
-[`docs/external_history.md`](docs/external_history.md)). Started without one (or with an
+[`docs/external_history.md`](docs/external_history.md)), and `health bot` checks a running bot (see "Health check"). Started without one (or with an
 unknown one) it prints usage and exits with code 2; `help` prints the usage and exits 0. `go run ./cmd/bot bot` works
 the same way.
 
@@ -792,10 +792,12 @@ or a `docker run` argument replaces `bot`; keep a subcommand in it.
 
 #### Health check
 
-With `HTTP__LISTEN_ADDR` set, `GET /healthz` answers without authentication with one word: `ok` (status 200) or
-`starting` (status 503). `app health bot` asks the listener over loopback, prints that word and exits `0` when the bot
-is healthy and `1` when it is not (still starting, not answering, or no listener configured), which is what a Docker
-health check needs. It reads only `HTTP__LISTEN_ADDR`, so a wildcard address (`:8080`, `0.0.0.0:8080`, `[::]:8080`)
+With `HTTP__LISTEN_ADDR` set, `GET /healthz` answers without authentication with one word: `ok` (status 200),
+`paused` (status 200: with `STATE__BACKEND=remote`, the bot holds Telegram updates while the history daemon cannot
+serve, see [External history daemon](docs/external_history.md)) or `starting` (status 503). `app health bot` asks the
+listener over loopback, prints that word and exits `0` when the bot is healthy (`ok` or `paused`, as a restart does not
+end a history outage) and `1` when it is not (still starting, not answering, or no listener configured), which is what
+a Docker health check needs. It reads only `HTTP__LISTEN_ADDR`, so a wildcard address (`:8080`, `0.0.0.0:8080`, `[::]:8080`)
 works as is.
 
 The image has no `HEALTHCHECK` of its own, because the listener is off by default and the check would always fail.

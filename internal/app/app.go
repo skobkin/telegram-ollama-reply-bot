@@ -315,10 +315,8 @@ func Run(ctx context.Context) (runErr error) {
 	// logger and Sentry exist, so that a bot stuck in startup answers
 	// `starting` instead of nothing and a bind failure is the first startup
 	// error, not the last. The stop is deferred: every return below stops
-	// it. The server can be mounted on at any later point.
-	//
-	// REBASE(#231): the history daemon's `paused` state is reported through
-	// httpHealth once #231 lands.
+	// it. The server can be mounted on at any later point. Once the history
+	// backend is open, it reports `paused` while the update gate is closed.
 	startedAt := time.Now()
 
 	var (
@@ -835,7 +833,9 @@ func Run(ctx context.Context) (runErr error) {
 			BuildInfo:        web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
 			StartedAt:        startedAt,
 			UnreadEnv:        config.UnreadEnvVars(os.Environ()),
-			Logger:           logManager.Logger("web"),
+			// The same live block as /stats and the Telegram statistics screen.
+			LiveStatus: liveStatus,
+			Logger:     logManager.Logger("web"),
 		})
 		if err != nil {
 			logger.Error("failed to initialize web admin UI", "error", err)
@@ -915,6 +915,9 @@ func Run(ctx context.Context) (runErr error) {
 	}
 
 	if httpHealth != nil {
+		// Paused follows the update gate: the bot is up, but holds updates
+		// until the history backend can serve. Never for the memory backend.
+		httpHealth.SetPausedSource(pausedWhileUnavailable(backend.availability))
 		httpHealth.SetReady()
 	}
 

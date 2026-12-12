@@ -10,6 +10,37 @@
   </dl>
 </section>
 
+{{with .Data.Live}}
+{{with .History}}
+<section class="card status" aria-labelledby="status-history">
+  <h2 id="status-history">History storage</h2>
+  <dl class="facts">
+    {{range .}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+  </dl>
+</section>
+{{end}}
+{{if .HasAlerts}}
+<section class="card status" aria-labelledby="status-alerts">
+  <h2 id="status-alerts">Admin alerts</h2>
+  {{if .OpenAlerts}}
+  <table>
+    <thead><tr><th scope="col">Open alert</th><th scope="col">Since</th><th scope="col">Administrators notified</th><th scope="col">State</th></tr></thead>
+    <tbody>
+      {{range .OpenAlerts}}
+      <tr><th scope="row"><code>{{.Key}}</code></th><td>{{.Since}}</td><td>{{.Notified}}</td><td>{{.State}}</td></tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>No open alerts.</p>
+  {{end}}
+  <dl class="facts">
+    {{range .Alerts}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+  </dl>
+</section>
+{{end}}
+{{end}}
+
 {{if .Data.SettingsUnreadable}}
 <p class="flash flash-error" role="alert">Settings could not be read. The sections that depend on them are left out; try again in a moment.</p>
 {{end}}

@@ -17,9 +17,34 @@ func TestHealthZeroValueIsStarting(t *testing.T) {
 	}
 }
 
+func TestHealthPausedSource(t *testing.T) {
+	var h Health
+	paused := true
+	h.SetPausedSource(func() bool { return paused })
+	if got := h.State(); got != StateStarting {
+		t.Fatalf("paused before SetReady = %q, want %q", got, StateStarting)
+	}
+	h.SetReady()
+	if got := h.State(); got != StatePaused {
+		t.Fatalf("paused after SetReady = %q, want %q", got, StatePaused)
+	}
+	paused = false
+	if got := h.State(); got != StateOK {
+		t.Fatalf("resumed = %q, want %q", got, StateOK)
+	}
+	paused = true
+	h.SetPausedSource(nil)
+	if got := h.State(); got != StateOK {
+		t.Fatalf("without a source = %q, want %q", got, StateOK)
+	}
+}
+
 func TestHealthHandler(t *testing.T) {
 	ready := &Health{}
 	ready.SetReady()
+	paused := &Health{}
+	paused.SetPausedSource(func() bool { return true })
+	paused.SetReady()
 
 	tests := []struct {
 		name       string
@@ -30,6 +55,7 @@ func TestHealthHandler(t *testing.T) {
 	}{
 		{"starting", &Health{}, http.MethodGet, http.StatusServiceUnavailable, "starting"},
 		{"ok", ready, http.MethodGet, http.StatusOK, "ok"},
+		{"paused", paused, http.MethodGet, http.StatusOK, "paused"},
 		{"post", ready, http.MethodPost, http.StatusMethodNotAllowed, ""},
 		{"head", ready, http.MethodHead, http.StatusMethodNotAllowed, ""},
 		{"delete", ready, http.MethodDelete, http.StatusMethodNotAllowed, ""},

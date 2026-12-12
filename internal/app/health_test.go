@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"telegram-ollama-reply-bot/internal/state"
 )
 
 func TestLoopbackAddr(t *testing.T) {
@@ -68,7 +70,6 @@ func TestCheckHealth(t *testing.T) {
 		wantError bool
 	}{
 		{"ok", 200, "ok", "ok\n", false},
-		// REBASE(#231): nothing produces `paused` yet.
 		{"paused", 200, "paused", "paused\n", false},
 		{"starting", 503, "starting", "starting\n", true},
 		{"ok word with a failing status", 503, "ok", "unknown\n", true},
@@ -201,5 +202,27 @@ func TestCheckHealthDoesNotFollowRedirects(t *testing.T) {
 
 	if !errors.Is(err, ErrUnhealthy) {
 		t.Fatalf("err = %v, want ErrUnhealthy: a redirect is not a healthy answer", err)
+	}
+}
+
+func TestPausedWhileUnavailable(t *testing.T) {
+	if pausedWhileUnavailable(state.AlwaysAvailable())() {
+		t.Fatal("the memory backend reports paused")
+	}
+
+	cell := state.NewAvailabilityCell(state.AvailabilityStatus{State: state.Unavailable})
+	paused := pausedWhileUnavailable(cell)
+	for _, tc := range []struct {
+		state state.Availability
+		want  bool
+	}{
+		{state.Unavailable, true},
+		{state.Available, false},
+		{state.Incompatible, true},
+	} {
+		cell.Set(state.AvailabilityStatus{State: tc.state})
+		if got := paused(); got != tc.want {
+			t.Errorf("%v: paused = %v, want %v", tc.state, got, tc.want)
+		}
 	}
 }

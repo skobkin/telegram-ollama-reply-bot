@@ -7,35 +7,57 @@ import (
 )
 
 // Health states reported by GET /healthz.
-//
-// REBASE(#231): the history daemon's `paused` state joins these. It is
-// served with status 200 (restarting a paused bot does not fix a history
-// outage) and `app health bot` already exits 0 for it.
 const (
 	StateStarting = "starting"
 	StateOK       = "ok"
+	// StatePaused is a started bot that holds Telegram updates while its
+	// history daemon cannot serve. It is served with status 200: restarting
+	// a paused bot does not fix a history outage.
+	StatePaused = "paused"
 )
 
 // Health holds the bot's liveness state. The zero value reports "starting";
 // the bot flips it once startup is complete. Safe for concurrent use.
 type Health struct {
-	ready atomic.Bool
+	ready  atomic.Bool
+	paused atomic.Pointer[func() bool]
 }
 
-// SetReady marks startup as complete: /healthz answers "ok" from now on.
+// SetReady marks startup as complete: /healthz answers "ok" (or "paused")
+// from now on.
 func (h *Health) SetReady() { h.ready.Store(true) }
+
+// SetPausedSource sets the function asked, on every request after startup,
+// whether the bot is paused. It must be cheap and must not block. Nil
+// removes it.
+func (h *Health) SetPausedSource(paused func() bool) {
+	if paused == nil {
+		h.paused.Store(nil)
+
+		return
+	}
+	h.paused.Store(&paused)
+}
 
 // State returns the current state word.
 func (h *Health) State() string {
-	if h.ready.Load() {
-		return StateOK
+	if !h.ready.Load() {
+		return StateStarting
+	}
+	if paused := h.paused.Load(); paused != nil && (*paused)() {
+		return StatePaused
 	}
 
-	return StateStarting
+	return StateOK
+}
+
+// healthy reports whether a state is served with status 200.
+func healthy(state string) bool {
+	return state == StateOK || state == StatePaused
 }
 
 // handler serves GET /healthz: no authentication, one state word and nothing
-// else, 200 for ok and 503 for every other state.
+// else, 200 for ok and paused and 503 for every other state.
 func (h *Health) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -48,7 +70,7 @@ func (h *Health) handler() http.Handler {
 		state := h.State()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		if state != StateOK {
+		if !healthy(state) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		_, _ = io.WriteString(w, state)

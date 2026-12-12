@@ -54,16 +54,14 @@ within 5 s after the app context is canceled. A multipart form keeps at most 1 M
 ### Health endpoint
 
 `GET /healthz` needs no authentication and returns one state word and nothing else, `text/plain` with
-`Cache-Control: no-store`: `ok` with status 200, `starting` with status 503. Other methods get 405. The listener starts
+`Cache-Control: no-store`: `ok` with status 200, `paused` with status 200 (the history daemon cannot serve and the
+update gate is closed, see `history_service_integration.md` §5; restarting a paused bot does not fix a history
+outage), `starting` with status 503. Other methods get 405. The listener starts
 right after logging and error reporting are up, so a bot stuck in startup answers `starting`; the web UI is mounted
 later, just before the bot reports `ok`, and until then every other path answers 404. `app health bot` reads only
 `HTTP__LISTEN_ADDR`, dials loopback (a wildcard host becomes `127.0.0.1` or `::1`) without proxies or redirects, prints
 the state and exits 0 for `ok` and `paused`, 1 for `starting`, no answer or no listener. The image has no default
 `HEALTHCHECK` (the listener is off by default); the README shows a compose snippet.
-
-REBASE(#231): the history daemon adds a `paused` state, served with status 200 (restarting a paused bot does not fix a
-history outage). `app health bot` already exits 0 for it; nothing produces it yet. The places are marked
-`// REBASE(#231):` in `internal/httpserver/health.go`, `internal/app/health.go` and `internal/app/app.go`.
 
 ## 3. Routes
 
@@ -279,8 +277,10 @@ processing timeout against image generation; web search state and the provider o
 policy and the allowlist size; unread ENV variables by name only. Counters and states only. If the settings cannot be
 read the page says so and leaves out the blocks that need them.
 
-REBASE(#231): the live `history` and `alerts` blocks (they hold the history size figures) are added after the rebase
-onto #231. The place is marked `// REBASE(#231):` in `internal/web/routes_status.go`.
+The live history and alerts blocks follow the build block: the same figures as the `history` and `alerts` blocks of
+`/stats` (`history_service_integration.md` §8), from the same provider, computed on each request as labelled facts
+and a table of open alerts. Read errors show only their kind. The page does not go through the update gate, so it
+keeps answering while the bot is paused.
 
 ### Global and chat settings: review and save
 
@@ -409,10 +409,3 @@ Notes:
   the `profile` scope (the fallback to `sub` was removed on purpose, section 4), whether Telegram echoes `nonce` (it is
   checked when present and not required), whether PKCE is enforced on its side, and how redirect URLs are matched. If
   sign-in fails and the log says the token "carries no numeric user id", the claim is the first thing to check.
-
-## 11. Rebase notes (#231)
-
-The web UI ships before the history daemon. `// REBASE(#231):` marks the two places #231 plugs into: the `paused`
-state of `/healthz` and `app health bot` (section 2), and the history and alerts blocks of the status page (section 8).
-The subcommand dispatch (`bot`, `health`) was imported from #231 so that git drops it on the rebase; accept a docs-only
-conflict in `UPGRADE.md` and `README.md` there.

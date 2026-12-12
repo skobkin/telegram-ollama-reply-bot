@@ -60,7 +60,10 @@ type Deps struct {
 	StartedAt time.Time
 	// UnreadEnv names environment variables that are set but not read.
 	UnreadEnv []string
-	Logger    *slog.Logger
+	// LiveStatus computes the status page's live history and alerts
+	// blocks, once per request. Nil leaves them out.
+	LiveStatus func(context.Context) statistics.LiveStatus
+	Logger     *slog.Logger
 	// Now is the clock; default time.Now.
 	Now func() time.Time
 }
