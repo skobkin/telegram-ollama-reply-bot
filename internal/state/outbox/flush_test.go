@@ -468,3 +468,173 @@ func TestOutboxIncompatibleWaitsForSourceChange(t *testing.T) {
 		}
 	})
 }
+
+// A context error from the store while the worker's own context is live (the
+// store's call bound ran out) is a failed flush like ErrUnavailable: it counts
+// toward maxFlushAttempts, and an entry without a message ID is dropped at
+// once, as the daemon may have stored it.
+func TestOutboxCountsContextErrorWhileWorkerLive(t *testing.T) {
+	t.Parallel()
+
+	t.Run("message ID", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			store := newFakeStore(func(_ context.Context, _ int, msg state.Message) (state.AppendResult, error) {
+				if msg.MessageID == 1 {
+					return state.AppendResult{}, fmt.Errorf("call bound: %w", context.DeadlineExceeded)
+				}
+
+				return stored()
+			})
+			h := newHarness(t, store, state.Unavailable)
+			h.box.Start(t.Context())
+			mustAppend(t, h.box, msgID(1), state.AppendQueued)
+			mustAppend(t, h.box, msgID(2), state.AppendQueued)
+
+			h.setSource(state.Available)
+			time.Sleep(time.Minute)
+			synctest.Wait()
+
+			assertIDs(t, store, 1, 1, 1, 1, 1, 2)
+			if st := h.box.QueueStats(); st.Lost != 1 || st.Flushed != 1 || st.Depth != 0 {
+				t.Fatalf("QueueStats() = %+v, want 1 lost, 1 flushed", st)
+			}
+			if v, ok := h.logs.attr(slog.LevelError, "history outbox dropped an entry the store never took", "attempts"); !ok || v.Int64() != maxFlushAttempts {
+				t.Fatalf("ERROR attempts = %v (found %v), want %d", v, ok, maxFlushAttempts)
+			}
+		})
+	})
+
+	t.Run("no message ID", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			store := newFakeStore(func(_ context.Context, _ int, msg state.Message) (state.AppendResult, error) {
+				if msg.MessageID == 0 {
+					return state.AppendResult{}, context.DeadlineExceeded
+				}
+
+				return stored()
+			})
+			h := newHarness(t, store, state.Unavailable)
+			h.box.Start(t.Context())
+			mustAppend(t, h.box, msgID(0), state.AppendQueued)
+			mustAppend(t, h.box, msgID(2), state.AppendQueued)
+
+			h.setSource(state.Available)
+			time.Sleep(time.Minute)
+			synctest.Wait()
+
+			assertIDs(t, store, 0, 2)
+			if st := h.box.QueueStats(); st.Lost != 1 || st.Flushed != 1 || st.Depth != 0 {
+				t.Fatalf("QueueStats() = %+v, want 1 lost, 1 flushed", st)
+			}
+			if _, ok := h.logs.attr(slog.LevelWarn, warnIDZeroMayBeStored, "chat_id"); !ok {
+				t.Fatalf("no WARN %q", warnIDZeroMayBeStored)
+			}
+		})
+	})
+}
+
+// After the head entry is dropped at maxFlushAttempts, the next entry starts
+// from the first retry pause, as after a stored entry.
+func TestOutboxPauseResetsAfterHeadDrop(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu    sync.Mutex
+			twoAt []time.Time
+		)
+		store := newFakeStore(func(_ context.Context, _ int, msg state.Message) (state.AppendResult, error) {
+			if msg.MessageID == 1 {
+				return state.AppendResult{}, state.ErrUnavailable
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			twoAt = append(twoAt, time.Now())
+			if len(twoAt) == 1 {
+				return state.AppendResult{}, state.ErrUnavailable
+			}
+
+			return stored()
+		})
+		h := newHarness(t, store, state.Unavailable)
+		h.box.Start(t.Context())
+		mustAppend(t, h.box, msgID(1), state.AppendQueued)
+		mustAppend(t, h.box, msgID(2), state.AppendQueued)
+
+		h.setSource(state.Available)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		assertIDs(t, store, 1, 1, 1, 1, 1, 2, 2)
+		mu.Lock()
+		defer mu.Unlock()
+		if got := twoAt[1].Sub(twoAt[0]); got != flushRetryPause {
+			t.Fatalf("first retry of the next entry after %v, want %v", got, flushRetryPause)
+		}
+		if st := h.box.QueueStats(); st.Lost != 1 || st.Flushed != 1 || st.Depth != 0 {
+			t.Fatalf("QueueStats() = %+v, want 1 lost, 1 flushed", st)
+		}
+	})
+}
+
+// A queued entry without a message ID is dropped on a failure that may have
+// applied it; on ErrEpochChanged the daemon restarted and rejected it, and the
+// WARN says so.
+func TestOutboxFlushDropsMaybeAppliedIDZero(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		err      error
+		warn     string
+		notWarns string
+	}{
+		{"unavailable", fmt.Errorf("historyd: %w", state.ErrUnavailable), warnIDZeroMayBeStored, warnIDZeroRejected},
+		{"epoch changed", fmt.Errorf("historyd: %w", state.ErrEpochChanged), warnIDZeroRejected, warnIDZeroMayBeStored},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				store := newFakeStore(func(_ context.Context, _ int, msg state.Message) (state.AppendResult, error) {
+					if msg.MessageID == 0 {
+						return state.AppendResult{}, tc.err
+					}
+
+					return stored()
+				})
+				h := newHarness(t, store, state.Unavailable)
+				h.box.Start(t.Context())
+				mustAppend(t, h.box, msgID(0), state.AppendQueued)
+				mustAppend(t, h.box, msgID(2), state.AppendQueued)
+
+				h.setSource(state.Available)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+
+				assertIDs(t, store, 0, 2)
+				if st := h.box.QueueStats(); st.Lost != 1 || st.Flushed != 1 || st.Depth != 0 {
+					t.Fatalf("QueueStats() = %+v, want 1 lost, 1 flushed", st)
+				}
+				if got := h.logs.count(slog.LevelWarn); got != 1 {
+					t.Fatalf("WARN records = %d, want 1", got)
+				}
+				if _, ok := h.logs.attr(slog.LevelWarn, tc.warn, "chat_id"); !ok {
+					t.Fatalf("no WARN %q", tc.warn)
+				}
+				if _, ok := h.logs.attr(slog.LevelWarn, tc.notWarns, "chat_id"); ok {
+					t.Fatalf("unexpected WARN %q", tc.notWarns)
+				}
+			})
+		})
+	}
+}
+
+const (
+	warnIDZeroMayBeStored = "history outbox dropped an entry without a message ID: the daemon may have stored it"
+	warnIDZeroRejected    = "history outbox dropped an entry without a message ID: the daemon restarted and rejected it"
+)

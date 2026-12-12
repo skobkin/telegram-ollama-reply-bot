@@ -221,7 +221,7 @@ func (b *Bot) statsHandler(ctx *th.Context, message t.Message) error {
 	chatID := tu.ID(message.Chat.ID)
 	b.sendTyping(ctx.Context(), chatID)
 
-	statsJSON := "```json\n" + statistics.GeneralJSON(b.stats.GeneralSnapshot()) + "\n```"
+	statsJSON := "```json\n" + b.statsDocument(ctx.Context()) + "\n```"
 	_, err := b.sendRichMarkdownReply(ctx.Context(), message, "Current bot stats:\n"+statsJSON)
 	if err != nil {
 		logger.Error("cannot send stats message", "error", err)
@@ -230,6 +230,17 @@ func (b *Bot) statsHandler(ctx *th.Context, message t.Message) error {
 	}
 
 	return nil
+}
+
+// statsDocument renders the /stats JSON: the general counters, then the live
+// history and alerts block when a provider is wired. The live block is
+// computed per request and never persisted.
+func (b *Bot) statsDocument(ctx context.Context) string {
+	if b.liveStatus == nil {
+		return statistics.GeneralJSON(b.stats.GeneralSnapshot())
+	}
+
+	return statistics.StatusJSON(b.stats.GeneralSnapshot(), b.liveStatus(ctx))
 }
 
 func (b *Bot) resetHandler(ctx *th.Context, message t.Message) error {

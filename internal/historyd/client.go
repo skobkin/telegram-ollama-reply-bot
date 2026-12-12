@@ -73,15 +73,26 @@ type Client struct {
 type callObserver func(rpc string, err error)
 
 // setObserver registers fn to be told the outcome of every client call, or
-// clears it when fn is nil. The monitor is its one user.
-func (c *Client) setObserver(fn func(rpc string, err error)) {
+// clears it when fn is nil. The monitor is its one user. It returns the
+// registration, which clearObserver takes to remove only that one; nil when fn
+// is nil.
+func (c *Client) setObserver(fn func(rpc string, err error)) *callObserver {
 	if fn == nil {
 		c.observer.Store(nil)
 
-		return
+		return nil
 	}
 	obs := callObserver(fn)
 	c.observer.Store(&obs)
+
+	return &obs
+}
+
+// clearObserver removes the registration obs returned by setObserver, unless
+// another has replaced it since: a later observer is not its predecessor's to
+// remove.
+func (c *Client) clearObserver(obs *callObserver) {
+	c.observer.CompareAndSwap(obs, nil)
 }
 
 // observe reports the final outcome of one public call to the observer. The

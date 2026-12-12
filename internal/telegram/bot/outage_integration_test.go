@@ -480,10 +480,16 @@ func requireQuiet(t *testing.T, what string, cond func() bool) {
 func TestOutageEndToEnd(t *testing.T) {
 	h := newOutageHarness(t)
 
-	// The bot's reply to the first mention, as the daemon stored it.
-	var firstReplyID int
+	// The bot's reply to the first mention, as the daemon stored it, and the
+	// reply to the second one, which the outage queues: the IDs the fake Bot
+	// API assigned to those sends.
+	//
+	// The steps share this state and one harness and build on each other, so
+	// a failed step ends the test instead of cascading into misleading
+	// failures below it.
+	var firstReplyID, queuedReplyID int
 
-	t.Run("serving: a fresh mention is recorded and answered", func(t *testing.T) {
+	if !t.Run("serving: a fresh mention is recorded and answered", func(t *testing.T) {
 		h.telegram.feed(outageMention(1, 10, time.Now()))
 
 		waitForCondition(t, outageWait, "the reply is recorded", func() bool {
@@ -497,9 +503,11 @@ func TestOutageEndToEnd(t *testing.T) {
 		if position(stored, 10, false) > position(stored, firstReplyID, true) {
 			t.Fatalf("the mention is stored after its reply: %+v", stored)
 		}
-	})
+	}) {
+		return
+	}
 
-	t.Run("the daemon stalls under a turn", func(t *testing.T) {
+	if !t.Run("the daemon stalls under a turn", func(t *testing.T) {
 		release := make(chan struct{})
 		h.setModelGate(release)
 		builds := h.llm.buildCount()
@@ -523,15 +531,23 @@ func TestOutageEndToEnd(t *testing.T) {
 		if got := h.telegram.repliesTo(20); got != 1 {
 			t.Fatalf("replies to the mention = %d, want 1", got)
 		}
+		// The last ID the fake assigned is this reply's only if nothing else
+		// was sent in between; the firstReplyID+1 check below guards that.
+		queuedReplyID = int(h.telegram.sends.nextMessageID.Load())
+		if queuedReplyID != firstReplyID+1 {
+			t.Fatalf("queued reply ID = %d, want %d (the send after the first reply)", queuedReplyID, firstReplyID+1)
+		}
 		if ids := botMessageIDs(h.daemon.stored(t)); !slices.Equal(ids, []int{firstReplyID}) {
 			t.Fatalf("bot messages in the daemon = %v, want only the first reply", ids)
 		}
 		if got := h.box.Status().State; got != state.Unavailable {
 			t.Fatalf("outbox status = %v, want unavailable", got)
 		}
-	})
+	}) {
+		return
+	}
 
-	t.Run("a static reminder during the outage is queued", func(t *testing.T) {
+	if !t.Run("a static reminder during the outage is queued", func(t *testing.T) {
 		h.bot.RecordBotMessage(context.Background(), outageScope, state.Message{Text: "static reminder", MessageID: outageReminderID})
 
 		if stats := h.box.QueueStats(); stats.Depth != 2 || stats.Queued != 2 {
@@ -540,9 +556,11 @@ func TestOutageEndToEnd(t *testing.T) {
 		if position(h.daemon.stored(t), outageReminderID, true) >= 0 {
 			t.Fatal("the reminder reached the stalled daemon")
 		}
-	})
+	}) {
+		return
+	}
 
-	t.Run("updates during the outage are not consumed", func(t *testing.T) {
+	if !t.Run("updates during the outage are not consumed", func(t *testing.T) {
 		// One call: fed one at a time, a waiting getUpdates could answer with
 		// update 3 alone, and telego, blocked handing it to the paused gate,
 		// would never fetch update 4.
@@ -557,12 +575,18 @@ func TestOutageEndToEnd(t *testing.T) {
 		})
 		requireQuiet(t, "the gate took an update while paused", func() bool {
 			// A delivered update would have been appended through the outbox.
+			// telego confirms an update with the next getUpdates offset once
+			// it has handed the update over, and the gate holds update 3
+			// (the first of the backlog) back, so nothing past update 2 may
+			// be confirmed.
 			return h.box.QueueStats().Queued == 2 && h.bot.GateStats().CatchUpUpdates == 0 &&
 				h.telegram.confirmedThrough() < 3
 		})
-	})
+	}) {
+		return
+	}
 
-	t.Run("the daemon serves again", func(t *testing.T) {
+	if !t.Run("the daemon serves again", func(t *testing.T) {
 		h.daemon.set(daemonServing)
 
 		waitForCondition(t, outageWait, "the backlog is answered", func() bool {
@@ -584,14 +608,6 @@ func TestOutageEndToEnd(t *testing.T) {
 		}
 
 		stored := h.daemon.stored(t)
-		var queuedReplyID int
-		for _, id := range botMessageIDs(stored) {
-			if id != firstReplyID && id != outageReminderID {
-				queuedReplyID = id
-
-				break
-			}
-		}
 		order := []int{
 			position(stored, 20, false),
 			position(stored, queuedReplyID, true),
@@ -609,12 +625,17 @@ func TestOutageEndToEnd(t *testing.T) {
 		if stats.Closures != 1 || !stats.ClosedSince.IsZero() || stats.CatchUpUpdates < 2 {
 			t.Fatalf("gate stats = %+v, want one closure, open, the backlog caught up one at a time", stats)
 		}
-	})
+	}) {
+		return
+	}
 
 	t.Run("shutdown while paused", func(t *testing.T) {
 		h.daemon.set(daemonRefusing)
 		h.waitPaused(t, 2)
 
+		// Run returns only when telego's update channel, the gate's output,
+		// has closed: a gate paused on the unavailable store must still end
+		// at the cancellation, closing its output, or shutdown would hang.
 		h.cancel()
 		select {
 		case <-h.runDone:

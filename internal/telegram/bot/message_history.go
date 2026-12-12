@@ -130,6 +130,25 @@ func (b *Bot) recordBotMessage(ctx context.Context, scope state.ConversationScop
 	}
 }
 
+// historyCommitReplayTimeout bounds the reaction replay OnHistoryCommitted
+// runs on the outbox flush worker, which must not stall.
+const historyCommitReplayTimeout = 5 * time.Second
+
+// OnHistoryCommitted is the write outbox's commit callback (outbox.CommitFunc):
+// once a queued bot message with a real Telegram ID is stored, the reactions
+// held for it are applied, under one bounded deadline for the whole replay. It
+// runs on the outbox flush worker. Other messages are ignored.
+func (b *Bot) OnHistoryCommitted(ctx context.Context, scope state.ConversationScope, msg state.Message) {
+	if !msg.IsMe || msg.MessageID <= 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, historyCommitReplayTimeout)
+	defer cancel()
+
+	b.replayPendingReactions(ctx, scope.ChatID, msg.MessageID)
+}
+
 // Telegram's stand-in users for messages that no single user can be credited
 // with.
 const (

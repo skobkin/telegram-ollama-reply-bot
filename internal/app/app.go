@@ -595,7 +595,10 @@ func Run(ctx context.Context) (runErr error) {
 		return err
 	}
 	shutdown.alerter = alerter
-	alerts := historyAlerts{alerter: alerter, logger: logger, capture: captureSentryMessage}
+	alerts := &historyAlerts{alerter: alerter, logger: logger, capture: captureSentryMessage}
+	// The monitor and the outbox outlive ctx, to the final flush; from the
+	// shutdown signal on, the daemon going away raises nothing.
+	context.AfterFunc(ctx, alerts.beginShutdown)
 	if cfg.State.Backend == config.StateBackendRemote {
 		if err := registerHistoryAlerts(alerter); err != nil {
 			logger.Error("history alerts registration failed", "error", err)
@@ -750,6 +753,16 @@ func Run(ctx context.Context) (runErr error) {
 	if backend.outbox != nil {
 		backend.outbox.SetOnCommitted(botService.OnHistoryCommitted)
 	}
+	// One live status provider serves /stats and the admin Statistics screen
+	// for both backends: each render computes the history and alerts block
+	// afresh; it is never persisted or exported.
+	liveStatus := newLiveStatus(liveStatusSources{
+		backend:    backend,
+		gate:       botService.GateStats,
+		oldSkipped: botService.OldMessagesSkipped,
+		alerts:     alerter.Snapshot,
+	})
+	botService.SetLiveStatus(liveStatus)
 
 	// Interactive admin UI: controller (sessions, screens) plus the Telegram
 	// adapter that renders it. Ephemeral by design — sessions and pendings
@@ -798,6 +811,7 @@ func Run(ctx context.Context) (runErr error) {
 		controllerOpts = append(controllerOpts, core.WithImageGenerationDiscovery(imageGenDiscovery))
 	}
 	controllerOpts = append(controllerOpts, core.WithPrivacyModeCheck(botService.PrivacyModeBlocksParticipation))
+	controllerOpts = append(controllerOpts, core.WithLiveStatus(liveStatus))
 	controllerOpts = append(controllerOpts, core.WithStickerAdmin(stickerService))
 	controllerOpts = append(controllerOpts, core.WithStatsReport(pngreport.Render), core.WithToolStatsReport(pngreport.RenderTools), core.WithStatsPersistence(statsPersister))
 	recognizers.markUnavailable(&adminDeployment)
@@ -906,6 +920,10 @@ func Run(ctx context.Context) (runErr error) {
 	}
 
 	runErr = botService.Run()
+	// Run may return without a signal (an error), and the AfterFunc above
+	// runs on its own goroutine: set the flag here too before the rest of
+	// the shutdown.
+	alerts.beginShutdown()
 	stopHTTP()
 	// Proactive participation drains first: its tasks run full generation
 	// turns that register preview runs, publish events, and record history,

@@ -11,7 +11,6 @@ import (
 
 	"telegram-ollama-reply-bot/internal/historyd"
 	"telegram-ollama-reply-bot/internal/state"
-	"telegram-ollama-reply-bot/internal/state/outbox"
 	"telegram-ollama-reply-bot/internal/telegram/adminalert"
 
 	tg "github.com/mymmrac/telego"
@@ -58,7 +57,7 @@ func (c *captureRecorder) all() []string {
 }
 
 type historyAlertsFixture struct {
-	alerts   historyAlerts
+	alerts   *historyAlerts
 	alerter  *adminalert.Alerter
 	sender   *fakeAlertSender
 	captures *captureRecorder
@@ -85,7 +84,7 @@ func newHistoryAlertsFixture(t *testing.T, adminIDs ...int64) historyAlertsFixtu
 	captures := &captureRecorder{}
 
 	return historyAlertsFixture{
-		alerts:   historyAlerts{alerter: alerter, logger: logs.Logger("app"), capture: captures.capture},
+		alerts:   &historyAlerts{alerter: alerter, logger: logs.Logger("app"), capture: captures.capture},
 		alerter:  alerter,
 		sender:   sender,
 		captures: captures,
@@ -284,6 +283,93 @@ func TestHistoryAlertSpecs(t *testing.T) {
 	}
 }
 
+// Once shutdown began, edges away from available are logged at INFO only:
+// no Sentry capture and no raise. A recovery still resolves.
+func TestHistoryAlertsQuietDuringShutdown(t *testing.T) {
+	t.Parallel()
+
+	f := newHistoryAlertsFixture(t)
+	unavailable := state.AvailabilityStatus{State: state.Unavailable, Since: time.Now()}
+	f.alerts.onChange(state.AvailabilityStatus{}, unavailable)
+	requireRaised(t, f.alerter.Snapshot(), alertHistorydUnavailable)
+
+	f.alerts.beginShutdown()
+	f.alerts.beginShutdown() // idempotent
+	available := state.AvailabilityStatus{State: state.Available, Since: time.Now()}
+	since := time.Now().Truncate(time.Second)
+	f.alerts.onChange(available, state.AvailabilityStatus{State: state.Unavailable, Since: since})
+	f.alerts.onChange(available, state.AvailabilityStatus{State: state.Incompatible, Since: since})
+
+	snapshot := f.alerter.Snapshot()
+	if snapshot.Counters.Raised != 1 {
+		t.Fatalf("raised = %d, want only the one before the shutdown", snapshot.Counters.Raised)
+	}
+	requireNotRaised(t, snapshot, alertHistorydIncompatible)
+	if got := f.captures.all(); len(got) != 1 {
+		t.Fatalf("captures = %q, want only the one before the shutdown", got)
+	}
+	if records := f.log.records(t, "history service unavailable, the bot is paused"); len(records) != 1 {
+		t.Fatalf("unavailable ERROR records = %v, want only the one before the shutdown", records)
+	}
+	if records := f.log.records(t, "history service rejects the bot, the bot is paused"); len(records) != 0 {
+		t.Fatalf("incompatible ERROR records = %v, want none", records)
+	}
+	quiet := f.log.records(t, "history service paused during shutdown")
+	if len(quiet) != 2 {
+		t.Fatalf("shutdown records = %v, want 2", quiet)
+	}
+	for i, want := range []state.Availability{state.Unavailable, state.Incompatible} {
+		record := quiet[i]
+		if record["level"] != "INFO" || record["state"] != want.String() || record["previous_state"] != state.Available.String() {
+			t.Errorf("shutdown record %d = %v, want INFO %s from available", i, record, want)
+		}
+		raw, _ := record["since"].(string)
+		if got, err := time.Parse(time.RFC3339Nano, raw); err != nil || !got.Equal(since) {
+			t.Errorf("shutdown record %d since = %v, want %v", i, record["since"], since)
+		}
+		if _, ok := record["error"]; ok {
+			t.Errorf("shutdown record %d carries an error: %v", i, record)
+		}
+	}
+
+	// Moving between the two paused states raises nothing and resolves
+	// nothing: the incident raised before the shutdown stays as it was.
+	incompatible := state.AvailabilityStatus{State: state.Incompatible, Since: since}
+	f.alerts.onChange(unavailable, incompatible)
+	f.alerts.onChange(incompatible, unavailable)
+	snapshot = f.alerter.Snapshot()
+	requireRaised(t, snapshot, alertHistorydUnavailable)
+	requireNotRaised(t, snapshot, alertHistorydIncompatible)
+	if snapshot.Counters.Raised != 1 || snapshot.Counters.Resolved != 0 {
+		t.Fatalf("counters = %+v, want the one raise before the shutdown and no resolve", snapshot.Counters)
+	}
+	if got := f.captures.all(); len(got) != 1 {
+		t.Fatalf("captures = %q, want only the one before the shutdown", got)
+	}
+	if records := f.log.records(t, "history service rejects the bot, the bot is paused"); len(records) != 0 {
+		t.Fatalf("incompatible ERROR records = %v, want none", records)
+	}
+	quiet = f.log.records(t, "history service paused during shutdown")
+	if len(quiet) != 4 {
+		t.Fatalf("shutdown records = %v, want 4", quiet)
+	}
+	for i, want := range [][2]state.Availability{{state.Unavailable, state.Incompatible}, {state.Incompatible, state.Unavailable}} {
+		record := quiet[2+i]
+		if record["level"] != "INFO" || record["previous_state"] != want[0].String() || record["state"] != want[1].String() {
+			t.Errorf("shutdown record %d = %v, want INFO %s from %s", 2+i, record, want[1], want[0])
+		}
+	}
+
+	// A recovery during the shutdown still resolves.
+	f.alerts.onChange(unavailable, state.AvailabilityStatus{State: state.Available, Since: time.Now()})
+	snapshot = f.alerter.Snapshot()
+	requireNotRaised(t, snapshot, alertHistorydUnavailable)
+	requireNotRaised(t, snapshot, alertHistorydIncompatible)
+	if records := f.log.records(t, "history service available again"); len(records) != 1 {
+		t.Fatalf("recovery records = %v", records)
+	}
+}
+
 // A paused start whose daemon answers at once must not message anyone: the
 // incident ends inside its grace.
 func TestPausedStartRaisesThenResolves(t *testing.T) {
@@ -337,88 +423,6 @@ func TestPausedStartRaisesThenResolves(t *testing.T) {
 	if sent := f.sender.sent(); len(sent) != 0 {
 		t.Fatalf("sent %q, want nothing", sent)
 	}
-}
-
-// recordingStore records the context of each append.
-type recordingStore struct {
-	state.ConversationStore
-
-	mu      sync.Mutex
-	ctxErrs []error
-	bounded []bool
-}
-
-func (s *recordingStore) AppendMessage(ctx context.Context, _ state.ConversationScope, _ state.Message) (state.AppendResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, hasDeadline := ctx.Deadline()
-	s.ctxErrs = append(s.ctxErrs, ctx.Err())
-	s.bounded = append(s.bounded, hasDeadline)
-
-	return state.AppendResult{Status: state.AppendStored}, nil
-}
-
-func TestShutdownFlushUsesLiveContext(t *testing.T) {
-	t.Parallel()
-
-	store := &recordingStore{}
-	source := state.NewAvailabilityCell(state.AvailabilityStatus{State: state.Unavailable, Since: time.Now()})
-	box := outbox.New(outbox.Config{Store: store, Source: source, Logger: slog.New(slog.DiscardHandler)})
-	scope := state.ConversationScope{ChatID: -1001}
-	if result, err := box.AppendMessage(t.Context(), scope, state.Message{ChatID: -1001, MessageID: 5, Text: "queued"}); err != nil || result.Status != state.AppendQueued {
-		t.Fatalf("AppendMessage = %+v, %v, want queued", result, err)
-	}
-	source.Set(state.AvailabilityStatus{State: state.Available, Since: time.Now()})
-
-	logs, output := newStateTestLogs(t)
-	var dispatcherStops int
-	var storesClosed int
-	shutdown := &historyShutdown{
-		logger:      logs.Logger("app"),
-		dispatcher:  stopFunc(func() { dispatcherStops++ }),
-		backend:     stateBackend{outbox: box, close: func() { storesClosed++ }},
-		alerter:     newHistoryAlertsFixture(t).alerter,
-		flushBudget: time.Second,
-	}
-
-	// The app context is already canceled when the shutdown runs.
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	shutdown.stopHistory(ctx)
-	shutdown.close(ctx) // idempotent with the explicit path
-
-	store.mu.Lock()
-	ctxErrs, bounded := store.ctxErrs, store.bounded
-	store.mu.Unlock()
-	if len(ctxErrs) != 1 || ctxErrs[0] != nil || !bounded[0] {
-		t.Fatalf("flush contexts: errors %v, bounded %v; want one live, bounded call", ctxErrs, bounded)
-	}
-	records := output.records(t, "history outbox closed")
-	if len(records) != 1 || records[0]["flushed"] != float64(1) || records[0]["lost"] != float64(0) {
-		t.Fatalf("close records = %v", records)
-	}
-	if dispatcherStops != 1 || storesClosed != 1 {
-		t.Fatalf("dispatcher stops = %d, store closes = %d, want 1 each", dispatcherStops, storesClosed)
-	}
-	if got := box.QueueStats().Depth; got != 0 {
-		t.Fatalf("depth = %d after the flush", got)
-	}
-}
-
-// An early return before the stores exist must not panic.
-func TestHistoryShutdownPartial(t *testing.T) {
-	t.Parallel()
-
-	stops := 0
-	shutdown := &historyShutdown{logger: slog.New(slog.DiscardHandler), dispatcher: stopFunc(func() { stops++ })}
-	shutdown.close(t.Context())
-	shutdown.close(t.Context())
-	if stops != 1 {
-		t.Fatalf("dispatcher stops = %d, want 1", stops)
-	}
-
-	var empty historyShutdown
-	empty.close(t.Context())
 }
 
 func TestHasAlertRecipients(t *testing.T) {

@@ -128,7 +128,9 @@ func (o *Outbox) run(ctx context.Context) {
 		}
 		if src.State == state.Available && !waiting {
 			rep := o.flush(ctx)
-			if rep.flushed > 0 {
+			if rep.flushed > 0 || rep.lost > 0 {
+				// A new head entry, stored or dropped, starts from the
+				// first pause.
 				pause = flushRetryPause
 			}
 			switch rep.result {
@@ -232,20 +234,22 @@ func (o *Outbox) failed(ctx context.Context, e entry, err error, rep *flushRepor
 		o.requeue(e)
 
 		return flushCanceled, true
-	case ctxErr:
-		// Not the flusher's own context: retried like an unavailable store,
-		// never dropped.
-		o.requeue(e)
-
-		return flushRetry, true
-	case errors.Is(err, state.ErrUnavailable) || errors.Is(err, state.ErrEpochChanged):
-		// An epoch change (the daemon restarted twice inside one call) is
-		// retried like an unavailable store: the next call carries the new
+	case ctxErr || errors.Is(err, state.ErrUnavailable) || errors.Is(err, state.ErrEpochChanged):
+		// A context error that is not the flusher's own (the store's call
+		// bound ran out) is a failed flush like an unavailable store: it
+		// counts toward maxFlushAttempts, and the call may have reached the
+		// daemon. An epoch change (the daemon restarted twice inside one call)
+		// is retried like an unavailable store: the next call carries the new
 		// epoch.
 		if e.msg.MessageID == 0 && !o.notApplied(err) {
+			// At most once: without an ID the daemon cannot dedupe a second
+			// copy.
 			o.lose(e, rep)
-			o.logger.Warn("history outbox dropped an entry without a message ID: the daemon may have stored it",
-				"chat_id", e.scope.ChatID, "topic_id", e.scope.TopicID, "error", err)
+			msg := "history outbox dropped an entry without a message ID: the daemon may have stored it"
+			if errors.Is(err, state.ErrEpochChanged) {
+				msg = "history outbox dropped an entry without a message ID: the daemon restarted and rejected it"
+			}
+			o.logger.Warn(msg, "chat_id", e.scope.ChatID, "topic_id", e.scope.TopicID, "error", err)
 
 			return 0, false
 		}

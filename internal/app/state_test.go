@@ -39,6 +39,7 @@ type stateTestDaemon struct {
 	unavailable atomic.Int64 // requests still to be answered with 503
 	handler     atomic.Pointer[http.Handler]
 	stores      *memory.Stores // the running daemon's stores
+	epoch       string         // the running daemon's epoch
 }
 
 func newStateTestDaemon(t *testing.T) *stateTestDaemon {
@@ -63,6 +64,7 @@ func (d *stateTestDaemon) restart(t *testing.T) {
 		BuildVersion: "daemon-test-build",
 		Logger:       logger,
 	})
+	d.epoch = service.Epoch()
 	server, err := historyd.NewServer(service, historyd.ServerConfig{Token: stateTestToken, Logger: logger})
 	if err != nil {
 		t.Fatalf("create historyd server: %v", err)

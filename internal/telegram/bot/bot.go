@@ -146,6 +146,9 @@ type Bot struct {
 	// futureDateWarnedAt is when the clock-skew warning was last logged
 	// (Unix nanoseconds; 0 for never).
 	futureDateWarnedAt atomic.Int64
+	// liveStatus computes the /stats live block per request; nil keeps
+	// /stats to the general counters (SetLiveStatus).
+	liveStatus func(context.Context) statistics.LiveStatus
 }
 
 func NewBot(
@@ -207,6 +210,13 @@ func NewBot(
 // inert until then).
 func (b *Bot) SetAdminUI(ui AdminUI) {
 	b.adminUI = ui
+}
+
+// SetLiveStatus wires the provider of the /stats live history and alerts
+// block (app wiring, before Run). It is called once per /stats request with
+// the handler's context; nil keeps /stats to the general counters.
+func (b *Bot) SetLiveStatus(fn func(context.Context) statistics.LiveStatus) {
+	b.liveStatus = fn
 }
 
 // SetIdentity records the bot's own Telegram identity. App wiring passes the one

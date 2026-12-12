@@ -126,6 +126,10 @@ func (g *updateGate) deliver(ctx context.Context, update t.Update, c *catchUp) b
 	if !c.active {
 		return g.send(ctx, update)
 	}
+	// updateDate has whole-second precision while reopenedAt does not, and
+	// Unix truncates the threshold: an update up to 1 s short of the margin
+	// can count as fresh. Harmless: the margin is only a guard against clock
+	// skew.
 	if updateDate(update) >= c.reopenedAt.Add(catchUpClockMargin).Unix() {
 		g.logger.Info("update catch-up finished", "serialized_updates", c.serialized)
 		*c = catchUp{}

@@ -209,7 +209,7 @@ func TestFutureDateWarnsOnce(t *testing.T) {
 }
 
 // Old administrative messages that end before the history are dropped: no
-// handler runs and nothing is recorded.
+// handler runs, nothing is recorded, and the drop is logged at INFO.
 func TestOldAdminCommandDropped(t *testing.T) {
 	t.Parallel()
 
@@ -224,9 +224,16 @@ func TestOldAdminCommandDropped(t *testing.T) {
 	} {
 		c := newAdminChainBot(t, config.BotConfig{AdminIDs: []int64{fusedAdmin}}, &dmCatalogSpy{})
 		what := update.Message.Text
+		logs := &gateLogRecorder{}
+		c.bot.logger = slog.New(logs)
 
 		c.deliver(t, dated(update, oldAge))
 
+		// The unknown command (/foo) in particular must end here, not at the
+		// unknown-command guard after the history.
+		if got := len(logs.matching(slog.LevelInfo, "dropping old message")); got != 1 {
+			t.Fatalf("%q: \"dropping old message\" INFO records = %d, want 1", what, got)
+		}
 		if got := c.history.appended.Load(); got != 0 {
 			t.Fatalf("%q: old message recorded %d times", what, got)
 		}
@@ -235,6 +242,29 @@ func TestOldAdminCommandDropped(t *testing.T) {
 		}
 		if got := c.stats.GeneralSnapshot().ChatHistoryResets; got != 0 {
 			t.Fatalf("%q: reset ran", what)
+		}
+	}
+}
+
+// The old commands that are recorded are the user commands handled after the
+// history; stats and reset are handled before it.
+func TestRecordedOldCommands(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]bool{
+		"start":     true,
+		"help":      true,
+		"summarize": true,
+		"s":         true,
+		"stats":     false,
+		"reset":     false,
+		"Summarize": true,
+		"STATS":     false,
+		"foo":       false,
+		"admin":     false,
+	} {
+		if got := isRecordedCommand(name); got != want {
+			t.Errorf("isRecordedCommand(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

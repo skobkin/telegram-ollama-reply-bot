@@ -581,8 +581,11 @@ never message content, prompts, user identities, or error strings.
   confirmed prompt that states the GLOBAL blast radius (a filtered view still resets the whole dataset). A reset is
   saved immediately; the admin is told whether it was saved. `/reset` is unaffected: it only resets the current
   chat's conversation history.
-- **`/stats`** — unchanged: general usage counters only. Interaction data lives in the admin panel, scoped to the
-  admin DM.
+- **`/stats`** — the general usage counters, then a live `history` block (backend, availability, store totals and,
+  with the history daemon, daemon, update gate and outbox counters) and an `alerts` block (open admin alerts and alert
+  counters). The live blocks are computed per request and never persisted or exported; see
+  [the integration spec](docs/specs/history_service_integration.md#8-stats). Interaction data lives in the admin panel,
+  scoped to the admin DM.
 
 ### Tool usage statistics
 
@@ -667,7 +670,8 @@ dismisses a pending input and reopens the panel. Sessions are ephemeral and expi
 - **Access** — the explicit policy (`allowlist`, the default, or `allow_all`), allowlisted chats with removal
   (confirmed), and Add chat: a native chat picker (the bot does not need to be a member) or a numeric chat ID;
   unreachable chats are added as "unverified".
-- **Statistics** — the general usage stats from `/stats` plus the interaction statistics view (see
+- **Statistics** — the `/stats` JSON (general usage stats plus the live `history` and `alerts` blocks, computed on
+  each render and never persisted) plus the interaction statistics view (see
   [Interaction statistics](#interaction-statistics)): scope picker, profile and decision-model filters, the JSON+PNG
   export, and the confirmed global resets; the **Tool statistics** screen (see
   [Tool usage statistics](#tool-usage-statistics)).

@@ -52,6 +52,12 @@ func (b *Bot) notAUserCommand() th.Predicate {
 // isUserCommand reports whether a command name (without slash) belongs to
 // the supported user-facing command set. Every other command is treated as
 // unknown and dropped before the conversation pipeline.
+//
+// isRecordedCommand (message_age.go) derives from this set: every user command
+// except stats and reset is taken to be handled after chatHistory, so an old
+// one is recorded rather than dropped. A command added here and handled before
+// chatHistory must be excluded there too; TestRecordedOldCommands will not
+// notice on its own.
 func isUserCommand(name string) bool {
 	switch strings.ToLower(name) {
 	case "start", "help", "summarize", "s", "stats", "reset":

@@ -586,6 +586,81 @@ func TestUpdateGateCatchUpStepTimeout(t *testing.T) {
 	})
 }
 
+// assertGateEndsAfterCancel checks the shutdown of a gate whose context was
+// just cancelled while it was busy with an update: it stops delivering at once
+// but, like today, drains the input, so run returns and the output closes only
+// when the upstream closes. An update arriving after the cancel is consumed and
+// never delivered. No timer can fire here: the bubble clock does not advance
+// while the test only waits for the gate to block.
+func assertGateEndsAfterCancel(t *testing.T, h *gateHarness) {
+	t.Helper()
+
+	h.cancel()
+	synctest.Wait()
+	select {
+	case <-h.done:
+		t.Fatal("run returned while the upstream is still open")
+	default:
+	}
+
+	h.in <- messageUpdate(99, 0)
+	synctest.Wait()
+	if len(h.in) != 0 {
+		t.Fatal("the gate did not drain an update sent after the cancel")
+	}
+	// The output is unbuffered: a receive succeeds only if the gate is still
+	// sending, which after the cancel would be a delivery.
+	mustNotReceive(t, h.gate.updates())
+
+	close(h.in)
+	synctest.Wait()
+	select {
+	case <-h.done:
+	default:
+		t.Fatal("run did not return after the upstream closed")
+	}
+	if !outputClosed(h.gate.updates()) {
+		t.Fatal("output still open after the upstream closed")
+	}
+}
+
+// Cancelling while the gate waits for a released update to be recorded does
+// not wait for the signal or the step timeout.
+func TestUpdateGateCancelDuringCatchUpWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := startGateHarness(t, state.Unavailable, make(chan tg.Update, 2))
+
+		h.in <- messageUpdate(1, 0)
+		h.in <- messageUpdate(2, 0)
+		h.set(state.Available)
+
+		u := mustReceive(t, h.gate.updates())
+		if u.UpdateID != 1 || !hasReleaseSignal(u) {
+			t.Fatalf("delivery = update %d (signal %v), want 1 with a signal", u.UpdateID, hasReleaseSignal(u))
+		}
+		// The gate now waits for update 1 to be recorded.
+		mustNotReceive(t, h.gate.updates())
+
+		assertGateEndsAfterCancel(t, h)
+	})
+}
+
+// Cancelling while the gate holds an update nobody takes does not leave the
+// send blocked.
+func TestUpdateGateCancelWhileSendBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := startGateHarness(t, state.Available, make(chan tg.Update, 1))
+
+		h.in <- messageUpdate(1, 0)
+		synctest.Wait()
+		if len(h.in) != 0 {
+			t.Fatal("the gate did not take the update")
+		}
+
+		assertGateEndsAfterCancel(t, h)
+	})
+}
+
 func TestUpdateGateFreshUpdateEndsCatchUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startGateHarness(t, state.Unavailable, make(chan tg.Update, 3))
@@ -709,7 +784,22 @@ func TestReleaseUpdateReleasesOnReturn(t *testing.T) {
 	if err := bh.BaseGroup().HandleUpdate(context.Background(), nil, messageUpdate(2, 0)); err != nil {
 		t.Fatalf("HandleUpdate: %v", err)
 	}
+}
+
+type unrelatedKey struct{}
+
+// markUpdateRecorded on a context without a signal is a no-op: it does not
+// panic and leaves the gate's counters alone.
+func TestMarkUpdateRecordedWithoutSignal(t *testing.T) {
+	gate := newUpdateGate(make(chan tg.Update), state.AlwaysAvailable(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	before := gate.stats()
+
 	markUpdateRecorded(context.Background())
+	markUpdateRecorded(context.WithValue(context.Background(), unrelatedKey{}, "unrelated"))
+
+	if got := gate.stats(); got != before {
+		t.Fatalf("stats = %+v after markUpdateRecorded, want %+v", got, before)
+	}
 }
 
 // appendProbeStore notes whether the update's signal was still held when the

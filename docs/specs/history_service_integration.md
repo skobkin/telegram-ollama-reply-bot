@@ -64,7 +64,10 @@ It offers the state, a change notification and `WaitAvailable(ctx)`. The memory 
 available.
 
 `incompatible` (rejection while running) is never retried as a normal call. Recovery needs a
-successful `Hello`, attempted periodically.
+successful `Hello`, attempted periodically. While `incompatible`, only `Hello` is probed, so a daemon
+that then goes away is not noticed: the state, and with it the `historyd.incompatible` alert ("rejects
+the bot"), stays until a `Hello` succeeds, and only then does an outage show as `unavailable`. An
+`incompatible` state therefore hides a later outage.
 
 ## 5. Update gate
 
@@ -106,7 +109,16 @@ recording path uses it. It is never read, so it is not a second store.
   again, but it is usually lost when its 15-second hold runs out; it is not retried.
 - Reaction updates are not queued. One handled as the daemon goes away is held for its message for
   15 seconds and then lost.
-- It is flushed once at shutdown, within 3 seconds. Remaining entries are lost and counted.
+- The monitor and the outbox worker keep running through the shutdown drain: they end only when the
+  outbox is closed and the monitor stopped after the drain, not at the shutdown signal. The worker
+  may therefore store queued entries while the drain runs, and the outbox is then flushed once more
+  at close, within 3 seconds, taking what is left. Remaining entries are lost and counted.
+- After the shutdown signal, a pause (an edge away from `available`) is quieted, as the daemon may
+  be stopping together with the bot: the app logs it at INFO instead of ERROR, with no Sentry
+  message and no alert raise; the monitor's own WARN stays. A recovery still resolves an open alert.
+  A daemon restart seen during the drain is still reported (WARN, Sentry message `historyd
+  restarted`, `epoch_changed` alert), on purpose: once the bot restarts, nothing else would report
+  that the history was reset.
 
 It serves static reminders, which are delivered on time; bot messages sent as the daemon went away;
 and incoming messages already being handled, which are recorded but not answered. Remembered search
@@ -145,10 +157,41 @@ normal failure path.
 
 ## 8. `/stats`
 
-A `history` block, computed live and never persisted: backend, availability, store aggregates,
-daemon uptime, epoch and epoch changes, gate time and count, outbox depth, drops, flushes and
-losses, and skipped old messages. An `alerts` block comes from the alert component. The admin UI
-statistics screen shows the same.
+`/stats` and the admin UI Statistics screen show the general counters, then two live blocks from
+one provider wired for both backends. The blocks are computed on each request and never persisted:
+they are not saved by the statistics persister and not part of the JSON export or the PNG reports.
+They carry counters, states and error kinds only: no chat IDs, keys, text, URLs, addresses, tokens
+or error text.
+
+- `history`: `backend` (`memory` or `remote`), `availability` (`state`, `since`),
+  `conversations` (`streams`, `messages`, `approx_bytes`, `stream_evictions`, `trimmed_messages`,
+  `summary_commits`, `summary_rejections`) or `conversations_error`, `image_cache` (`entries`,
+  `approx_bytes`, `hits`, `misses`, `evictions`) or `image_cache_error`, and
+  `old_messages_skipped`. The remote backend adds `daemon` (`build_version`, `epoch` as its first
+  8 characters, `uptime`, `error`, `epoch_changes`, `observed_failures`), `gate` (`closures`,
+  `closed_total`, `closed_since`, `catch_up_updates`) and `outbox` (`depth`, `bytes`, `queued`,
+  `flushed`, `dropped`, `lost`).
+- `alerts`: `open` (each with `key`, `since`, `notified`, `resolving`; `[]` when none), `raised`,
+  `resolved`, `events`, `sent`, `send_failures`, `undelivered`. Shown for both backends; with the
+  memory backend `open` stays empty, as only the remote one registers alert keys.
+
+Durations are Go duration strings rounded to the second; times are RFC 3339 in UTC and omitted when
+unknown. A section that could not be read shows an error kind instead of its totals, from a fixed
+set: `unavailable`, `incompatible`, `epoch_changed`, `timeout` (the 2 s display bound was reached),
+`error`. The store and daemon calls run concurrently under that one 2 s deadline. While the monitor
+says the daemon is not `available`, no call is made: `conversations_error`, `image_cache_error`
+and the daemon `error` take that state's kind, and the rest comes from local counters.
+
+With the daemon available, each block sends a real `Hello`. It may notice a daemon restart, which
+is then counted in `epoch_changes` and raises the usual restart alert; this is intended.
+
+`/stats` is a Telegram update, so during a pause it waits behind the update gate (§5). The block is
+then seen only through a Statistics screen re-created by the admin UI (for example after an alert
+message buries the menu).
+
+The Statistics screen keeps its 3800-character budget: the interaction section is shown whole as
+long as it fits the budget itself, and the JSON gets what is left, cut at a line boundary and ending
+with `…`. A cut removes the end of the JSON first, which is the `alerts` block.
 
 ## 9. Known limitation
 

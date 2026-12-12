@@ -1,9 +1,8 @@
 package app
 
 import (
-	"context"
 	"log/slog"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/state"
@@ -87,11 +86,28 @@ type historyAlerts struct {
 	logger  *slog.Logger
 	// capture sends a constant message to Sentry.
 	capture func(string)
+	// shuttingDown is set by beginShutdown.
+	shuttingDown atomic.Bool
+}
+
+// beginShutdown quiets the pauses: from now on the daemon going away is
+// expected (it may stop together with the bot), so onChange only logs it at
+// INFO. It is idempotent and safe from any goroutine.
+func (h *historyAlerts) beginShutdown() {
+	h.shuttingDown.Store(true)
 }
 
 // onChange is the monitor's OnChange. A pause raises its own incident before
 // it resolves the other one, so an open incident never disappears in between.
-func (h historyAlerts) onChange(prev, next state.AvailabilityStatus) {
+// Once shutdown began, a pause is logged at INFO and nothing else; a recovery
+// still resolves.
+func (h *historyAlerts) onChange(prev, next state.AvailabilityStatus) {
+	if next.State != state.Available && h.shuttingDown.Load() {
+		h.logger.Info("history service paused during shutdown",
+			"state", next.State.String(), "previous_state", prev.State.String(), "since", next.Since)
+
+		return
+	}
 	switch next.State {
 	case state.Unavailable:
 		h.logger.Error("history service unavailable, the bot is paused",
@@ -115,71 +131,6 @@ func (h historyAlerts) onChange(prev, next state.AvailabilityStatus) {
 
 // onEpochChange is the client's restart hook; the client logs the restart
 // and the backend reports it to Sentry.
-func (h historyAlerts) onEpochChange() {
+func (h *historyAlerts) onEpochChange() {
 	h.alerter.Notify(alertHistorydEpochChanged)
-}
-
-// historyFlushBudget bounds the outbox's final flush.
-const historyFlushBudget = 3 * time.Second
-
-// stopFunc adapts a function to the dispatcher's Stop.
-type stopFunc func()
-
-func (f stopFunc) Stop() { f() }
-
-// historyShutdown stops what Run creates around the history backend, in
-// order: the outbox's final flush, the monitor, the alerter, then the event
-// dispatcher and the stores. Run fills it in as it creates them and defers
-// close, so an early return stops whatever exists; nil members are skipped.
-type historyShutdown struct {
-	logger     *slog.Logger
-	dispatcher interface{ Stop() }
-	alerter    *adminalert.Alerter
-	backend    stateBackend
-	// flushBudget bounds the final flush; zero means historyFlushBudget.
-	flushBudget time.Duration
-
-	stopOnce, closeOnce sync.Once
-}
-
-// stopHistory flushes the outbox, stops the monitor and closes the alerter,
-// once. ctx is the app context, usually canceled by now: the flush runs on a
-// live copy bounded by the flush budget.
-func (s *historyShutdown) stopHistory(ctx context.Context) {
-	s.stopOnce.Do(func() {
-		if box := s.backend.outbox; box != nil {
-			budget := s.flushBudget
-			if budget <= 0 {
-				budget = historyFlushBudget
-			}
-			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
-			flushed, lost := box.Close(flushCtx)
-			cancel()
-			level := slog.LevelInfo
-			if lost > 0 {
-				level = slog.LevelWarn
-			}
-			s.logger.Log(ctx, level, "history outbox closed", "flushed", flushed, "lost", lost)
-		}
-		if s.backend.monitor != nil {
-			s.backend.monitor.Stop()
-		}
-		if s.alerter != nil {
-			s.alerter.Close()
-		}
-	})
-}
-
-// close runs stopHistory, then stops the dispatcher and closes the stores,
-// once.
-func (s *historyShutdown) close(ctx context.Context) {
-	s.closeOnce.Do(func() {
-		s.stopHistory(ctx)
-		if s.dispatcher != nil {
-			s.dispatcher.Stop()
-		}
-		if s.backend.close != nil {
-			s.backend.close()
-		}
-	})
 }

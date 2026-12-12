@@ -106,6 +106,46 @@ func TestOutboxCloseFlushesThenCountsLost(t *testing.T) {
 	})
 }
 
+// A Close whose bound expires while the worker is in a store call returns at
+// the bound: the call is canceled, the worker exits and the entry is lost.
+func TestOutboxCloseExpiresDuringStoreCall(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{}, 1)
+		store := newFakeStore(func(ctx context.Context, _ int, _ state.Message) (state.AppendResult, error) {
+			entered <- struct{}{}
+			<-ctx.Done()
+
+			return state.AppendResult{}, ctx.Err()
+		})
+		h := newHarness(t, store, state.Unavailable)
+		mustAppend(t, h.box, msgID(1), state.AppendQueued)
+		h.box.Start(t.Context())
+		h.setSource(state.Available)
+		<-entered // the worker is in its store call
+
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		flushed, lost := h.box.Close(ctx)
+
+		if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+			t.Fatalf("Close took %v, want at most 100ms", elapsed)
+		}
+		if flushed != 0 || lost != 1 {
+			t.Fatalf("Close() = %d, %d; want 0, 1", flushed, lost)
+		}
+		if !isClosed(h.box.done) {
+			t.Fatal("the worker is still running after Close")
+		}
+		assertIDs(t, store, 1)
+		if st := h.box.QueueStats(); st.Lost != 1 || st.Depth != 0 || st.Flushed != 0 {
+			t.Fatalf("QueueStats() = %+v, want 1 lost and an empty queue", st)
+		}
+	})
+}
+
 func TestOutboxAfterCloseAppendsDirectly(t *testing.T) {
 	t.Parallel()
 

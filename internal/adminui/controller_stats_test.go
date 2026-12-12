@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/interactivity"
@@ -627,5 +628,214 @@ func TestGeneralResetDoesNotTouchPersistence(t *testing.T) {
 
 	if len(persister.datasets) != 0 {
 		t.Fatalf("general statistics are ephemeral and must not be persisted: %v", persister.datasets)
+	}
+}
+
+// fixStatsClock swaps the controller's collector for a fixed-clock one, so
+// the general snapshot (its uptime included) is reproducible.
+func fixStatsClock(c *Controller) {
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	c.stats = statistics.NewCollector(statistics.Config{Now: func() time.Time { return now }})
+}
+
+type statsScreenCtxKey struct{}
+
+func TestStatisticsScreenShowsLiveStatus(t *testing.T) {
+	var calls int
+	c, _ := newTestController(t, WithLiveStatus(func(context.Context) statistics.LiveStatus {
+		calls++
+
+		return statistics.LiveStatus{
+			History: &statistics.HistoryStatus{
+				Backend:      "remote",
+				Availability: statistics.AvailabilityStatus{State: "available"},
+				Daemon:       &statistics.DaemonStatus{Uptime: "1m0s"},
+			},
+			Alerts: &statistics.AlertsStatus{},
+		}
+	}))
+	fixStatsClock(c)
+
+	_, screen := openStats(t, c)
+	if calls != 1 {
+		t.Fatalf("provider calls = %d, want 1 per render", calls)
+	}
+
+	text := screen.Text
+	general := statistics.GeneralJSON(c.stats.GeneralSnapshot())
+	if !strings.HasPrefix(text, "📊 Statistics\n\n"+strings.TrimSuffix(general, "\n}")) {
+		t.Errorf("the screen must open with the header and the general keys:\n%s", text)
+	}
+	for _, want := range []string{`"history": {`, `"alerts": {`, `"uptime"`, "🔗 Interaction"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("statistics screen must contain %q:\n%s", want, text)
+		}
+	}
+	if strings.Index(text, `"alerts": {`) > strings.Index(text, "🔗 Interaction") {
+		t.Errorf("the JSON must come before the interaction section:\n%s", text)
+	}
+}
+
+func TestStatisticsScreenLiveStatusGetsTheBuilderContext(t *testing.T) {
+	var got any
+	c, _ := newTestController(t, WithLiveStatus(func(ctx context.Context) statistics.LiveStatus {
+		got = ctx.Value(statsScreenCtxKey{})
+
+		return statistics.LiveStatus{}
+	}))
+
+	ctx := context.WithValue(context.Background(), statsScreenCtxKey{}, "render")
+	if _, err := c.buildScreen(ctx, 1, ScreenState{Kind: ScreenStatistics}); err != nil {
+		t.Fatalf("buildScreen: %v", err)
+	}
+	if got != "render" {
+		t.Fatalf("provider must get the builder's context, got value %v", got)
+	}
+}
+
+func TestStatisticsScreenWithoutLiveStatus(t *testing.T) {
+	c, _ := newTestController(t)
+	fixStatsClock(c)
+
+	_, screen := openStats(t, c)
+
+	want := "📊 Statistics\n\n" + statistics.GeneralJSON(c.stats.GeneralSnapshot()) + "\n\n🔗 Interaction"
+	if !strings.HasPrefix(screen.Text, want) {
+		t.Fatalf("without a provider the screen must stay unchanged:\ngot:\n%s\nwant prefix:\n%s", screen.Text, want)
+	}
+	if strings.Contains(screen.Text, `"history"`) || strings.Contains(screen.Text, `"alerts"`) {
+		t.Fatalf("without a provider no live block is shown:\n%s", screen.Text)
+	}
+}
+
+// worstCaseLiveStatus mirrors the statistics package's worst-case block:
+// every field at its widest.
+func worstCaseLiveStatus() statistics.LiveStatus {
+	const maxInt64 = int64(9223372036854775807)
+	const maxUint64 = uint64(18446744073709551615)
+
+	now := time.Date(2026, 12, 11, 10, 11, 12, 0, time.UTC)
+
+	return statistics.LiveStatus{
+		History: &statistics.HistoryStatus{
+			Backend:      "remote",
+			Availability: statistics.AvailabilityStatus{State: "unavailable", Since: now},
+			Conversations: &statistics.ConversationTotals{
+				Streams: 1 << 62, Messages: 1 << 62, ApproxBytes: maxInt64,
+				StreamEvictions: maxInt64, TrimmedMessages: maxInt64,
+				SummaryCommits: maxInt64, SummaryRejections: maxInt64,
+			},
+			ConversationsError: "incompatible",
+			ImageCache: &statistics.ImageCacheTotals{
+				Entries: 1 << 62, ApproxBytes: maxInt64, Hits: maxInt64,
+				Misses: maxInt64, Evictions: maxInt64,
+			},
+			ImageCacheError: "epoch_changed",
+			Daemon: &statistics.DaemonStatus{
+				BuildVersion: strings.Repeat("v", 40), Epoch: "abcdef12",
+				Uptime: "1234h5m6s", Error: "unavailable",
+				EpochChanges: maxInt64, ObservedFailures: maxInt64,
+			},
+			Gate: &statistics.GateTotals{
+				Closures: maxInt64, ClosedTotal: "1234h5m6s",
+				ClosedSince: now, CatchUpUpdates: maxInt64,
+			},
+			Outbox: &statistics.OutboxTotals{
+				Depth: 1 << 62, Bytes: maxInt64, Queued: maxInt64,
+				Flushed: maxInt64, Dropped: maxInt64, Lost: maxInt64,
+			},
+			OldMessagesSkipped: maxInt64,
+		},
+		Alerts: &statistics.AlertsStatus{
+			Open: []statistics.OpenAlert{
+				{Key: "historyd.unavailable", Since: now, Notified: true, Resolving: true},
+				{Key: "historyd.incompatible", Since: now, Notified: true, Resolving: true},
+			},
+			Raised: maxUint64, Resolved: maxUint64, Events: maxUint64,
+			Sent: maxUint64, SendFailures: maxUint64, Undelivered: maxUint64,
+		},
+	}
+}
+
+func TestStatisticsScreenKeepsInteractionTail(t *testing.T) {
+	general := statistics.StatusJSON(statistics.GeneralSnapshot{Uptime: "1234h5m6.123456789s"}, worstCaseLiveStatus())
+	view := func(lines int) *InteractionStatsView {
+		summary := make([]string, lines)
+		for i := range summary {
+			summary[i] = "Summary line " + strconv.Itoa(i) + strings.Repeat(" ·", 30)
+		}
+		summary[lines-1] = "Last summary line"
+
+		return &InteractionStatsView{
+			Mode: "live", RubricVersion: 1, ScopeLabel: "Global", ProfileLabel: "All", ModelLabel: "All",
+			Summary: summary, HasData: true, Warning: "Folded selection warning",
+		}
+	}
+
+	t.Run("fits", func(t *testing.T) {
+		screen := screenBuilder{seq: 1}.statistics(StatisticsData{General: general, Interaction: view(4)})
+		if !strings.Contains(screen.Text, general) {
+			t.Fatalf("a fitting worst-case block must be shown whole:\n%s", screen.Text)
+		}
+		for _, want := range []string{"Last summary line", "⚠️ Folded selection warning"} {
+			if !strings.Contains(screen.Text, want) {
+				t.Fatalf("screen must keep %q:\n%s", want, screen.Text)
+			}
+		}
+	})
+
+	t.Run("overflow", func(t *testing.T) {
+		data := StatisticsData{General: general, Interaction: view(30)}
+		screen := screenBuilder{seq: 1}.statistics(data)
+		text := screen.Text
+
+		if n := utf8.RuneCountInString(text); n > 3800 {
+			t.Fatalf("screen is %d runes, budget 3800", n)
+		}
+		for _, want := range []string{"Last summary line", "⚠️ Folded selection warning", "Summary line 0 "} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("the interaction section must never be cut (missing %q):\n%s", want, text)
+			}
+		}
+		head, _, found := strings.Cut(text, "\n\n🔗 Interaction")
+		if !found {
+			t.Fatalf("interaction header missing:\n%s", text)
+		}
+		jsonPart := strings.TrimPrefix(head, "📊 Statistics\n\n")
+		if !strings.HasSuffix(jsonPart, "\n…") {
+			t.Fatalf("a cut JSON block must end with … on its own line:\n%s", jsonPart)
+		}
+		kept := strings.TrimSuffix(jsonPart, "\n…")
+		if !strings.HasPrefix(general, kept+"\n") {
+			t.Fatalf("the JSON must be cut at a line boundary:\n%s", kept)
+		}
+	})
+}
+
+func TestTruncateLines(t *testing.T) {
+	t.Parallel()
+
+	text := "{\n  \"a\": 1,\n  \"b\": 2\n}"
+	for _, tc := range []struct {
+		limit int
+		want  string
+	}{
+		{limit: 100, want: text},
+		{limit: len(text), want: text},
+		{limit: 14, want: "{\n  \"a\": 1,\n…"},
+		{limit: 13, want: "{\n  \"a\": 1,\n…"},
+		{limit: 12, want: "{\n…"},
+		{limit: 3, want: "{\n…"},
+		{limit: 2, want: "…"},
+		{limit: 1, want: "…"},
+		{limit: 0, want: ""},
+		{limit: -5, want: ""},
+	} {
+		if got := truncateLines(text, tc.limit); got != tc.want {
+			t.Errorf("truncateLines(limit %d) = %q, want %q", tc.limit, got, tc.want)
+		}
+		if n := utf8.RuneCountInString(truncateLines(text, tc.limit)); tc.limit >= 0 && n > tc.limit {
+			t.Errorf("truncateLines(limit %d) is %d runes", tc.limit, n)
+		}
 	}
 }

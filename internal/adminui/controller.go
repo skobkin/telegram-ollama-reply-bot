@@ -266,6 +266,10 @@ type ControllerOptions struct {
 	// configured proactive participation from seeing group messages. Nil
 	// never warns.
 	PrivacyModeBlocks func(context.Context) bool
+	// LiveStatus computes the live history and alerts block shown on the
+	// statistics screen, once per render. Nil keeps the screen to the
+	// general counters. The block is never persisted or exported.
+	LiveStatus func(context.Context) statistics.LiveStatus
 }
 
 // ControllerOption mutates ControllerOptions at wiring time.
@@ -326,6 +330,14 @@ func WithStatsReport(render StatsReportRenderer) ControllerOption {
 func WithPrivacyModeCheck(blocks func(context.Context) bool) ControllerOption {
 	return func(o *ControllerOptions) {
 		o.PrivacyModeBlocks = blocks
+	}
+}
+
+// WithLiveStatus wires the statistics screen's live history and alerts
+// block.
+func WithLiveStatus(fn func(context.Context) statistics.LiveStatus) ControllerOption {
+	return func(o *ControllerOptions) {
+		o.LiveStatus = fn
 	}
 }
 
@@ -2166,7 +2178,11 @@ func (c *Controller) buildScreen(ctx context.Context, seq uint32, state ScreenSt
 	case ScreenStatistics:
 		data := StatisticsData{General: "Statistics are not available."}
 		if c.stats != nil {
-			data.General = statistics.GeneralJSON(c.stats.GeneralSnapshot())
+			if c.opts.LiveStatus != nil {
+				data.General = statistics.StatusJSON(c.stats.GeneralSnapshot(), c.opts.LiveStatus(ctx))
+			} else {
+				data.General = statistics.GeneralJSON(c.stats.GeneralSnapshot())
+			}
 			chatName := ""
 			if state.ChatID != 0 {
 				chatName = fmt.Sprintf("%s (%d)", truncateRunes(c.chatDisplayName(ctx, state.ChatID), 32), state.ChatID)

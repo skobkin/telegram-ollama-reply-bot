@@ -402,8 +402,15 @@ type InteractionStatsView struct {
 	Narrowed bool
 }
 
+// statisticsScreenBudget caps the statistics screen text (runes).
+const statisticsScreenBudget = 3800
+
+// statistics lays out the header, the JSON, then the interaction section.
+// The interaction section is composed first and always shown whole; the
+// JSON gets what is left of the budget and is cut at a line boundary.
 func (b screenBuilder) statistics(data StatisticsData) *Screen {
-	text := "📊 Statistics\n\n" + data.General
+	const header = "📊 Statistics\n\n"
+	interaction := ""
 
 	var rows []ButtonRow
 	refresh := b.btn("Refresh", VerbStats)
@@ -412,7 +419,7 @@ func (b screenBuilder) statistics(data StatisticsData) *Screen {
 		rows = append(rows, ButtonRow{refresh})
 	} else {
 		v := data.Interaction
-		interaction := "\n\n🔗 Interaction (" + v.Mode + ", rubric v" + strconv.Itoa(v.RubricVersion) + ")\n"
+		interaction = "\n\n🔗 Interaction (" + v.Mode + ", rubric v" + strconv.Itoa(v.RubricVersion) + ")\n"
 		interaction += "Period since " + v.PeriodStartedAt.Format("2006-01-02 15:04") +
 			" · resets: " + strconv.FormatUint(v.PeriodResets, 10) + "\n"
 		interaction += "Scope: " + v.ScopeLabel + " · profile: " + v.ProfileLabel + " · model: " + v.ModelLabel + "\n\n"
@@ -429,7 +436,6 @@ func (b screenBuilder) statistics(data StatisticsData) *Screen {
 		if v.Warning != "" {
 			interaction += "\n⚠️ " + v.Warning + "\n"
 		}
-		text += interaction
 
 		rows = append(rows,
 			ButtonRow{
@@ -450,7 +456,42 @@ func (b screenBuilder) statistics(data StatisticsData) *Screen {
 
 	rows = append(rows, b.footerRow())
 
-	return &Screen{Text: truncateRunes(text, 3800), Rows: rows}
+	room := statisticsScreenBudget - utf8.RuneCountInString(header) - utf8.RuneCountInString(interaction)
+	text := header + truncateLines(data.General, room) + interaction
+
+	return &Screen{Text: truncateRunes(text, statisticsScreenBudget), Rows: rows}
+}
+
+// truncateLines shortens text to at most limit runes by dropping whole
+// trailing lines and ending with a line holding only "…".
+func truncateLines(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+
+	const marker = "…"
+	if limit < utf8.RuneCountInString(marker) {
+		return ""
+	}
+
+	used := 0
+	kept := 0 // byte length of the whole lines kept
+	for kept < len(text) {
+		end := strings.IndexByte(text[kept:], '\n')
+		if end < 0 {
+			break
+		}
+		line := text[kept : kept+end]
+		// The kept lines plus "\n…" must fit.
+		next := used + utf8.RuneCountInString(line) + 1
+		if next+utf8.RuneCountInString(marker) > limit {
+			break
+		}
+		used = next
+		kept += end + 1
+	}
+
+	return text[:kept] + marker
 }
 
 // ToolStatsData feeds the tool statistics screen.

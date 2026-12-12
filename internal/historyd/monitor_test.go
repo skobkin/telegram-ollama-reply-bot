@@ -824,10 +824,159 @@ func TestMonitorStopsTheSummaryTimer(t *testing.T) {
 		f.observe("Overview", state.ErrUnavailable)
 		synctest.Wait()
 		f.Stop()
+		// Stop flushes the one failure. A call in flight at Stop that fails
+		// afterwards starts no new summary timer.
+		f.observe("Overview", state.ErrUnavailable)
 		time.Sleep(2 * failureSummaryInterval)
-		if got := f.logs.byMessage("historyd calls failed"); len(got) != 0 {
-			t.Fatalf("%d summaries after Stop, want 0", len(got))
+		synctest.Wait()
+		if got := f.logs.byMessage("historyd calls failed"); len(got) != 1 {
+			t.Fatalf("%d summaries, want the one flushed by Stop", len(got))
 		}
+	})
+}
+
+// A call in flight at Stop reaches observe after Stop returned: it changes
+// nothing, neither the counters nor the state, whatever the outcome.
+func TestMonitorIgnoresOutcomesAfterStop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newMonitorFixture(availableAt(time.Now()), &fakeProber{})
+		f.Start(t.Context())
+		f.observe("Overview", state.ErrUnavailable)
+		f.observe("Overview", state.ErrUnavailable)
+		synctest.Wait()
+		f.Stop()
+
+		for _, err := range []error{state.ErrUnavailable, state.ErrUnavailable, state.ErrUnavailable, state.ErrIncompatible, nil} {
+			f.observe("Overview", err)
+		}
+		synctest.Wait()
+		if got := f.Status().State; got != state.Available {
+			t.Fatalf("State = %v, want available: outcomes after Stop must not change it", got)
+		}
+		if got := f.Stats(); got.ObservedFailures != 2 || got.Changes != 0 {
+			t.Fatalf("Stats() = %+v, want the 2 failures before Stop and no change", got)
+		}
+		if got := f.edges.snapshot(); len(got) != 0 {
+			t.Fatalf("edges = %v, want none", got)
+		}
+	})
+}
+
+func TestMonitorStopUnregistersObserver(t *testing.T) {
+	t.Parallel()
+
+	t.Run("later calls are not counted", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			c := &Client{}
+			// Never started: the zero Client cannot be probed.
+			m := NewMonitor(MonitorConfig{Client: c, Initial: availableAt(time.Now()), Logger: discardLogger()})
+
+			c.observe("Overview", state.ErrUnavailable)
+			if got := m.Stats().ObservedFailures; got != 1 {
+				t.Fatalf("ObservedFailures = %d before Stop, want 1", got)
+			}
+			m.Stop()
+			c.observe("Overview", state.ErrUnavailable)
+			c.observe("Overview", state.ErrUnavailable)
+			c.observe("Overview", state.ErrUnavailable)
+			if got := m.Stats().ObservedFailures; got != 1 {
+				t.Fatalf("ObservedFailures = %d after Stop, want 1", got)
+			}
+			if got := m.Status().State; got != state.Available {
+				t.Fatalf("State = %v: calls after Stop must not change it", got)
+			}
+		})
+	})
+
+	t.Run("a newer observer stays", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			c := &Client{}
+			old := NewMonitor(MonitorConfig{Client: c, Initial: availableAt(time.Now()), Logger: discardLogger()})
+			newer := NewMonitor(MonitorConfig{Client: c, Initial: availableAt(time.Now()), Logger: discardLogger()})
+			old.Stop()
+			c.observe("Overview", state.ErrUnavailable)
+			if got := newer.Stats().ObservedFailures; got != 1 {
+				t.Fatalf("newer monitor ObservedFailures = %d, want 1: Stop of the old one removed its observer", got)
+			}
+			newer.Stop()
+			c.observe("Overview", state.ErrUnavailable)
+			if got := newer.Stats().ObservedFailures; got != 1 {
+				t.Fatalf("ObservedFailures = %d after its own Stop, want 1", got)
+			}
+		})
+	})
+}
+
+func TestMonitorStopFlushesSummary(t *testing.T) {
+	t.Parallel()
+	const msg = "historyd calls failed"
+
+	t.Run("failures since the last summary are logged once", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newMonitorFixture(availableAt(time.Now()), &fakeProber{})
+			f.Start(t.Context())
+			f.observe("Overview", state.ErrUnavailable)
+			f.observe("Overview", nil)
+			f.observe("Overview", state.ErrUnavailable)
+			synctest.Wait()
+			if got := f.logs.byMessage(msg); len(got) != 0 {
+				t.Fatalf("%d summaries before Stop, want 0", len(got))
+			}
+
+			f.Stop()
+			got := f.logs.byMessage(msg)
+			if len(got) != 1 || got[0].Level != slog.LevelWarn {
+				t.Fatalf("summaries = %v, want one WARN", got)
+			}
+			if v := recordAttr(got[0], "failures"); v.Int64() != 2 {
+				t.Fatalf("failures = %v, want 2", v)
+			}
+			if v := recordAttr(got[0], "window"); v.Duration() != failureSummaryInterval {
+				t.Fatalf("window = %v, want %v", v, failureSummaryInterval)
+			}
+
+			f.Stop()
+			time.Sleep(2 * failureSummaryInterval)
+			synctest.Wait()
+			if got := f.logs.byMessage(msg); len(got) != 1 {
+				t.Fatalf("%d summaries after a second Stop and the interval, want still 1", len(got))
+			}
+		})
+	})
+
+	t.Run("failures already summarized are not logged again", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newMonitorFixture(availableAt(time.Now()), &fakeProber{})
+			f.Start(t.Context())
+			f.observe("Overview", state.ErrUnavailable)
+			time.Sleep(failureSummaryInterval)
+			synctest.Wait()
+			if got := f.logs.byMessage(msg); len(got) != 1 {
+				t.Fatalf("%d summaries, want 1", len(got))
+			}
+			f.Stop()
+			if got := f.logs.byMessage(msg); len(got) != 1 {
+				t.Fatalf("%d summaries after Stop, want still 1", len(got))
+			}
+		})
+	})
+
+	t.Run("no failures, no record", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newMonitorFixture(availableAt(time.Now()), &fakeProber{})
+			f.Start(t.Context())
+			f.observe("Overview", nil)
+			f.Stop()
+			if got := f.logs.byMessage(msg); len(got) != 0 {
+				t.Fatalf("%d summaries, want 0", len(got))
+			}
+		})
 	})
 }
 

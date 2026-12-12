@@ -22,7 +22,7 @@ const (
 	// entryOverhead is added to the string bytes of every entry.
 	entryOverhead = 256
 	// flushRetryPause is the first pause after a failed flush; it doubles up
-	// to maxFlushRetryPause and is reset by any stored entry.
+	// to maxFlushRetryPause and is reset by any stored or dropped entry.
 	flushRetryPause    = time.Second
 	maxFlushRetryPause = 30 * time.Second
 	// maxFlushAttempts is how many times the head entry may fail within one

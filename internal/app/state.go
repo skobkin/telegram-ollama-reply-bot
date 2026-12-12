@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/config"
@@ -35,16 +36,23 @@ func startupHelloPolicy() helloPolicy {
 
 // stateBackend is the opened history backend.
 type stateBackend struct {
+	// backend is config.StateBackendMemory or config.StateBackendRemote.
+	backend string
 	// conversations is the outbox with the remote backend.
 	conversations state.ConversationStore
 	images        state.ImageStore
 	// availability is what the update gate follows: the outbox, or
 	// state.AlwaysAvailable() for the memory backend.
 	availability state.AvailabilitySource
-	// monitor and outbox are nil for the memory backend. Both are running;
-	// the caller closes the outbox, then stops the monitor, then calls close.
+	// monitor and outbox are nil for the memory backend. Both are running and
+	// outlive the context they were opened with: the caller closes the
+	// outbox, then stops the monitor, then calls close.
 	monitor *historyd.Monitor
 	outbox  *outbox.Outbox
+	// client and epochChanges are nil for the memory backend. epochChanges
+	// counts the observed daemon restarts.
+	client       *historyd.Client
+	epochChanges *atomic.Int64
 	// close releases the client's connections; a no-op for memory.
 	close func()
 }
@@ -64,8 +72,10 @@ type stateHooks struct {
 // cache of the configured backend. With the remote one the daemon is asked
 // first: a daemon that rejects the bot is an error, one that cannot be reached
 // after the policy's attempts starts the backend paused (spec §2). There is no
-// fallback to a local store. The remote backend's monitor and outbox are
-// started on ctx. On error the backend is zero.
+// fallback to a local store. ctx bounds the startup Hello only: the remote
+// backend's monitor and outbox run until the caller stops them, so they keep
+// watching the daemon and flushing while the handlers drain after the
+// shutdown signal (spec §6). On error the backend is zero.
 func openStateStores(ctx context.Context, cfg *config.Config, logs *logging.Manager, policy helloPolicy, hooks stateHooks) (stateBackend, error) {
 	if cfg.State.Backend == config.StateBackendMemory {
 		stores := memory.New(memory.Config{
@@ -77,6 +87,7 @@ func openStateStores(ctx context.Context, cfg *config.Config, logs *logging.Mana
 		}, logs.Logger("state/memory"))
 
 		return stateBackend{
+			backend:       config.StateBackendMemory,
 			conversations: stores.Conversations(),
 			images:        stores.Images(),
 			availability:  state.AlwaysAvailable(),
@@ -90,12 +101,14 @@ func openStateStores(ctx context.Context, cfg *config.Config, logs *logging.Mana
 			"variables", cfg.State.IgnoredLimitVars)
 	}
 
+	epochChanges := &atomic.Int64{}
 	client, err := historyd.NewClient(historyd.ClientConfig{
 		BaseURL: cfg.State.Remote.URL,
 		Token:   cfg.State.Remote.AuthToken,
 		Timeout: cfg.State.Remote.Timeout,
 		Logger:  logger,
 		OnEpochChange: func() {
+			epochChanges.Add(1)
 			sentry.CaptureMessage("historyd restarted: conversation history was reset")
 			if hooks.OnEpochChange != nil {
 				hooks.OnEpochChange()
@@ -149,15 +162,18 @@ func openStateStores(ctx context.Context, cfg *config.Config, logs *logging.Mana
 		NotApplied: historyd.NotSent,
 		Logger:     logs.Logger("state/outbox"),
 	})
-	monitor.Start(ctx)
-	box.Start(ctx)
+	monitor.Start(context.WithoutCancel(ctx))
+	box.Start(context.WithoutCancel(ctx))
 
 	return stateBackend{
+		backend:       config.StateBackendRemote,
 		conversations: box,
 		images:        client.Images(),
 		availability:  box,
 		monitor:       monitor,
 		outbox:        box,
+		client:        client,
+		epochChanges:  epochChanges,
 		close:         client.Close,
 	}, nil
 }

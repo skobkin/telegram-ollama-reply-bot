@@ -70,7 +70,8 @@ type MonitorConfig struct {
 	// Logger receives the monitor logs; nil means slog.Default().
 	Logger *slog.Logger
 	// OnChange runs on the monitor goroutine after each State change, outside
-	// locks.
+	// locks. It must not call Stop: Stop waits for that goroutine, so the call
+	// would deadlock.
 	OnChange func(prev, next state.AvailabilityStatus)
 	// Intervals overrides the probe intervals; zero fields mean the defaults.
 	Intervals MonitorIntervals
@@ -105,6 +106,17 @@ type Monitor struct {
 	observedFailures atomic.Int64
 	changes          atomic.Int64
 
+	// stopMu serializes Stop, so that a second Stop returns only once the first
+	// has finished.
+	stopMu sync.Mutex
+	// summaryMu serializes the summary logs, so that Stop's flush waits for a
+	// periodic summary already running and nothing is logged after it.
+	summaryMu sync.Mutex
+	// client and observer are the client the monitor watches and its
+	// registration there; both are nil for a monitor over a fake prober.
+	client   *Client
+	observer *callObserver
+
 	mu sync.Mutex
 	// streak counts the consecutive observed failures; streakSince is the
 	// time of the first.
@@ -136,7 +148,8 @@ type monitorEdge struct {
 // client's call observer. It does no I/O until Start.
 func NewMonitor(cfg MonitorConfig) *Monitor {
 	m := newMonitor(cfg, cfg.Client)
-	cfg.Client.setObserver(m.observe)
+	m.client = cfg.Client
+	m.observer = cfg.Client.setObserver(m.observe)
 
 	return m
 }
@@ -172,8 +185,8 @@ func (m *Monitor) Stats() MonitorStats {
 
 // Start starts the probe goroutine; it ends with ctx or Stop. When Initial is
 // not available the goroutine's first act is OnChange(zero, Initial), so every
-// edge comes from one goroutine in order. Start after Stop or a second Start
-// does nothing.
+// edge comes from one goroutine in order; its first Hello follows one recovery
+// interval later, not at once. Start after Stop or a second Start does nothing.
 func (m *Monitor) Start(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -185,14 +198,24 @@ func (m *Monitor) Start(ctx context.Context) {
 	go m.run(ctx)
 }
 
-// Stop ends the probe goroutine and waits for it. It is idempotent and safe
-// before Start.
+// Stop ends the probe goroutine and waits for it, removes the monitor's call
+// observer from the client (unless another has replaced it), so later calls are
+// no longer counted (one already in flight reaches observe but changes
+// nothing), and logs the failures counted since the last summary, if
+// any, as that summary. Nothing is logged once it returns. It is idempotent
+// and safe before Start; it must not be called from OnChange.
 func (m *Monitor) Stop() {
+	m.stopMu.Lock()
+	defer m.stopMu.Unlock()
+
 	m.mu.Lock()
 	m.stopped = true
 	started, cancel, timer := m.started, m.cancel, m.summaryTimer
 	m.mu.Unlock()
 
+	if m.client != nil {
+		m.client.clearObserver(m.observer)
+	}
 	if timer != nil {
 		timer.Stop()
 	}
@@ -202,16 +225,21 @@ func (m *Monitor) Stop() {
 	if started {
 		<-m.done
 	}
+	m.summarizeFailures()
 }
 
-// observe is the client's call observer: the final outcome of one call.
+// observe is the client's call observer: the final outcome of one call. Once
+// the monitor is stopped it changes nothing: a call already in flight at Stop
+// may still report here after Stop returned.
 func (m *Monitor) observe(_ string, err error) {
 	switch {
 	case err == nil || isAnswered(err):
 		m.observeAlive()
 	case errors.Is(err, state.ErrIncompatible):
 		m.mu.Lock()
-		m.transition(state.Incompatible, time.Now(), nil)
+		if !m.stopped {
+			m.transition(state.Incompatible, time.Now(), nil)
+		}
 		m.mu.Unlock()
 	case errors.Is(err, state.ErrUnavailable):
 		m.observeFailure()
@@ -229,6 +257,11 @@ func isAnswered(err error) bool {
 // early Hello.
 func (m *Monitor) observeAlive() {
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+
+		return
+	}
 	m.streak = 0
 	m.mu.Unlock()
 
@@ -242,11 +275,16 @@ func (m *Monitor) observeAlive() {
 // available, every one asks for an early Health.
 func (m *Monitor) observeFailure() {
 	now := time.Now()
-	m.observedFailures.Add(1)
 
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+
+		return
+	}
+	m.observedFailures.Add(1)
 	m.unreported++
-	if m.unreported == 1 && !m.stopped {
+	if m.unreported == 1 {
 		m.summaryTimer = time.AfterFunc(failureSummaryInterval, m.summarizeFailures)
 	}
 	if m.streak == 0 {
@@ -265,6 +303,9 @@ func (m *Monitor) observeFailure() {
 
 // summarizeFailures logs the failures counted since the last summary.
 func (m *Monitor) summarizeFailures() {
+	m.summaryMu.Lock()
+	defer m.summaryMu.Unlock()
+
 	m.mu.Lock()
 	n := m.unreported
 	m.unreported = 0

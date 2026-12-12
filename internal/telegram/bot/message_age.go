@@ -1,12 +1,10 @@
 package bot
 
 import (
-	"context"
 	"strings"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	"telegram-ollama-reply-bot/internal/state"
 
 	t "github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
@@ -24,10 +22,6 @@ const (
 	futureDateToleranceWhenOff = 10 * time.Minute
 	// futureDateWarnInterval bounds the clock-skew warning to one per window.
 	futureDateWarnInterval = 10 * time.Minute
-
-	// historyCommitReplayTimeout bounds the reaction replay OnHistoryCommitted
-	// runs on the outbox flush worker, which must not stall.
-	historyCommitReplayTimeout = 5 * time.Second
 )
 
 // messageOldKey carries dropStaleCommand's verdict on the handler context: the
@@ -108,13 +102,14 @@ func (b *Bot) endsBeforeHistory(ctx *th.Context, update t.Update) bool {
 }
 
 // isRecordedCommand reports whether a command name (without slash) is one of
-// the user-facing commands registered after chatHistory.
+// the user-facing commands registered after chatHistory: every user command
+// except the admin commands (stats, reset), which are handled before it.
 func isRecordedCommand(name string) bool {
 	switch strings.ToLower(name) {
-	case "start", "help", "summarize", "s":
-		return true
-	default:
+	case "stats", "reset":
 		return false
+	default:
+		return isUserCommand(name)
 	}
 }
 
@@ -146,19 +141,4 @@ func (b *Bot) warnFutureDate(ctx *th.Context, age, limit time.Duration, enabled 
 // start.
 func (b *Bot) OldMessagesSkipped() int64 {
 	return b.oldMessagesSkipped.Load()
-}
-
-// OnHistoryCommitted is the write outbox's commit callback (outbox.CommitFunc):
-// once a queued bot message with a real Telegram ID is stored, the reactions
-// held for it are applied, under one bounded deadline for the whole replay. It
-// runs on the outbox flush worker. Other messages are ignored.
-func (b *Bot) OnHistoryCommitted(ctx context.Context, scope state.ConversationScope, msg state.Message) {
-	if !msg.IsMe || msg.MessageID <= 0 {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, historyCommitReplayTimeout)
-	defer cancel()
-
-	b.replayPendingReactions(ctx, scope.ChatID, msg.MessageID)
 }
