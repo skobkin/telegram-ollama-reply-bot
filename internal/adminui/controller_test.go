@@ -122,6 +122,8 @@ func (s *recordingStore) SetGlobalField(_ context.Context, field, value string, 
 		s.global.ShowReplyPreviews = value == "true"
 	case "default_preview_mode":
 		s.global.DefaultPreviewMode = adminconfig.PreviewMode(value)
+	case "stale_message_age":
+		s.global.StaleMessageAge = adminconfig.StaleMessageAge(value)
 	case "keep_tool_history":
 		s.global.KeepToolHistory = value == "true"
 	case "web_search_enabled":

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"sync"
 	"text/template"
+	"time"
 )
 
 // BuiltinTemplates supplies the built-in prompt body per feature. The wiring
@@ -67,7 +68,7 @@ func (s *Service) Store() Store {
 func (s *Service) GlobalFields() []string {
 	fields := []string{
 		"character_name", "language", "gender", "default_interactivity_mode",
-		"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode",
+		"default_auto_summary_enabled", "show_reply_previews", "default_preview_mode", "stale_message_age",
 		"keep_tool_history", "web_search_enabled", "url_fetch_policy", "image_generation_enabled",
 		"image_recognition_enabled", "describe_images_before_deciding", "chat_model", "summarize_model",
 		"image_recognition_model", "image_generation_model",
@@ -268,6 +269,20 @@ func (s *Service) ResolveRuntime(ctx context.Context) (RuntimeSettings, error) {
 	}
 
 	return global.RuntimeOrDefault(), nil
+}
+
+// StaleMessageAge returns how old a message may be before it gets no reply,
+// from the global settings. The boolean is false when the rule is off. A store
+// error is returned unchanged; the caller falls back to the default.
+func (s *Service) StaleMessageAge(ctx context.Context) (time.Duration, bool, error) {
+	global, err := s.store.GetGlobalSettings(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+
+	age, enabled := global.StaleMessageAge.Duration()
+
+	return age, enabled, nil
 }
 
 func (s *Service) HasAdmins(adminIDs []int64) bool {

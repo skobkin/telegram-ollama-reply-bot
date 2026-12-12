@@ -51,6 +51,8 @@ type commandMenuSpy struct{ synced, bounded bool }
 
 func (*commandMenuSpy) RegisterRoutes(*th.BotHandler, int64, th.Predicate) {}
 
+func (*commandMenuSpy) IsAdminInput(tg.Message) bool { return false }
+
 func (s *commandMenuSpy) SyncCommandMenus(ctx context.Context) {
 	s.synced = true
 	_, s.bounded = ctx.Deadline()

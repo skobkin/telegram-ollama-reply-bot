@@ -67,10 +67,11 @@ func (b *Bot) saveBotReplyToHistory(ctx context.Context, replyTo t.Message, text
 // confirmed non-text sends (polls, stickers, charts, delivered reminders) both
 // come through here. It stamps bot authorship and the scope, defaults the
 // timestamp, and — for a message with a real Telegram ID — applies the
-// reactions that arrived during the send window. Callers pass only content
-// that Telegram confirmed; it implements tooluse.OutgoingRecorder. The history
-// work runs on a bounded context detached from ctx's cancellation, and a store
-// failure is logged, not returned: the send already happened.
+// reactions that arrived during the send window (for a message the outbox
+// queued, OnHistoryCommitted does that once it is stored). Callers pass only
+// content that Telegram confirmed; it implements tooluse.OutgoingRecorder. The
+// history work runs on a bounded context detached from ctx's cancellation, and
+// a store failure is logged, not returned: the send already happened.
 func (b *Bot) RecordBotMessage(ctx context.Context, scope state.ConversationScope, msg state.Message) {
 	ctx, cancel := b.confirmedSendContext(ctx)
 	defer cancel()
@@ -106,7 +107,15 @@ func (b *Bot) recordBotMessage(ctx context.Context, scope state.ConversationScop
 
 		return
 	}
-	if result.Status == state.AppendAlreadyPresent {
+	switch result.Status {
+	case state.AppendQueued:
+		// The outbox stores it later and then calls OnHistoryCommitted,
+		// which replays the held reactions; there is no target before that.
+		b.loggerFromContext(ctx).Debug("bot message queued for history",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", msg.MessageID)
+
+		return
+	case state.AppendAlreadyPresent:
 		// The message is retained either way, so held reactions still have a
 		// target; the first stored copy is kept unchanged.
 		b.loggerFromContext(ctx).Debug("bot message already in history",

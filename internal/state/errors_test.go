@@ -32,8 +32,12 @@ func TestReactionResultResolved(t *testing.T) {
 func TestStatusZeroValuesAreUnset(t *testing.T) {
 	t.Parallel()
 
-	if AppendStored == 0 || AppendAlreadyPresent == 0 || AppendStored == AppendAlreadyPresent {
-		t.Fatalf("append statuses must be distinct and non-zero: %v %v", AppendStored, AppendAlreadyPresent)
+	appended := map[AppendStatus]bool{}
+	for _, status := range []AppendStatus{AppendStored, AppendAlreadyPresent, AppendQueued} {
+		if status == 0 || appended[status] {
+			t.Fatalf("append status %v is zero or duplicated", status)
+		}
+		appended[status] = true
 	}
 	seen := map[ReactionStatus]bool{}
 	for _, status := range []ReactionStatus{ReactionTargetMissing, ReactionApplied, ReactionUnchanged, ReactionStale} {

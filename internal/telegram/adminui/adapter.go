@@ -8,12 +8,14 @@ package adminui
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 
 	t "github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 	th "github.com/mymmrac/telego/telegohandler"
 	tu "github.com/mymmrac/telego/telegoutil"
 
@@ -236,6 +238,14 @@ func (a *Adapter) notifyRecreate(chatID int64) {
 	}
 }
 
+// isCallbackQueryTooOld reports whether Telegram refused a callback answer
+// because the query expired.
+func isCallbackQueryTooOld(err error) bool {
+	var api *telegoapi.Error
+
+	return errors.As(err, &api) && strings.Contains(api.Description, "query is too old")
+}
+
 // msgMenuClosed replaces a closed menu that cannot be deleted.
 const msgMenuClosed = "Menu closed."
 
@@ -256,7 +266,13 @@ func (a *Adapter) handleCallback(ctx *th.Context, query t.CallbackQuery) error {
 			params.Text = text
 		}
 		if err := ctx.Bot().AnswerCallbackQuery(ctx, params); err != nil {
-			a.logger.Warn("admin ui cannot answer callback query", "admin_id", query.From.ID,
+			level := slog.LevelWarn
+			if isCallbackQueryTooOld(err) {
+				// Expected for a press answered past Telegram's deadline,
+				// for example from a backlog after an outage.
+				level = slog.LevelInfo
+			}
+			a.logger.Log(ctx, level, "admin ui cannot answer callback query", "admin_id", query.From.ID,
 				"error", safeerr.WrapTransport(errAdminCallbackAck, err))
 		}
 	}

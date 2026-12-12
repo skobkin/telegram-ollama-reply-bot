@@ -170,6 +170,49 @@ func IsValidURLFetchPolicy(policy URLFetchPolicy) bool {
 	return slices.Contains(URLFetchPolicies(), policy)
 }
 
+// StaleMessageAge is how old an incoming message may be before the bot
+// records it in history but does not answer it. "off" disables the rule.
+type StaleMessageAge string
+
+// DefaultStaleMessageAge applies when no age is stored.
+const DefaultStaleMessageAge StaleMessageAge = "10m"
+
+const staleMessageAgeOff StaleMessageAge = "off"
+
+// staleMessageAgeDurations maps every supported age to its duration.
+var staleMessageAgeDurations = map[StaleMessageAge]time.Duration{
+	"2m":  2 * time.Minute,
+	"5m":  5 * time.Minute,
+	"10m": 10 * time.Minute,
+	"30m": 30 * time.Minute,
+	"1h":  time.Hour,
+	"3h":  3 * time.Hour,
+}
+
+// StaleMessageAges lists the supported ages in ascending order, "off" last.
+func StaleMessageAges() []StaleMessageAge {
+	return []StaleMessageAge{"2m", "5m", "10m", "30m", "1h", "3h", staleMessageAgeOff}
+}
+
+// IsValidStaleMessageAge reports whether the value is a supported age.
+func IsValidStaleMessageAge(v string) bool {
+	return slices.Contains(StaleMessageAges(), StaleMessageAge(v))
+}
+
+// Duration returns the age as a duration. The boolean is false for "off",
+// where the rule is disabled. An empty value means the default; so does an
+// unknown one, a defensive fallback since stored values are validated on write.
+func (a StaleMessageAge) Duration() (time.Duration, bool) {
+	if a == staleMessageAgeOff {
+		return 0, false
+	}
+	if duration, ok := staleMessageAgeDurations[a]; ok {
+		return duration, true
+	}
+
+	return staleMessageAgeDurations[DefaultStaleMessageAge], true
+}
+
 // AccessPolicy decides which chats the bot serves beyond admin DMs.
 type AccessPolicy string
 
@@ -243,6 +286,9 @@ type GlobalSettings struct {
 	// URLFetchPolicy is the global default for which URLs the model may open.
 	// "" resolves to DefaultURLFetchPolicy.
 	URLFetchPolicy URLFetchPolicy
+	// StaleMessageAge is how old a message may be before it gets no reply.
+	// Global only; "" resolves to DefaultStaleMessageAge.
+	StaleMessageAge StaleMessageAge
 	// ImageGenerationEnabled is the global default for whether the model may
 	// generate images. It only matters when a generation backend is
 	// configured in the environment (IMAGE_GENERATION__BACKEND); it can never

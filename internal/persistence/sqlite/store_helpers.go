@@ -39,6 +39,12 @@ func globalFieldAssignment(field, value string) (string, any, error) {
 		}
 
 		return "default_preview_mode", string(mode), nil
+	case "stale_message_age":
+		if !adminconfig.IsValidStaleMessageAge(value) {
+			return "", nil, fmt.Errorf("unsupported stale message age %q; supported values: %v", value, adminconfig.StaleMessageAges())
+		}
+
+		return "stale_message_age", value, nil
 	case "keep_tool_history":
 		parsed, err := parseBoolValue(value)
 
@@ -282,6 +288,8 @@ func globalFieldUpdateQuery(column string) (string, error) {
 		return `UPDATE global_settings SET keep_tool_history = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "web_search_enabled":
 		return `UPDATE global_settings SET web_search_enabled = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
+	case "stale_message_age":
+		return `UPDATE global_settings SET stale_message_age = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "url_fetch_policy":
 		return `UPDATE global_settings SET url_fetch_policy = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1`, nil
 	case "image_generation_enabled":

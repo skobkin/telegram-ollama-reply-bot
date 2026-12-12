@@ -2,6 +2,33 @@
 
 ## 0.35.0 — changes since 0.34.0
 
+### Old, repeated and unrecorded messages (#150)
+
+The database is migrated automatically (schema v19). No configuration change is needed.
+
+- **Behavior change**: a message older than the new `Skip replies to messages older than` setting (default 10 minutes) is
+  recorded in history but not answered: no reply, reaction or summary, and old commands are ignored. This applies with
+  either history backend, for example after the bot was paused or offline.
+- **To keep the previous behavior**: set it to `Off (always reply)` in the `💬 Replies & history` section of the
+  global settings in the admin UI.
+- **Behavior change**, either backend: a message Telegram delivers again while it is already in history is no longer
+  answered a second time, and a message whose history write fails gets no reply. Neither can be turned off.
+- **Downgrade**: an older version ignores the new column and answers old messages again.
+
+### History daemon outages (#150)
+
+Only for `STATE__BACKEND=remote`. No configuration change is needed.
+
+- **Behavior change**: the bot no longer exits when `historyd` cannot be reached at startup. It starts paused and
+  resumes once the daemon answers. A daemon that rejects the bot (token or protocol) still makes it exit.
+- **Behavior change**: while the daemon is unreachable or rejects the bot, the bot is paused: it reads no new
+  Telegram messages, and commands (including `/stats`) wait. Telegram keeps the backlog for 24 hours.
+- **Behavior change**: a message whose history write fails on a transient error is recorded once the daemon is back,
+  but it is not answered.
+- **Action needed**: outages are sent as direct messages to `BOT__ADMIN_IDS`. Each administrator must have opened a
+  private chat with the bot and pressed Start, or Telegram refuses the message. Without administrators the alerts go
+  only to the logs and Sentry.
+
 ### Runtime settings move to the admin menu (#139)
 
 The database is migrated automatically (schema v18). On the first start the migration copies the values of the

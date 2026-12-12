@@ -1,6 +1,7 @@
 package adminui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,56 @@ import (
 // actual downloaded bytes (32 KiB + 1), never on reported metadata.
 var downloadClient = &http.Client{Timeout: 30 * time.Second}
 
+// adminInputKind is what the input route does with a message.
+type adminInputKind int
+
+const (
+	// adminInputNotRoute: the route does not match (not a private reply
+	// from an admin to the bot).
+	adminInputNotRoute adminInputKind = iota
+	// adminInputCorrelated: matched by the pending prompt or the marker;
+	// consumed as input.
+	adminInputCorrelated
+	// adminInputOrdinary: a positively ordinary reply; resumes the chain.
+	adminInputOrdinary
+	// adminInputUnclassifiable: nothing to classify by; consumed, fail closed.
+	adminInputUnclassifiable
+)
+
+// classifyAdminInput is the single classification of the input route, shared
+// by handleAdminInput and IsAdminInput so the two can never disagree. The
+// order is load-bearing (see handleAdminInput). marked reports whether the
+// replied-to text carries the marker.
+func (a *Adapter) classifyAdminInput(message t.Message) (kind adminInputKind, marked bool) {
+	// The route's own predicates, so the route and this check cannot drift.
+	update, bg := t.Update{Message: &message}, context.Background()
+	if !a.privateChat(bg, update) || !a.fromAdmin(bg, update) || !a.replyToBot(bg, update) {
+		return adminInputNotRoute, false
+	}
+
+	reply := message.ReplyToMessage
+	matched := a.manager.MatchesPendingInput(message.From.ID, reply.MessageID)
+	marked = strings.HasPrefix(reply.Text, core.AdminInputMarker)
+
+	switch {
+	case matched || marked:
+		return adminInputCorrelated, marked
+	case reply.Text != "" || reply.RichMessage != nil:
+		return adminInputOrdinary, marked
+	default:
+		return adminInputUnclassifiable, marked
+	}
+}
+
+// IsAdminInput reports whether the input route would consume the message —
+// a matched pending prompt, the marker, or the fail-closed case — rather than
+// resume the chain. A message the route does not match is not admin input.
+func (a *Adapter) IsAdminInput(message t.Message) bool {
+	kind, _ := a.classifyAdminInput(message)
+
+	return kind == adminInputCorrelated || kind == adminInputUnclassifiable
+}
+
 // handleAdminInput consumes replies to the bot's messages in admin DMs. The
 // anti-leak contract, in load-bearing classification order:
 //
@@ -35,14 +86,16 @@ var downloadClient = &http.Client{Timeout: 30 * time.Second}
 //     carries no text field at all).
 //  4. Anything unclassifiable fails closed — never the LLM.
 func (a *Adapter) handleAdminInput(ctx *th.Context, message t.Message) error {
+	kind, marked := a.classifyAdminInput(message)
+	if kind == adminInputNotRoute || kind == adminInputOrdinary {
+		// Ordinary conversation: resume the chain (history, stats, LLM).
+		return ctx.Next(t.Update{Message: &message})
+	}
+
 	adminID := message.From.ID
 	reply := message.ReplyToMessage
 
-	matched := a.manager.MatchesPendingInput(adminID, reply.MessageID)
-	marked := strings.HasPrefix(reply.Text, core.AdminInputMarker)
-
-	switch {
-	case matched || marked:
+	if kind == adminInputCorrelated {
 		input := core.ReplyInput{
 			ReplyToMsgID:  reply.MessageID,
 			TextAvailable: marked,
@@ -70,26 +123,23 @@ func (a *Adapter) handleAdminInput(ctx *th.Context, message t.Message) error {
 		a.applyOutcome(ctx, adminID, outcome)
 
 		return nil
-	case reply.Text != "" || reply.RichMessage != nil:
-		// Ordinary conversation: resume the chain (history, stats, LLM).
-		return ctx.Next(t.Update{Message: &message})
-	default:
-		// The replied-to message's content is unavailable (stripped content,
-		// textless media stubs): fail closed — never the LLM.
-		outcome, err := a.controller.HandleReply(ctx, adminID, core.ReplyInput{
-			ReplyToMsgID:  reply.MessageID,
-			TextAvailable: false,
-			ReplyMsgID:    message.MessageID,
-		})
-		if err != nil {
-			a.logger.Error("admin ui input classification failed", "admin_id", adminID, "error", err)
+	}
 
-			return nil
-		}
-		a.applyOutcome(ctx, adminID, outcome)
+	// The replied-to message's content is unavailable (stripped content,
+	// textless media stubs): fail closed — never the LLM.
+	outcome, err := a.controller.HandleReply(ctx, adminID, core.ReplyInput{
+		ReplyToMsgID:  reply.MessageID,
+		TextAvailable: false,
+		ReplyMsgID:    message.MessageID,
+	})
+	if err != nil {
+		a.logger.Error("admin ui input classification failed", "admin_id", adminID, "error", err)
 
 		return nil
 	}
+	a.applyOutcome(ctx, adminID, outcome)
+
+	return nil
 }
 
 // errAdminFileMetadata names Telegram getFile (metadata) failures in the

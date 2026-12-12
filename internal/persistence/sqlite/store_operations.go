@@ -26,7 +26,7 @@ SELECT character_name, language, gender, default_interactivity_mode, default_aut
        show_reply_previews, default_preview_mode, keep_tool_history, web_search_enabled, chat_model, summarize_model,
        image_recognition_model, systemone_model, default_interaction_profile, decision_instructions,
        image_generation_enabled, image_generation_model, url_fetch_policy, image_recognition_enabled,
-       describe_images_before_deciding, updated_at, updated_by
+       describe_images_before_deciding, stale_message_age, updated_at, updated_by
 FROM global_settings
 WHERE id = 1
 `).Scan(
@@ -50,6 +50,7 @@ WHERE id = 1
 		&settings.URLFetchPolicy,
 		&imageRecognitionEnabled,
 		&describeImagesBeforeDeciding,
+		&settings.StaleMessageAge,
 		&updatedAt,
 		&settings.UpdatedBy,
 	)

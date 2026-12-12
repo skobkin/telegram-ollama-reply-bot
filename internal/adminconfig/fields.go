@@ -96,6 +96,7 @@ func GlobalFieldSpecs() []FieldSpec {
 		{Name: "default_auto_summary_enabled", Label: "Auto summary", Kind: KindBool},
 		{Name: "show_reply_previews", Label: "Show reply previews", Kind: KindBool},
 		{Name: "default_preview_mode", Label: "Preview mode", Kind: KindEnum, Enum: GlobalPreviewModeEnumOptions()},
+		{Name: "stale_message_age", Label: "Skip replies to messages older than", Kind: KindEnum, Enum: StaleMessageAgeEnumOptions(), Help: staleMessageAgeHelp},
 		{Name: "keep_tool_history", Label: "Keep tool history", Kind: KindBool, Help: keepToolHistoryHelp},
 		{Name: "web_search_enabled", Label: "Web search", Kind: KindBool, Help: webSearchHelp},
 		{Name: "url_fetch_policy", Label: "URL fetching", Kind: KindEnum, Enum: URLFetchPolicyEnumOptions(), Help: urlFetchPolicyHelp},
@@ -123,6 +124,7 @@ const (
 	imageRecognitionHelp = "Describes images users send, so replies and decisions can take them into account. Off keeps images out of both."
 
 	describeImagesBeforeDecidingHelp = "Whether the proactive decision may call the image recognizer. Off: the decision sees a description only if the image was already described and otherwise just knows a picture is attached; a reaction or reply still describes the pictures it answers. On: pictures are described first, so the decision sees them, at the cost of a vision request for each picture even when the bot then stays silent. History summaries describe images either way. Applies only while image recognition and a decision model are set."
+	staleMessageAgeHelp              = "Messages that waited longer than this, for example while the bot was paused or offline, are saved to history but get no reply, reaction or summary. Old commands are ignored."
 )
 
 // ChatFieldSpecs describes the editable per-chat settings fields.
@@ -203,6 +205,17 @@ func URLFetchPolicyEnumOptions() []EnumOption {
 	options := make([]EnumOption, 0, len(policies))
 	for _, policy := range policies {
 		options = append(options, EnumOption{Value: string(policy), Label: URLFetchPolicyLabel(policy)})
+	}
+
+	return options
+}
+
+// StaleMessageAgeEnumOptions derives enum options from the supported ages.
+func StaleMessageAgeEnumOptions() []EnumOption {
+	ages := StaleMessageAges()
+	options := make([]EnumOption, 0, len(ages))
+	for _, age := range ages {
+		options = append(options, EnumOption{Value: string(age), Label: StaleMessageAgeLabel(age)})
 	}
 
 	return options
@@ -333,5 +346,27 @@ func URLFetchPolicyLabel(policy URLFetchPolicy) string {
 		return "Off"
 	default:
 		return string(policy)
+	}
+}
+
+// StaleMessageAgeLabel returns the human-readable label of a stale message age.
+func StaleMessageAgeLabel(age StaleMessageAge) string {
+	switch age {
+	case "2m":
+		return "2 minutes"
+	case "5m":
+		return "5 minutes"
+	case "10m":
+		return "10 minutes"
+	case "30m":
+		return "30 minutes"
+	case "1h":
+		return "1 hour"
+	case "3h":
+		return "3 hours"
+	case staleMessageAgeOff:
+		return "Off (always reply)"
+	default:
+		return string(age)
 	}
 }

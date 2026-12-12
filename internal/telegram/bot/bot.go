@@ -72,10 +72,14 @@ type imageDescriber interface {
 // every administrative update (commands, callbacks, correlated replies,
 // chat-sharing events) terminates before conversation history and request
 // statistics. SyncCommandMenus pushes the Telegram command menus (called once
-// from Run, with a deadline).
+// from Run, with a deadline). IsAdminInput reports whether the adapter's input
+// route would consume the message (a matched pending prompt, the marker, or
+// the fail-closed case) rather than resume the chain; the old-message rule
+// drops such a message before it is recorded.
 type AdminUI interface {
 	RegisterRoutes(bh *th.BotHandler, botUserID int64, commandForMe th.Predicate)
 	SyncCommandMenus(ctx context.Context)
+	IsAdminInput(message t.Message) bool
 }
 
 type Bot struct {
@@ -132,6 +136,16 @@ type Bot struct {
 	// handlerDrainTimeout overrides the default shutdown wait for handlers;
 	// zero means handlerDrainTimeout. Set by tests.
 	handlerDrainTimeout time.Duration
+	// availability is the history source the update gate follows; nil
+	// means always available (SetAvailability).
+	availability state.AvailabilitySource
+	// gate is the update gate Run installed; nil before Run.
+	gate atomic.Pointer[updateGate]
+	// oldMessagesSkipped counts old messages answerableMessage stopped.
+	oldMessagesSkipped atomic.Int64
+	// futureDateWarnedAt is when the clock-skew warning was last logged
+	// (Unix nanoseconds; 0 for never).
+	futureDateWarnedAt atomic.Int64
 }
 
 func NewBot(
@@ -275,11 +289,13 @@ func (b *Bot) Run() error {
 	// Telegram uses its default set, which excludes message_reaction. Only
 	// consumed types are requested — anything else was already ignored by
 	// the route table. With non-nil params the timeout must be set
-	// explicitly (telego applies its default only to nil params).
+	// explicitly (telego applies its default only to nil params). Without a
+	// buffer a batch the update gate holds stays unconfirmed, so Telegram
+	// sends it again after a restart (docs/specs/history_service_integration.md §5).
 	updates, err := b.api.UpdatesViaLongPolling(b.ctx, &t.GetUpdatesParams{
 		Timeout:        longPollingTimeoutSeconds,
 		AllowedUpdates: []string{t.MessageUpdates, t.CallbackQueryUpdates, t.MessageReactionUpdates},
-	})
+	}, t.WithLongPollingBuffer(0))
 	if err != nil {
 		logger.Error("cannot get updates channel", "error", err)
 		sentry.CaptureException(err)
@@ -287,13 +303,23 @@ func (b *Bot) Run() error {
 		return ErrUpdatesChannel
 	}
 
-	bh, err := th.NewBotHandler(b.api, updates, th.WithErrorHandler(b.handleUpdateError))
+	src := b.availability
+	if src == nil {
+		src = state.AlwaysAvailable()
+	}
+	gate := newUpdateGate(updates, src, logger)
+	b.gate.Store(gate)
+
+	bh, err := th.NewBotHandler(b.api, gate.updates(), th.WithErrorHandler(b.handleUpdateError))
 	if err != nil {
 		logger.Error("cannot initialize bot handler", "error", err)
 		sentry.CaptureException(err)
 
 		return ErrHandlerInit
 	}
+	// Started only once the handler exists, so a failed initialization
+	// leaves no gate running that could take an update.
+	go gate.run(b.ctx)
 
 	defer b.stopHandlers(logger, bh)
 
@@ -335,14 +361,24 @@ func (b *Bot) Run() error {
 func (b *Bot) registerRoutes(bh *th.BotHandler) {
 	commandForMe := b.commandForThisBot()
 
+	// countRunningHandlers wraps every update's whole processing (see
+	// shutdown.go). The update gate's catch-up release signal reaches the
+	// handler context next, before any route can end the chain.
+	bh.Use(b.countRunningHandlers)
+	bh.Use(releaseUpdate)
+
 	// Request and access control. The DM restriction gate runs before the
 	// catalog so denied private messages leave no trace at all.
-	bh.Use(b.countRunningHandlers)
 	bh.Use(b.requestLogger)
 	bh.Use(b.publishIncomingMessage)
 	bh.Use(b.dmAdminsOnlyGate)
 	bh.Use(b.collectChatCatalog)
 	bh.Use(b.accessGate)
+
+	// Old messages: resolves the age once and drops the old messages the
+	// routes below would end before the history; the rest are recorded and
+	// stopped by answerableMessage.
+	bh.Use(b.dropStaleCommand)
 
 	// The interactive admin UI adapter registers its routes here (private
 	// admin commands, callbacks, correlated replies, chat sharing) so every
@@ -363,8 +399,10 @@ func (b *Bot) registerRoutes(bh *th.BotHandler) {
 	// LLM, the history, or the request statistics.
 	bh.HandleMessage(b.unknownCommandHandler, th.And(commandForMe, b.notAUserCommand()))
 
-	// Ephemeral state.
+	// Ephemeral state. answerableMessage ends the chain for a repeated, not
+	// recorded or old message, before the request statistics.
 	bh.Use(b.chatHistory)
+	bh.Use(b.answerableMessage)
 	bh.Use(b.chatTypeStatsCounter)
 
 	// Reactions on the bot's own messages. Reaction updates carry no Message

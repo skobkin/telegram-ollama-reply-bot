@@ -288,6 +288,8 @@ func GlobalFieldValue(settings GlobalSettings, field string) string {
 		return strconv.FormatBool(settings.ShowReplyPreviews)
 	case "default_preview_mode":
 		return string(settings.DefaultPreviewMode)
+	case "stale_message_age":
+		return string(settings.StaleMessageAge)
 	case "keep_tool_history":
 		return strconv.FormatBool(settings.KeepToolHistory)
 	case "web_search_enabled":

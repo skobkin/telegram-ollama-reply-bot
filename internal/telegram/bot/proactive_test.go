@@ -505,9 +505,14 @@ func decisionAnswers(intrusion, reactSuitable, replySuitable float64) map[string
 
 // --- update builders (mention/reply predicates match testBotID) ---
 
+// proactiveMessageIDs numbers proactiveGroupUpdate messages: a repeated
+// message ID is a redelivery, which gets no reply and no decision.
+var proactiveMessageIDs atomic.Int64
+
 func proactiveGroupUpdate(text string) tg.Update {
 	update := pipelineGroupUpdate(21, text)
 	update.UpdateID = 44
+	update.Message.MessageID = int(1000 + proactiveMessageIDs.Add(1))
 
 	return update
 }
@@ -1654,9 +1659,7 @@ func TestProactiveLogsStayIdentifierFree(t *testing.T) {
 	p.llm.buildErr = llm.ErrTemplateProcessing
 	p.llm.mu.Unlock()
 
-	second := proactiveGroupUpdate("second probe message")
-	second.Message.MessageID++ // a repeated ID would be a duplicate delivery, logged at ingress
-	p.deliver(t, second)
+	p.deliver(t, proactiveGroupUpdate("second probe message"))
 	waitFor(t, func() bool { return p.llm.buildCount() >= 1 })
 	time.Sleep(150 * time.Millisecond)
 

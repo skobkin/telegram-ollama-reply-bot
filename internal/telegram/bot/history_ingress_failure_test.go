@@ -1,7 +1,9 @@
 package bot
 
 import (
+	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"telegram-ollama-reply-bot/internal/state"
@@ -78,5 +80,115 @@ func TestApplyReactionChangeReportsUnresolvedOnStoreError(t *testing.T) {
 	}
 	if held := p.bot.pendingReactions.take(pendingReactionKey{chatID: attachmentChatID, messageID: 777}); len(held) != 1 {
 		t.Fatalf("held updates = %d, want the hold kept", len(held))
+	}
+}
+
+// toggleReactionStore fails reaction writes while failing is set.
+type toggleReactionStore struct {
+	state.ConversationStore
+	failing atomic.Bool
+	calls   atomic.Int32
+}
+
+func (s *toggleReactionStore) SetMessageReactions(ctx context.Context, chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) (state.ReactionResult, error) {
+	s.calls.Add(1)
+	if s.failing.Load() {
+		return state.ReactionResult{}, state.ErrUnavailable
+	}
+
+	return s.ConversationStore.SetMessageReactions(ctx, chatID, messageID, userID, updateSeq, reactions)
+}
+
+func heldReaction() []state.Reaction {
+	return []state.Reaction{{UserID: 42, Emoji: "🔥"}}
+}
+
+// heldTargetReactions returns the reactions stored on bot message 42, the
+// target the tests below hold reactions for.
+func heldTargetReactions(t *testing.T, store state.ConversationStore, scope state.ConversationScope) []state.Reaction {
+	t.Helper()
+
+	for _, message := range mustSnapshot(t, store, scope).Messages {
+		if message.MessageID == 42 {
+			return message.Reactions
+		}
+	}
+	t.Fatal("message 42 not in history")
+
+	return nil
+}
+
+// The outbox calls OnHistoryCommitted once a queued bot message is stored:
+// the reactions held for it are applied then. Messages without a real ID and
+// user messages are ignored.
+func TestOnHistoryCommittedReplaysHeldReactions(t *testing.T) {
+	t.Parallel()
+
+	store := newMemoryConversationStore()
+	p := newReactionTestBot(t, &dmCatalogSpy{}, store)
+	scope := state.ConversationScope{ChatID: attachmentChatID}
+	key := pendingReactionKey{chatID: attachmentChatID, messageID: 42}
+	p.bot.pendingReactions.hold(key, 42, 101, heldReaction())
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 42, Text: "answer"})
+
+	p.bot.OnHistoryCommitted(t.Context(), scope, state.Message{IsMe: true, MessageID: 0})
+	p.bot.OnHistoryCommitted(t.Context(), scope, state.Message{MessageID: 42})
+	if got := heldTargetReactions(t, store, scope); len(got) != 0 {
+		t.Fatalf("reactions applied for an ignored commit: %+v", got)
+	}
+
+	p.bot.OnHistoryCommitted(t.Context(), scope, state.Message{IsMe: true, MessageID: 42})
+	if got := heldTargetReactions(t, store, scope); len(got) != 1 || got[0].Emoji != "🔥" {
+		t.Fatalf("reactions after the commit = %+v, want the held one", got)
+	}
+}
+
+// A bot message the outbox queued is not in history yet: its held reactions
+// wait for OnHistoryCommitted instead of being replayed now.
+func TestQueuedBotMessageDefersReactionReplay(t *testing.T) {
+	t.Parallel()
+
+	inner := &toggleReactionStore{ConversationStore: newMemoryConversationStore()}
+	store := &outcomeStore{ConversationStore: inner, result: state.AppendResult{Status: state.AppendQueued}}
+	p := newReactionTestBot(t, &dmCatalogSpy{}, store)
+	scope := state.ConversationScope{ChatID: attachmentChatID}
+	key := pendingReactionKey{chatID: attachmentChatID, messageID: 42}
+	p.bot.pendingReactions.hold(key, 42, 101, heldReaction())
+
+	p.bot.RecordBotMessage(t.Context(), scope, state.Message{MessageID: 42, Text: "answer"})
+
+	if got := inner.calls.Load(); got != 0 {
+		t.Fatalf("held reactions replayed for a queued message: %d calls", got)
+	}
+	if held := p.bot.pendingReactions.take(key); len(held) != 1 {
+		t.Fatalf("held updates = %d, want the hold kept", len(held))
+	}
+}
+
+// A replay whose store call fails holds the update again; the next replay
+// applies it.
+func TestReplayFailureKeepsHold(t *testing.T) {
+	t.Parallel()
+
+	store := &toggleReactionStore{ConversationStore: newMemoryConversationStore()}
+	p := newReactionTestBot(t, &dmCatalogSpy{}, store)
+	scope := state.ConversationScope{ChatID: attachmentChatID}
+	key := pendingReactionKey{chatID: attachmentChatID, messageID: 42}
+	mustAppend(t, store, scope, state.Message{IsMe: true, MessageID: 42, Text: "answer"})
+	p.bot.pendingReactions.hold(key, 42, 101, heldReaction())
+
+	store.failing.Store(true)
+	p.bot.replayPendingReactions(t.Context(), attachmentChatID, 42)
+	if got := heldTargetReactions(t, store.ConversationStore, scope); len(got) != 0 {
+		t.Fatalf("reactions applied despite the failure: %+v", got)
+	}
+
+	store.failing.Store(false)
+	p.bot.replayPendingReactions(t.Context(), attachmentChatID, 42)
+	if got := heldTargetReactions(t, store.ConversationStore, scope); len(got) != 1 || got[0].Emoji != "🔥" {
+		t.Fatalf("reactions after the second replay = %+v, want the held one", got)
+	}
+	if held := p.bot.pendingReactions.take(key); len(held) != 0 {
+		t.Fatalf("held updates = %d after a successful replay, want none", len(held))
 	}
 }

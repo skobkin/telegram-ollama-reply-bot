@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
+	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 )
 
@@ -91,6 +92,37 @@ func TestCaptureWithReportsOnlyNonContextErrors(t *testing.T) {
 		{"canceled", fmt.Errorf("typing: %w", context.Canceled), 0},
 		{"safeerr deadline", safeerr.WrapTransport(errBackend, context.DeadlineExceeded), 0},
 		{"real failure", errBackend, 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			hub, transport := newCountingHub(t)
+			captureWith(hub, tt.err)
+
+			if got := transport.events.Load(); got != tt.want {
+				t.Fatalf("events sent = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// The history backend's outage, incompatibility and restart are reported by
+// the availability monitor and the admin alerts, so Capture drops them however
+// deep they are wrapped; other storage errors are still defects.
+func TestCaptureWithDropsHistoryAvailabilityErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want int32
+	}{
+		{"unavailable", fmt.Errorf("append message: %w", state.ErrUnavailable), 0},
+		{"incompatible", fmt.Errorf("hello: %w", state.ErrIncompatible), 0},
+		{"epoch changed", errors.Join(errBackend, fmt.Errorf("read tail: %w", state.ErrEpochChanged)), 0},
+		{"invalid", fmt.Errorf("search: %w", state.ErrInvalid), 1},
 	}
 
 	for _, tt := range tests {

@@ -174,17 +174,17 @@ func TestQuotedBotMessageFallsBackToWireTextWhenHistoryUnreadable(t *testing.T) 
 	}
 }
 
-// With the memory backend a save only fails on cancellation; the middleware
-// logs it and the update still reaches the later middlewares and handlers.
-func TestChatHistoryMiddlewareContinuesWhenSaveFails(t *testing.T) {
+// A failed save is logged and the update ends there: a reply would be built
+// from a history that does not hold the message (answerableMessage).
+func TestChatHistoryMiddlewareEndsChainWhenSaveFails(t *testing.T) {
 	history := &dmHistorySpy{appendErr: state.ErrUnavailable}
 	reached, stats, _ := runDMGateChainWith(t, config.BotConfig{AdminIDs: []int64{7}}, dmPrivateUpdate(2, "hello"), history)
 
 	if !reached || history.appended.Load() != 1 {
 		t.Fatalf("append must have been attempted once, got %d", history.appended.Load())
 	}
-	if got := stats.GeneralSnapshot().PrivateRequests; got != 1 {
-		t.Fatalf("the chain must continue after a failed save, private requests = %d", got)
+	if got := stats.GeneralSnapshot().PrivateRequests; got != 0 {
+		t.Fatalf("the chain must end after a failed save, private requests = %d", got)
 	}
 }
 

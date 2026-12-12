@@ -150,7 +150,7 @@ func quickHelloPolicy() helloPolicy {
 func TestStartupHelloPolicy(t *testing.T) {
 	t.Parallel()
 
-	if got, want := startupHelloPolicy(), (helloPolicy{attempts: 5, backoff: time.Second}); got != want {
+	if got, want := startupHelloPolicy(), (helloPolicy{attempts: 2, backoff: time.Second}); got != want {
 		t.Fatalf("startupHelloPolicy() = %+v, want %+v", got, want)
 	}
 }
@@ -192,17 +192,17 @@ func TestOpenStateStoresMemory(t *testing.T) {
 	cfg.State.Backend = config.StateBackendMemory
 	logs, _ := newStateTestLogs(t)
 
-	conversations, images, closeStores, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy())
+	backend, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy(), stateHooks{})
 	if err != nil {
 		t.Fatalf("openStateStores: %v", err)
 	}
-	defer closeStores()
+	defer closeStateBackend(t, backend)
 
-	appendAndReadTail(t, conversations)
-	if got := state.RecordBudget(conversations, time.Millisecond); got != time.Millisecond {
+	appendAndReadTail(t, backend.conversations)
+	if got := state.RecordBudget(backend.conversations, time.Millisecond); got != time.Millisecond {
 		t.Fatalf("the memory backend changed the record budget to %v", got)
 	}
-	if images == nil {
+	if backend.images == nil {
 		t.Fatal("no image store")
 	}
 	if got := daemon.requests.Load(); got != 0 {
@@ -219,11 +219,15 @@ func TestOpenStateStoresRemote(t *testing.T) {
 	cfg.State.IgnoredLimitVars = []string{"STATE__MAX_BYTES", "STATE__IMAGE_CACHE_TTL"}
 	logs, output := newStateTestLogs(t)
 
-	conversations, images, closeStores, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy())
+	backend, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy(), stateHooks{})
 	if err != nil {
 		t.Fatalf("openStateStores: %v", err)
 	}
-	defer closeStores()
+	defer closeStateBackend(t, backend)
+	conversations, images := backend.conversations, backend.images
+	if got := backend.availability.Status().State; got != state.Available {
+		t.Fatalf("availability = %v, want available", got)
+	}
 
 	appendAndReadTail(t, conversations)
 	// Confirmed sends get two of the client's operation budgets and a margin.
@@ -273,11 +277,11 @@ func TestOpenStateStoresWrongToken(t *testing.T) {
 	cfg.State.Remote.AuthToken = "wrong-token-0123456789abcdef012345"
 	logs, output := newStateTestLogs(t)
 
-	conversations, images, _, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy())
+	backend, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy(), stateHooks{})
 	if !errors.Is(err, state.ErrIncompatible) {
 		t.Fatalf("openStateStores: %v, want ErrIncompatible", err)
 	}
-	if conversations != nil || images != nil {
+	if backend.conversations != nil || backend.images != nil || backend.monitor != nil || backend.outbox != nil {
 		t.Fatal("a failed start returned stores")
 	}
 	if got := daemon.requests.Load(); got != 1 {
@@ -297,15 +301,30 @@ func TestOpenStateStoresUnreachable(t *testing.T) {
 
 	cfg := remoteStateConfig("http://historyd:" + stateTestPassword + "@" + address)
 	logs, output := newStateTestLogs(t)
+	edges := &edgeRecorder{}
 
-	conversations, _, _, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy())
-	if !errors.Is(err, state.ErrUnavailable) {
-		t.Fatalf("openStateStores: %v, want ErrUnavailable", err)
+	const backoff = 50 * time.Millisecond
+	before := time.Now()
+	backend, err := openStateStores(t.Context(), cfg, logs, helloPolicy{attempts: 3, backoff: backoff}, stateHooks{OnChange: edges.record})
+	returned := time.Now()
+	if err != nil {
+		t.Fatalf("openStateStores: %v, want a paused start", err)
 	}
-	if conversations != nil {
-		t.Fatal("a failed start returned stores")
+	defer closeStateBackend(t, backend)
+
+	// Paused: dated from the first failed attempt, not the last.
+	status := backend.availability.Status()
+	if status.State != state.Unavailable {
+		t.Fatalf("availability = %v, want unavailable", status.State)
 	}
-	requireNoStateSecrets(t, err.Error())
+	if status.Since.Before(before) || returned.Sub(status.Since) < 3*backoff {
+		t.Fatalf("since = %v, want the first attempt (between %v and %v)", status.Since, before, returned.Add(-3*backoff))
+	}
+	// The monitor announces the paused start itself, from zero.
+	got := edges.wait(t, 1)
+	if got[0].prev.State != 0 || got[0].next != status {
+		t.Fatalf("first edge = %+v, want zero -> %+v", got[0], status)
+	}
 	requireNoStateSecrets(t, output.String())
 
 	retries := output.records(t, "historyd hello failed, retrying")
@@ -313,14 +332,82 @@ func TestOpenStateStoresUnreachable(t *testing.T) {
 		t.Fatalf("retries = %d, want 2: %s", len(retries), output)
 	}
 	// The pause doubles.
-	for i, want := range []time.Duration{time.Millisecond, 2 * time.Millisecond} {
+	for i, want := range []time.Duration{backoff, 2 * backoff} {
 		if got := retries[i]["retry_in"]; got != want.String() {
 			t.Errorf("retry %d pause = %v, want %v", i+1, got, want)
 		}
 	}
-	failed := output.records(t, "historyd connection failed")
-	if len(failed) != 1 || failed[0]["attempts"] != float64(3) {
-		t.Fatalf("failure records = %v", failed)
+	paused := output.records(t, "history service unreachable, starting paused")
+	if len(paused) != 1 || paused[0]["level"] != "WARN" || paused[0]["attempts"] != float64(3) {
+		t.Fatalf("paused records = %v", paused)
+	}
+	if failed := output.records(t, "historyd connection failed"); len(failed) != 0 {
+		t.Fatalf("a paused start was logged as a failure: %v", failed)
+	}
+}
+
+func TestOpenStateStoresRecoversWhenDaemonStarts(t *testing.T) {
+	t.Parallel()
+
+	// The listener is open from the start and answers 503 until the daemon
+	// "starts", so no other server can take the port in between.
+	daemon := newStateTestDaemon(t)
+	daemon.unavailable.Store(1 << 40)
+	logs, _ := newStateTestLogs(t)
+	edges := &edgeRecorder{}
+
+	backend, err := openStateStores(t.Context(), remoteStateConfig(daemon.url), logs, quickHelloPolicy(), stateHooks{
+		OnChange:  edges.record,
+		Intervals: historyd.MonitorIntervals{Recovery: 10 * time.Millisecond, Health: time.Hour},
+	})
+	if err != nil {
+		t.Fatalf("openStateStores: %v", err)
+	}
+	defer closeStateBackend(t, backend)
+
+	message := state.Message{ChatID: stateTestScope.ChatID, TopicID: stateTestScope.TopicID, MessageID: 1, Name: "Alice", Text: "hello"}
+	result, err := backend.conversations.AppendMessage(t.Context(), stateTestScope, message)
+	if err != nil || result.Status != state.AppendQueued {
+		t.Fatalf("AppendMessage while paused = %+v, %v, want queued", result, err)
+	}
+
+	daemon.unavailable.Store(0)
+	if err := waitAvailable(t, backend.availability); err != nil {
+		t.Fatalf("the backend did not recover: %v", err)
+	}
+	// The append made while paused is the daemon's now.
+	requireRetained(t, daemon.stores.Conversations(), "hello")
+
+	got := edges.wait(t, 2)
+	if got[0].next.State != state.Unavailable || got[1].prev.State != state.Unavailable || got[1].next.State != state.Available {
+		t.Fatalf("edges = %+v, want zero -> unavailable -> available", got)
+	}
+}
+
+func TestOpenStateStoresMemoryAlwaysAvailable(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{State: config.StateConfig{Backend: config.StateBackendMemory}}
+	logs, _ := newStateTestLogs(t)
+	edges := &edgeRecorder{}
+
+	backend, err := openStateStores(t.Context(), cfg, logs, quickHelloPolicy(), stateHooks{OnChange: edges.record})
+	if err != nil {
+		t.Fatalf("openStateStores: %v", err)
+	}
+	defer closeStateBackend(t, backend)
+
+	if backend.monitor != nil || backend.outbox != nil {
+		t.Fatal("the memory backend has a monitor or an outbox")
+	}
+	if got := backend.availability.Status().State; got != state.Available {
+		t.Fatalf("availability = %v, want available", got)
+	}
+	if backend.availability.Changed() != nil {
+		t.Fatal("the memory backend's availability can change")
+	}
+	if got := edges.snapshot(); len(got) != 0 {
+		t.Fatalf("the memory backend announced %+v", got)
 	}
 }
 
@@ -331,16 +418,19 @@ func TestOpenStateStoresRetriesUnavailableDaemon(t *testing.T) {
 	daemon.unavailable.Store(2)
 	logs, _ := newStateTestLogs(t)
 
-	conversations, _, closeStores, err := openStateStores(t.Context(), remoteStateConfig(daemon.url), logs, quickHelloPolicy())
+	backend, err := openStateStores(t.Context(), remoteStateConfig(daemon.url), logs, quickHelloPolicy(), stateHooks{})
 	if err != nil {
 		t.Fatalf("openStateStores: %v", err)
 	}
-	defer closeStores()
+	defer closeStateBackend(t, backend)
 
 	if got := daemon.requests.Load(); got != 3 {
 		t.Fatalf("requests = %d, want 3", got)
 	}
-	appendAndReadTail(t, conversations)
+	if got := backend.availability.Status().State; got != state.Available {
+		t.Fatalf("availability = %v, want available", got)
+	}
+	appendAndReadTail(t, backend.conversations)
 }
 
 func TestOpenStateStoresCanceledDuringBackoff(t *testing.T) {
@@ -360,7 +450,7 @@ func TestOpenStateStoresCanceledDuringBackoff(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, _, _, err := openStateStores(ctx, remoteStateConfig(daemon.url), logs, helloPolicy{attempts: 3, backoff: time.Hour})
+		_, err := openStateStores(ctx, remoteStateConfig(daemon.url), logs, helloPolicy{attempts: 3, backoff: time.Hour}, stateHooks{})
 		done <- err
 	}()
 
@@ -397,11 +487,15 @@ func TestOpenStateStoresReportsDaemonRestart(t *testing.T) {
 
 	daemon := newStateTestDaemon(t)
 	logs, _ := newStateTestLogs(t)
-	conversations, _, closeStores, err := openStateStores(t.Context(), remoteStateConfig(daemon.url), logs, quickHelloPolicy())
+	var epochChanges atomic.Int64
+	backend, err := openStateStores(t.Context(), remoteStateConfig(daemon.url), logs, quickHelloPolicy(), stateHooks{
+		OnEpochChange: func() { epochChanges.Add(1) },
+	})
 	if err != nil {
 		t.Fatalf("openStateStores: %v", err)
 	}
-	defer closeStores()
+	defer closeStateBackend(t, backend)
+	conversations := backend.conversations
 	appendAndReadTail(t, conversations)
 
 	daemon.restart(t)
@@ -413,6 +507,9 @@ func TestOpenStateStoresReportsDaemonRestart(t *testing.T) {
 	const want = "historyd restarted: conversation history was reset"
 	if got := recorder.count(want); got != 1 {
 		t.Fatalf("sentry %q events = %d, want 1", want, got)
+	}
+	if got := epochChanges.Load(); got != 1 {
+		t.Fatalf("OnEpochChange calls = %d, want 1", got)
 	}
 }
 
@@ -454,5 +551,68 @@ func requireNoStateSecrets(t *testing.T, text string) {
 		if strings.Contains(text, secret) {
 			t.Errorf("%q leaked into %q", secret, text)
 		}
+	}
+}
+
+// closeStateBackend stops what openStateStores started, in shutdown order.
+func closeStateBackend(t *testing.T, b stateBackend) {
+	t.Helper()
+
+	if b.outbox != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 3*time.Second)
+		defer cancel()
+		b.outbox.Close(ctx)
+	}
+	if b.monitor != nil {
+		b.monitor.Stop()
+	}
+	if b.close != nil {
+		b.close()
+	}
+}
+
+func waitAvailable(t *testing.T, src state.AvailabilitySource) error {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	return state.WaitAvailable(ctx, src)
+}
+
+type availabilityEdge struct{ prev, next state.AvailabilityStatus }
+
+// edgeRecorder records the OnChange calls.
+type edgeRecorder struct {
+	mu    sync.Mutex
+	edges []availabilityEdge
+}
+
+func (r *edgeRecorder) record(prev, next state.AvailabilityStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.edges = append(r.edges, availabilityEdge{prev: prev, next: next})
+}
+
+func (r *edgeRecorder) snapshot() []availabilityEdge {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return append([]availabilityEdge(nil), r.edges...)
+}
+
+// wait returns the edges once there are at least n.
+func (r *edgeRecorder) wait(t *testing.T, n int) []availabilityEdge {
+	t.Helper()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if got := r.snapshot(); len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("edges = %+v, want at least %d", r.snapshot(), n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

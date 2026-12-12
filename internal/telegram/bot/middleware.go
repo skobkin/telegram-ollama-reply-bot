@@ -16,6 +16,24 @@ import (
 // requestContextMessageDataKey is the context key for storing processed message data in request context
 const requestContextMessageDataKey = "message_data"
 
+// ingressOutcome is what the ingress append did with an incoming message.
+type ingressOutcome int
+
+const (
+	// ingressNotRecorded: the append failed, or the outbox queued the
+	// message (it cannot be read yet). The zero value, so a missing outcome
+	// fails closed.
+	ingressNotRecorded ingressOutcome = iota
+	// ingressRecorded: the message was stored.
+	ingressRecorded
+	// ingressRepeated: the message was already stored; a redelivery.
+	ingressRepeated
+)
+
+// ingressOutcomeKey carries chatHistory's ingressOutcome on the handler
+// context.
+type ingressOutcomeKey struct{}
+
 // dmAdminsOnlyGate enforces BOT__DM_ADMINS_ONLY: when enabled, private-chat
 // messages from non-admin users are dropped before any catalog, whitelist,
 // history, stats, command, or LLM side effect. Admins are identified solely by
@@ -191,20 +209,66 @@ func (b *Bot) chatHistory(ctx *th.Context, update t.Update) error {
 	pinned, _ := state.WithEpochPin(b.handlerContext(ctx))
 	ctx = ctx.WithContext(pinned)
 
-	// Save to history. A failed save does not stop the update: handlers still
-	// get the message from the request context.
+	// Save to history. The outcome goes on the handler context, where
+	// answerableMessage decides whether the message is answered.
 	result, err := b.saveChatMessageToHistory(b.handlerContext(ctx), msgData)
+	// A catch-up update is done once the append returned, whatever the
+	// outcome: the gate may release the next one.
+	markUpdateRecorded(ctx)
+	outcome := ingressNotRecorded
 	switch {
 	case err != nil:
 		logger.Error("cannot save message to history",
 			"chat_id", message.Chat.ID, "message_id", message.MessageID, "error", err)
 		errreport.Capture(err)
+	case result.Status == state.AppendQueued:
+		logger.Info("message queued for history, not answering",
+			"chat_id", message.Chat.ID, "message_id", message.MessageID)
 	case result.Status == state.AppendAlreadyPresent:
-		// A redelivered update: the message is already retained and nothing
-		// changed. Skipping the reply for it is a separate concern.
 		logger.Debug("message already in history",
 			"chat_id", message.Chat.ID, "message_id", message.MessageID)
+		outcome = ingressRepeated
+	case result.Status == state.AppendStored:
+		outcome = ingressRecorded
 	}
+	ctx = ctx.WithValue(ingressOutcomeKey{}, outcome)
 
 	return ctx.Next(update)
+}
+
+// answerableMessage is registered right after chatHistory. It ends the chain
+// for a message that was repeated (handled on its first delivery), not
+// recorded (a reply would be built from a history without it), or old
+// (dropStaleCommand's verdict): such a message gets no reply, proactive
+// decision, link auto-summary or request statistics. Other updates pass.
+func (b *Bot) answerableMessage(ctx *th.Context, update t.Update) error {
+	if update.Message == nil {
+		return ctx.Next(update)
+	}
+
+	outcome, _ := ctx.Value(ingressOutcomeKey{}).(ingressOutcome)
+	var reason string
+	switch {
+	case outcome == ingressRepeated:
+		reason = "repeated"
+	case outcome != ingressRecorded:
+		reason = "not_recorded"
+	default:
+		age, old := oldMessageAge(ctx)
+		if !old {
+			return ctx.Next(update)
+		}
+		b.oldMessagesSkipped.Add(1)
+		// INFO, unlike the other reasons: a clock ahead of Telegram's or a
+		// backlog after an outage silences the bot, and this line says why.
+		b.handlerLogger(ctx).Info("not answering old message", "reason", "old",
+			"age", age.Round(time.Second),
+			"chat_id", update.Message.Chat.ID, "message_id", update.Message.MessageID)
+
+		return nil
+	}
+
+	b.handlerLogger(ctx).Debug("not answering message", "reason", reason)
+
+	return nil
 }

@@ -60,7 +60,7 @@ var sectionTable = []Section{
 		Title: "💬 Replies & history",
 		Global: []string{
 			"show_reply_previews", "default_preview_mode", "processing_timeout",
-			"history_window", "history_summary_threshold",
+			"history_window", "history_summary_threshold", "stale_message_age",
 		},
 		Chat: []string{"preview_mode"},
 	},

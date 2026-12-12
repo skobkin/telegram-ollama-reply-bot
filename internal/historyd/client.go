@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -64,6 +65,39 @@ type Client struct {
 
 	mu    sync.Mutex
 	epoch string
+
+	observer atomic.Pointer[callObserver]
+}
+
+// callObserver receives the final outcome of a finished call (see observe).
+type callObserver func(rpc string, err error)
+
+// setObserver registers fn to be told the outcome of every client call, or
+// clears it when fn is nil. The monitor is its one user.
+func (c *Client) setObserver(fn func(rpc string, err error)) {
+	if fn == nil {
+		c.observer.Store(nil)
+
+		return
+	}
+	obs := callObserver(fn)
+	c.observer.Store(&obs)
+}
+
+// observe reports the final outcome of one public call to the observer. The
+// probes (Hello, Health) are the monitor's own and are not reported, nor is
+// an error the caller's own context caused: neither says anything about the
+// daemon.
+func (c *Client) observe(rpc string, err error) {
+	if rpc == helloRPC || rpc == healthRPC {
+		return
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	if obs := c.observer.Load(); obs != nil {
+		(*obs)(rpc, err)
+	}
 }
 
 // NewClient returns a Client for cfg. It does no I/O. Its errors never carry
@@ -188,7 +222,7 @@ func helloError(err error) error {
 
 // Health is the daemon liveness check.
 func (c *Client) Health(ctx context.Context) error {
-	_, _, err := call(ctx, c, "Health", callPlain, c.system.Health, &historydv1.HealthRequest{})
+	_, _, err := call(ctx, c, healthRPC, callPlain, c.system.Health, &historydv1.HealthRequest{})
 
 	return err
 }

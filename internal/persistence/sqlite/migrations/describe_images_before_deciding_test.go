@@ -56,8 +56,8 @@ func TestV19AddsDescribeImagesBeforeDecidingOffAndInheriting(t *testing.T) {
 	}
 
 	var version int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 19 {
-		t.Fatalf("schema version %d (%v), want 19", version, err)
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != targetSchemaVersion {
+		t.Fatalf("schema version %d (%v), want %d", version, err, targetSchemaVersion)
 	}
 
 	// Re-running is a no-op.

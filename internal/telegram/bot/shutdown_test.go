@@ -49,6 +49,8 @@ func (r handlerRoute) RegisterRoutes(bh *th.BotHandler, _ int64, _ th.Predicate)
 
 func (handlerRoute) SyncCommandMenus(context.Context) {}
 
+func (handlerRoute) IsAdminInput(tg.Message) bool { return false }
+
 // shutdownHarness runs a bot whose single update is held in a test-controlled
 // handler.
 type shutdownHarness struct {

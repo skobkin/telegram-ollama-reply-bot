@@ -569,10 +569,53 @@ func Run(ctx context.Context) (runErr error) {
 	// Providers without an API key are shown as unavailable; with none at
 	// all, the web search settings would be no-ops and are hidden.
 	searchSource := searchWiring(searchRouter, rejectedSearch, &adminDeployment)
-	// Conversation history and the image cache. The remote backend must answer
-	// before polling starts. The deferred close lets the stores outlive the
-	// participation drain and the final flushes.
-	conversations, images, closeStores, err := openStateStores(ctx, cfg, logManager, startupHelloPolicy())
+	// One deferred cleanup stops what is created around the history backend
+	// on every exit path: the outbox's final flush, the monitor, the alerter,
+	// the dispatcher, then the stores. It runs after the statistics persister
+	// and the tool runtime (deferred later) and before Sentry's flush.
+	shutdown := &historyShutdown{logger: logger}
+	defer shutdown.close(ctx)
+
+	// Execution event dispatcher: publishes run/tool lifecycle and chat
+	// interaction events to in-process subscribers (the live preview
+	// renderer, the admin UI menu re-creation). Nothing is persisted; no
+	// authoritative result depends on it. Created before the alerter and the
+	// services that publish through the event-wrapped Telegram sender below.
+	dispatcher := execution.NewDispatcher(execution.DispatcherConfig{QueueSize: 256}, logManager.Logger("execution"))
+	dispatcher.Start(ctx)
+	shutdown.dispatcher = dispatcher
+
+	// Admin alerts go out through their own Telegram client. The alerter exists
+	// for both backends; only the remote one has alert sources.
+	alerter, err := newHistoryAlerter(cfg, scrubber, logManager, dispatcher)
+	if err != nil {
+		logger.Error("admin alerts initialization failed", "error", err)
+		sentry.CaptureException(err)
+
+		return err
+	}
+	shutdown.alerter = alerter
+	alerts := historyAlerts{alerter: alerter, logger: logger, capture: captureSentryMessage}
+	if cfg.State.Backend == config.StateBackendRemote {
+		if err := registerHistoryAlerts(alerter); err != nil {
+			logger.Error("history alerts registration failed", "error", err)
+			sentry.CaptureException(err)
+
+			return err
+		}
+		if !hasAlertRecipients(cfg.Bot.AdminIDs) {
+			logger.Warn("no administrators configured: history service alerts go only to logs and Sentry")
+		}
+	}
+
+	// Conversation history and the image cache. The remote backend asks the
+	// daemon first and starts paused when it cannot be reached. The deferred
+	// cleanup lets the stores outlive the participation drain and the final
+	// flushes.
+	backend, err := openStateStores(ctx, cfg, logManager, startupHelloPolicy(), stateHooks{
+		OnChange:      alerts.onChange,
+		OnEpochChange: alerts.onEpochChange,
+	})
 	if err != nil {
 		// A shutdown signal during the wait is not a failure to report.
 		if !errors.Is(err, context.Canceled) {
@@ -581,17 +624,10 @@ func Run(ctx context.Context) (runErr error) {
 
 		return err
 	}
-	defer closeStores()
+	shutdown.backend = backend
+	conversations, images := backend.conversations, backend.images
 
 	sanitizer := markdown.NewTgMarkdownV2Sanitizer()
-
-	// Execution event dispatcher: publishes run/tool lifecycle and chat
-	// interaction events to in-process subscribers (the live preview
-	// renderer, the admin UI menu re-creation). Nothing is persisted; no
-	// authoritative result depends on it. Created before the services that
-	// publish through the event-wrapped Telegram sender below.
-	dispatcher := execution.NewDispatcher(execution.DispatcherConfig{QueueSize: 256}, logManager.Logger("execution"))
-	dispatcher.Start(ctx)
 
 	// Telegram sends that can land in a chat the bot serves are wrapped so
 	// every visible message publishes MessageSent: reminders delivered into
@@ -708,6 +744,12 @@ func Run(ctx context.Context) (runErr error) {
 	// The bot works with the identity verified at startup. It is set before the
 	// scheduler or the tools can record a bot message, and before Run.
 	botService.SetIdentity(botUser)
+	// The update gate follows the history availability; reactions held for a
+	// queued bot message are replayed once the outbox stores it.
+	botService.SetAvailability(backend.availability)
+	if backend.outbox != nil {
+		backend.outbox.SetOnCommitted(botService.OnHistoryCommitted)
+	}
 
 	// Interactive admin UI: controller (sessions, screens) plus the Telegram
 	// adapter that renders it. Ephemeral by design — sessions and pendings
@@ -882,6 +924,11 @@ func Run(ctx context.Context) (runErr error) {
 		logger.Error("final statistics flush failed; recently collected statistics may be lost", "error", err)
 		sentry.CaptureException(err)
 	}
+	// The history writers have been joined, except the reminder scheduler,
+	// whose appends after the outbox's Close go straight to the store: flush
+	// the outbox on a live, bounded context, then stop the monitor and the
+	// alerter.
+	shutdown.stopHistory(ctx)
 	if runErr != nil {
 		// Bot.Run already reports the underlying failure to Sentry on every
 		// error path; a second generic event here carries no diagnostics.

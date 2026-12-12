@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -82,12 +83,36 @@ const maxAttempts = 3
 // helloRPC is the one RPC sent without an epoch header.
 const helloRPC = "Hello"
 
+// healthRPC is the liveness probe.
+const healthRPC = "Health"
+
 // Errors for a context error the caller did not cause: the client's own
 // budget ran out, or the request was canceled under a live caller.
 var (
 	errRemoteTimeout  = fmt.Errorf("historyd: timeout: %w", state.ErrUnavailable)
 	errRemoteCanceled = fmt.Errorf("historyd: request canceled: %w", state.ErrUnavailable)
 )
+
+// NotSent reports that err is a failed client call whose request certainly
+// never reached the daemon: the call's transport cause holds a *net.OpError of
+// a dial or a *net.DNSError. Nothing else qualifies: a reset or EOF on a reused
+// connection, a timeout, a Hello error (it drops the cause), nil and foreign
+// errors are all false. It is only meaningful for a call that is sent once
+// (callWriteOnce, callPlain), as a retried call may have failed on an attempt
+// after an earlier one was sent.
+func NotSent(err error) bool {
+	var ce *callError
+	if !errors.As(err, &ce) || ce.cause == nil {
+		return false
+	}
+	var dns *net.DNSError
+	if errors.As(ce.cause, &dns) {
+		return true
+	}
+	var op *net.OpError
+
+	return errors.As(ce.cause, &op) && op.Op == "dial"
+}
 
 // callError is a failed call's mapped error plus what only Hello reports: the
 // Connect code and, on a transport failure, the cause. Its text and its
@@ -111,6 +136,10 @@ func (e *callError) Unwrap() error { return e.err }
 // context.DeadlineExceeded when the caller caused them. A deadline is the
 // caller's when its own deadline was the binding one or has passed; the
 // client's budget running out is ErrUnavailable.
+//
+// The final outcome is reported once to the client's observer (Client.observe),
+// not once per attempt. A pin failure raised before anything is sent is the
+// caller's turn failing, not the daemon, and is not reported.
 func call[Req, Res any](
 	ctx context.Context,
 	c *Client,
@@ -122,9 +151,17 @@ func call[Req, Res any](
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	reported := true
+	defer func() {
+		if reported {
+			c.observe(name, err)
+		}
+	}()
 	pin := state.EpochPinFrom(ctx)
 	if kind.checksPin() {
 		if err := pin.Err(); err != nil {
+			reported = false
+
 			return nil, false, err
 		}
 	}
@@ -144,6 +181,7 @@ func call[Req, Res any](
 		if kind.checksPin() {
 			if bound := pin.Epoch(); bound != "" && bound != sent {
 				pin.Fail(errRemoteEpochChanged)
+				reported = false
 
 				return nil, retried, errRemoteEpochChanged
 			}

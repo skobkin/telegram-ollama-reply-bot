@@ -179,6 +179,7 @@ var fieldCodes = map[string]string{
 	"keep_tool_history":               "kh",
 	"web_search_enabled":              "ws",
 	"url_fetch_policy":                "uf",
+	"stale_message_age":               "sa",
 	"image_generation_enabled":        "ig",
 	"chat_model":                      "cm",
 	"summarize_model":                 "sm",

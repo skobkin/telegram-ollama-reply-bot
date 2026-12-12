@@ -36,6 +36,9 @@ const (
 	// AppendAlreadyPresent means a message with the same chat and message ID
 	// was already stored; nothing changed.
 	AppendAlreadyPresent
+	// AppendQueued means a write outbox accepted the message and will store
+	// it later; it cannot be read yet. Only the outbox returns it.
+	AppendQueued
 )
 
 // AppendResult is the result of ConversationStore.AppendMessage.

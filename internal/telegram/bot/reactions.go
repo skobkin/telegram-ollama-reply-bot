@@ -283,7 +283,8 @@ func (p *pendingReactionBuffer) dropOldestLocked(now time.Time) {
 
 // replayPendingReactions applies held reaction updates once the reply they
 // target is recorded in history, in Telegram update order, so reactions that
-// arrived during the send response are neither dropped nor reordered.
+// arrived during the send response are neither dropped nor reordered. An
+// update whose store call fails is held again for a later replay.
 // Replay mutates history directly and never re-publishes ReactionChanged:
 // each update published its event once, at ingress eligibility.
 func (b *Bot) replayPendingReactions(ctx context.Context, chatID int64, messageID int) {
@@ -295,10 +296,14 @@ func (b *Bot) replayPendingReactions(ctx context.Context, chatID int64, messageI
 	logger := b.loggerFromContext(ctx).With("chat_id", chatID, "message_id", messageID)
 	logger.Debug("replaying reactions held during send", "updates", len(held))
 
+	key := pendingReactionKey{chatID: chatID, messageID: messageID}
 	for _, update := range held {
 		result, err := b.history.SetMessageReactions(ctx, chatID, messageID, update.userID, update.updateSeq, update.reactions)
 		if err != nil {
-			logger.Warn("cannot replay held reaction",
+			// Held again with its original update seq: a later replay
+			// applies it, or it expires pendingReactionTTL after this hold.
+			b.pendingReactions.hold(key, update.userID, update.updateSeq, update.reactions)
+			logger.Warn("cannot replay held reaction, holding it again",
 				"user_id", update.userID, "update_seq", update.updateSeq, "error", err)
 
 			continue

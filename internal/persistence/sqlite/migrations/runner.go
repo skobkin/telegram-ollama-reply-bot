@@ -13,7 +13,7 @@ import (
 // tests), and its global column joins every site that lists
 // describe_images_before_deciding (store_helpers.go, store_operations.go).
 // Remove this note after the rebase.
-const targetSchemaVersion = 19
+const targetSchemaVersion = 20
 
 // migrationStep is one schema version. Exactly one of apply and applyEnv is
 // set; applyEnv also receives the environment snapshot, for steps that move
@@ -45,6 +45,7 @@ var schemaMigrations = []migrationStep{
 	{version: 17, name: "add_url_fetch_policy", apply: migrateV17AddURLFetchPolicy},
 	{version: 18, name: "move_runtime_settings_to_database", applyEnv: migrateV18MoveRuntimeSettingsToDatabase},
 	{version: 19, name: "add_describe_images_before_deciding", apply: migrateV19AddDescribeImagesBeforeDeciding},
+	{version: 20, name: "add_stale_message_age", apply: migrateV20AddStaleMessageAge},
 }
 
 func Apply(ctx context.Context, db *sql.DB, log *slog.Logger, opts ...Option) error {

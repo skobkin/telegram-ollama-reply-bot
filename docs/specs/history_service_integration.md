@@ -16,13 +16,19 @@ There is never a fallback to a local store.
 
 ## 2. Startup
 
-The bot sends `Hello` with bounded retries.
+The bot sends `Hello` up to twice, one second apart. More attempts would only delay intake, since an
+unreachable daemon does not stop the start; two still catch a bad token on a running daemon.
 
 | Outcome | Behaviour |
 |---|---|
 | Invalid configuration | Exit non-zero |
-| Daemon rejects the bot (token or protocol) | Exit non-zero, no admin DM |
-| Daemon unreachable | Start paused and raise the `historyd.unavailable` alert (not yet implemented: until the outage handling lands, exit non-zero) |
+| Daemon rejects the bot (token or protocol), or `Hello` fails with any other non-transient error | Exit non-zero, no admin DM |
+| Daemon unreachable (only then) | Start paused (`unavailable` since the first failed attempt, logged at WARN) and raise the `historyd.unavailable` alert |
+
+A bad token on a daemon that only comes up after the bot started never makes the bot exit: the
+paused bot's first successful contact finds the rejection, the bot becomes `incompatible` and the
+administrators get the `historyd.incompatible` alert. A paused start whose daemon answers within the
+alert's grace sends no message.
 
 ## 3. Client behaviour
 
@@ -44,7 +50,8 @@ The bot sends `Hello` with bounded retries.
 - `AlreadyPresent` is reported to callers only when the first attempt returned it; after a retry the
   client reports the message as appended.
 - The client tracks the daemon epoch. A turn pins the epoch at ingress, but only when its ingress
-  append succeeded; until the outage handling lands, a turn whose append failed is still answered.
+  append succeeded. A message whose ingress append failed, or was queued in the outbox (§6), is not
+  answered, and neither is a repeated delivery (§7).
 - The turn fails closed when a later history read or summary commit sees another epoch. Writes
   ignore the pin, so a restart with no later read still delivers a reply built from one complete
   history. An in-flight summary commit from an old epoch is rejected.
@@ -67,8 +74,11 @@ While not `available` the bot consumes no Telegram updates, admin commands inclu
   the source closes, so shutdown and polling failure detection keep working.
 - Long polling uses no buffer, so a blocked batch stays unconfirmed and Telegram sends it again
   after a bot restart.
+- While paused the gate does not read from Telegram at all, so nothing is confirmed. A poller that
+  stops during a pause is noticed only after recovery.
 - After recovery the backlog is released one update at a time, each waiting until it is recorded,
-  so history keeps Telegram's order.
+  so history keeps Telegram's order. One step waits at most 30 seconds, then the next update goes
+  through. The catch-up ends at the first update dated at least 5 seconds after the reopening.
 
 Telegram keeps undelivered updates for 24 hours.
 
@@ -77,11 +87,26 @@ Telegram keeps undelivered updates for 24 hours.
 A bounded in-RAM queue of appends that could not reach the daemon. It wraps the store, so every
 recording path uses it. It is never read, so it is not a second store.
 
+- An append that fails because the daemon cannot be reached is queued when it has a message ID (the
+  daemon deduplicates by ID). An append without one is queued only when its request certainly never
+  reached the daemon (a failed dial or name lookup); otherwise it may have been stored and is counted
+  lost.
 - While it holds anything, all appends queue behind it. It is flushed in order before the gate
-  reopens.
-- Overflow drops the oldest entries, counted and logged.
-- Work that depends on a recorded message (held reaction replay) runs after the entry is committed.
-- It is flushed once at shutdown, within a bound. Remaining entries are lost and counted.
+  reopens: the gate follows the outbox, which is available only when the daemon is and the queue is
+  empty.
+- Reads go to the daemon while it holds entries, and see a consistent prefix: the history as of the
+  moment the queue started, since everything later queues behind it, not a history with holes.
+- It holds at most 1000 entries and 4 MiB. Overflow drops the oldest entries, counted and logged.
+- An entry that fails 5 times within one period in which the daemon is `available` is dropped and
+  counted lost, so a message the daemon never takes cannot pause the bot forever. The count starts
+  over when the daemon leaves `available`, so failures at the onset of separate outages do not add
+  up.
+- Work that depends on a recorded message runs after the entry is committed: a reaction held for a
+  queued bot message is replayed once the outbox stores that message. A replay that fails is held
+  again, but it is usually lost when its 15-second hold runs out; it is not retried.
+- Reaction updates are not queued. One handled as the daemon goes away is held for its message for
+  15 seconds and then lost.
+- It is flushed once at shutdown, within 3 seconds. Remaining entries are lost and counted.
 
 It serves static reminders, which are delivered on time; bot messages sent as the daemon went away;
 and incoming messages already being handled, which are recorded but not answered. Remembered search
@@ -106,11 +131,16 @@ normal failure path.
 
 ## 7. Repeated and old messages
 
-- A repeated delivery (`AlreadyPresent`) is treated as handled and gets no reply.
-- A message older than a configurable age (admin setting, default 10 minutes) is recorded but gets
-  no reply, proactive participation, link auto-summary or bot reaction. Old commands are ignored,
-  including admin commands and replies to admin prompts. Callback queries are not age-checked. This
-  applies to both backends.
+- A repeated delivery (`AlreadyPresent` on the first attempt) is treated as handled and gets no
+  reply.
+- A message older than a configurable age is recorded but gets no reply, proactive participation,
+  link auto-summary or bot reaction. The global admin setting `stale_message_age` ("Skip replies to
+  messages older than") takes `2m`, `5m`, `10m` (default), `30m`, `1h`, `3h` or `off`. A message
+  without a date is never old. This applies to both backends.
+- Old messages that would be handled before history are dropped unrecorded: admin commands,
+  `/stats`, `/reset`, unknown commands, replies to admin prompts and shared chats sent to the admin
+  menu. Old user commands (`/start`, `/help`, `/summarize` and its alias `/s`) are recorded but not
+  handled. Callback queries are not age-checked.
 - Message dates far in the future are logged as probable clock skew.
 
 ## 8. `/stats`
