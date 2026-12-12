@@ -30,8 +30,12 @@ func toolRunFailureOf(err error) statistics.ToolRunFailure {
 // failed, cancelled and timed-out turns keep their tool statistics.
 func toolTurnObservationOf(epoch uint64, chatID int64, trigger llmcontext.TriggerKind, generationModel string, advertised []string, records []tooluse.ToolCallRecord, runErr error) statistics.ToolTurnObservation {
 	mode := statistics.ToolModeExplicit
-	if trigger == llmcontext.TriggerProactive {
+	switch trigger {
+	case llmcontext.TriggerProactive:
 		mode = statistics.ToolModeProactive
+	case llmcontext.TriggerScheduled:
+		mode = statistics.ToolModeScheduled
+	case llmcontext.TriggerMention, llmcontext.TriggerReply, llmcontext.TriggerPrivate:
 	}
 
 	obs := statistics.ToolTurnObservation{

@@ -85,6 +85,7 @@ const (
 	ActionSchedulePause       = "schedule.pause"
 	ActionScheduleResume      = "schedule.resume"
 	ActionScheduleRemove      = "schedule.remove"
+	ActionScheduleRun         = "schedule.run"
 	ActionProfileCreate       = "profile.create"
 	ActionProfileUpdate       = "profile.update"
 	ActionProfileDelete       = "profile.delete"

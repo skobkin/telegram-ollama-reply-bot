@@ -288,7 +288,7 @@ func TestLLMQuerySuffixAndScopeBar(t *testing.T) {
 		t.Errorf("the LLM bar must have no chat, profile or decision-model select: %+v", bar)
 	}
 
-	if len(bar.Kinds) != 6 || len(bar.Origins) != 4 || !bar.Narrowed || bar.Label != "kind Tool turn, origin Explicit" {
+	if len(bar.Kinds) != 6 || len(bar.Origins) != 5 || !bar.Narrowed || bar.Label != "kind Tool turn, origin Explicit" {
 		t.Errorf("bar = %+v", bar)
 	}
 

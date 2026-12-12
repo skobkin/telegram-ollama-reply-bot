@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -73,6 +74,13 @@ type turnOptions struct {
 	// live, so the turn keeps describing the character its operation
 	// started with. Nil keeps the ordinary live rendering (explicit turns).
 	persona *llm.CapturedPersona
+	// scheduled is the scheduled task a TriggerScheduled turn runs; its
+	// instruction block replaces the triggering message in the reply
+	// context. Nil for every other turn.
+	scheduled *llmcontext.ScheduledTask
+	// replyPrefix starts the delivered text and its history record (a
+	// scheduled task's post). Empty keeps the model's text as it is.
+	replyPrefix string
 }
 
 // turnFailure is the bounded failure classification of one conversation
@@ -163,16 +171,99 @@ func effectsFromCalls(records []tooluse.ToolCallRecord, textConfirmed bool) turn
 	return effects
 }
 
-// runConversationTurn is the shared generation-turn pipeline: preview
+// turnTarget is everything the conversation-turn core needs to know about
+// where a turn runs and who triggered it, so that the core never reads a
+// Telegram message itself. The explicit and proactive wrappers fill it from
+// the triggering message (turnTargetFromMessage); a turn without a triggering
+// message (a scheduled task) fills it directly: its chat and topic, no
+// ReplyToMessageID, no User, no MediaGroupID and no ReplyToMessage.
+type turnTarget struct {
+	// ChatID is the chat the turn runs in and delivers to.
+	ChatID int64
+	// ChatType and ChatTitle describe the chat in the reply context and the
+	// preview run.
+	ChatType  string
+	ChatTitle string
+	// TopicID is the forum topic of the conversation scope; 0 outside topics.
+	TopicID int
+	// ReplyToMessageID is the message every reply of the turn answers: the
+	// trigger message's ID, also the preview run's trigger.
+	ReplyToMessageID int
+	// ReplyToMessage is the message the trigger itself replied to; it is
+	// stored as the quote of the recorded bot reply. Nil when absent.
+	ReplyToMessage *t.Message
+	// User is the sender shown to the model in the reply context; zero when
+	// the turn has no human sender.
+	User llmcontext.UserContext
+	// MediaGroupID is the trigger's media group, handed to the tools as the
+	// requester's media group.
+	MediaGroupID string
+}
+
+// turnTargetFromMessage builds the target of a turn triggered by message: the
+// chat, topic, reply-to ID, sender and media group are copied verbatim.
+func turnTargetFromMessage(message t.Message) turnTarget {
+	var user llmcontext.UserContext
+	if message.From != nil {
+		user = llmcontext.UserContext{
+			Username:  message.From.Username,
+			FirstName: message.From.FirstName,
+			LastName:  message.From.LastName,
+			IsPremium: message.From.IsPremium,
+		}
+	}
+
+	return turnTarget{
+		ChatID:           message.Chat.ID,
+		ChatType:         message.Chat.Type,
+		ChatTitle:        message.Chat.Title,
+		TopicID:          message.MessageThreadID,
+		ReplyToMessageID: message.MessageID,
+		ReplyToMessage:   message.ReplyToMessage,
+		User:             user,
+		MediaGroupID:     message.MediaGroupID,
+	}
+}
+
+// scope is the conversation scope of the target.
+func (tg turnTarget) scope() state.ConversationScope {
+	return state.ConversationScope{ChatID: tg.ChatID, TopicID: tg.TopicID}
+}
+
+// sendMessage is the minimal Telegram message the shared send, reply-
+// parameter and history-recording helpers read: chat, topic, reply-to ID and
+// the quoted message. Those helpers take a message because many other
+// callers pass a real one; the core hands them this projection of its target
+// and never the trigger message.
+func (tg turnTarget) sendMessage() t.Message {
+	return t.Message{
+		MessageID:       tg.ReplyToMessageID,
+		MessageThreadID: tg.TopicID,
+		Chat:            t.Chat{ID: tg.ChatID, Type: tg.ChatType, Title: tg.ChatTitle},
+		ReplyToMessage:  tg.ReplyToMessage,
+	}
+}
+
+// runConversationTurn runs the shared generation-turn pipeline for a turn
+// triggered by message: it builds the turn target from the message and runs
+// the message-free core. Explicit and proactive turns call it.
+func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMessageData state.Message, resolved adminconfig.ResolvedChatConfig, opts turnOptions) turnEffects {
+	return b.runTurn(ctx, turnTargetFromMessage(message), userMessageData, resolved, opts)
+}
+
+// runTurn is the shared generation-turn pipeline: preview
 // registration, history summarization, reply-context construction, the
 // tool loop, error presentation, delivery, and history recording. Explicit
 // and proactive turns share it; the options carry the per-kind policies.
 // The caller supplies the base context (the handler context for explicit
-// turns, the task deadline context for proactive ones) and the message data
-// built once for the operation. It returns the turn's effect summary for
-// statistics; explicit callers may ignore it.
-func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMessageData state.Message, resolved adminconfig.ResolvedChatConfig, opts turnOptions) turnEffects {
-	chatID := tu.ID(message.Chat.ID)
+// turns, the task deadline context for proactive ones), the target and the
+// message data built once for the operation. It returns the turn's effect
+// summary for statistics; explicit callers may ignore it.
+func (b *Bot) runTurn(ctx context.Context, target turnTarget, userMessageData state.Message, resolved adminconfig.ResolvedChatConfig, opts turnOptions) turnEffects {
+	// The send, reply and history helpers below take a message; they read
+	// only what the target carries (see turnTarget.sendMessage).
+	message := target.sendMessage()
+	chatID := tu.ID(target.ChatID)
 
 	// The turn's epoch pin: the one set at ingress, or a new one. Every
 	// history read of the turn checks it, and it fails when the history
@@ -187,10 +278,10 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	if opts.withPreview {
 		run = b.previews.RunFor(RunInfo{
 			RunID:            execution.NewRunID(),
-			ChatID:           message.Chat.ID,
-			TopicID:          message.MessageThreadID,
-			TriggerMessageID: message.MessageID,
-			ChatType:         message.Chat.Type,
+			ChatID:           target.ChatID,
+			TopicID:          target.TopicID,
+			TriggerMessageID: target.ReplyToMessageID,
+			ChatType:         target.ChatType,
 			Mode:             resolved.PreviewMode,
 			KeepToolHistory:  resolved.KeepToolHistory,
 		})
@@ -217,25 +308,16 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	toolEpoch := b.stats.ToolEpoch()
 
 	turnWork := func(ctx context.Context) error {
-		var userCtx llmcontext.UserContext
-		if message.From != nil {
-			userCtx = llmcontext.UserContext{
-				Username:  message.From.Username,
-				FirstName: message.From.FirstName,
-				LastName:  message.From.LastName,
-				IsPremium: message.From.IsPremium,
-			}
-		}
-
 		requestContext, ctxErr := b.replyCtx.BuildReplyContext(ctx, llmcontext.ReplyInput{
 			Chat: llmcontext.ChatContext{
-				Title: message.Chat.Title,
-				Type:  message.Chat.Type,
+				Title: target.ChatTitle,
+				Type:  target.ChatType,
 			},
-			User:           userCtx,
-			Scope:          scopeFromMessage(message),
+			User:           target.User,
+			Scope:          target.scope(),
 			CurrentMessage: userMessageData,
 			Trigger:        opts.trigger,
+			Scheduled:      opts.scheduled,
 			// Only the restricted reaction turn completes on a side effect;
 			// its model must know text is pointless before it writes any.
 			ReactionOnly: opts.completeAfterSideEffect,
@@ -259,9 +341,9 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		defer cancel()
 
 		result, runErr := b.tools.ReplyWithTools(llmCtx, tooluse.ChatRequest{
-			ChatTitle:      message.Chat.Title,
-			Scope:          scopeFromMessage(message),
-			PromptScope:    llm.PromptScope{ChatID: message.Chat.ID},
+			ChatTitle:      target.ChatTitle,
+			Scope:          target.scope(),
+			PromptScope:    llm.PromptScope{ChatID: target.ChatID},
 			ReplyContext:   requestContext,
 			RequestMessage: userMessageData,
 			RunID:          run.ID(),
@@ -278,7 +360,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 				ScheduledTasksEnabled:   resolved.ScheduledTasksEnabled,
 				Runtime:                 &runtime,
 			},
-			RequesterMediaGroupID:   message.MediaGroupID,
+			RequesterMediaGroupID:   target.MediaGroupID,
 			AllowedTools:            opts.allowedTools,
 			CompleteAfterSideEffect: opts.completeAfterSideEffect,
 			// Silent turns sanitize generation diagnostics at every layer:
@@ -288,6 +370,8 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			// The trigger is derived from Telegram metadata (mention, reply,
 			// private chat vs the participation engine), never from the model.
 			Proactive: opts.trigger == llmcontext.TriggerProactive,
+			// Likewise the scheduled origin of the request metrics.
+			Scheduled: opts.trigger == llmcontext.TriggerScheduled,
 		})
 		llmReply, usage, err = result.Reply, result.Usage, runErr
 		toolCalls = result.ToolCalls
@@ -317,7 +401,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	// path (success, silence, failure, cancellation, timeout), recorded after
 	// the loop and before any final text delivery.
 	if !historyFailed {
-		b.recordToolTurn(toolEpoch, message.Chat.ID, opts.trigger, resolved.ChatModel, advertisedTools, toolCalls, err)
+		b.recordToolTurn(toolEpoch, target.ChatID, opts.trigger, resolved.ChatModel, advertisedTools, toolCalls, err)
 	}
 
 	// A history backend that restarted under the turn is treated as
@@ -340,7 +424,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		// as content-free here as in the failure logs below (silent turns
 		// sanitize it at the source).
 		run.Fail()
-		fields := []any{"chat_id", message.Chat.ID, "topic_id", message.MessageThreadID}
+		fields := []any{"chat_id", target.ChatID, "topic_id", target.TopicID}
 		if generationErr != nil {
 			fields = append(fields, "generation_error", generationErr)
 		}
@@ -366,10 +450,17 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 			// A timeout is already counted in the LLM timeout statistics and
 			// is not reported as a defect, as on the explicit path below;
 			// neither is a model cleared after the operation started.
-			if errors.Is(err, ErrRequestTimeout) || errors.Is(err, llm.ErrModelNotConfigured) {
-				logger.Error("proactive turn failed", "error", err)
-			} else {
-				b.reportError(logger, "proactive turn failed", err)
+			// The turn is unsolicited (proactive or scheduled), so the
+			// message names neither. A cancelled turn is the shutdown (or a
+			// cancelled caller) ending it, an expected end that is not an
+			// error.
+			switch {
+			case effects.Failure == turnFailureCancelled:
+				logger.Info("unsolicited turn cancelled", "trigger", opts.trigger, "error", err)
+			case errors.Is(err, ErrRequestTimeout) || errors.Is(err, llm.ErrModelNotConfigured):
+				logger.Error("unsolicited turn failed", "trigger", opts.trigger, "error", err)
+			default:
+				b.reportError(logger, "unsolicited turn failed", err, "trigger", opts.trigger)
 			}
 
 			return effects
@@ -378,7 +469,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		run.Discard()
 
 		if errors.Is(err, ErrRequestTimeout) {
-			logger.Error("llm request timed out", "chat_id", message.Chat.ID, "error", err)
+			logger.Error("llm request timed out", "chat_id", target.ChatID, "error", err)
 			_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(
 				chatID,
 				fmt.Sprintf("LLM request timed out after %s. Try again later.", adminconfig.FormatDuration(timeout)),
@@ -390,7 +481,7 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 		if errors.Is(err, llm.ErrModelNotConfigured) {
 			// TODO(#230): this is the operator state a models.unavailable
 			// adminalert should surface; the user only gets the hint.
-			logger.Warn("reply refused: no chat model is selected", "chat_id", message.Chat.ID)
+			logger.Warn("reply refused: no chat model is selected", "chat_id", target.ChatID)
 			_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(chatID, noChatModelText)))
 
 			return effects
@@ -431,6 +522,9 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 
 		return effectsFromCalls(toolCalls, false)
 	}
+
+	// The prefix belongs to the post: what is delivered is what is recorded.
+	llmReply = prefixReply(opts.replyPrefix, llmReply)
 
 	// Join all preview writes before delivery: a 429 landing on a
 	// still-in-flight preview call closes the chat's wire window only
@@ -477,4 +571,36 @@ func (b *Bot) runConversationTurn(ctx context.Context, message t.Message, userMe
 	b.saveBotReplyToHistory(ctx, message, llmReply, replyMessageID)
 
 	return effectsFromCalls(toolCalls, true)
+}
+
+// blockMarkdownStart matches a first line that opens a markdown block: a
+// heading, a list item, a quote, a code fence or indented code, a table row
+// or a thematic break. A prefix glued to such a line would end the block
+// syntax.
+var blockMarkdownStart = regexp.MustCompile("^(?:" +
+	`\s{4,}\S|\t|` + // indented code
+	`\s*#{1,6}(?:\s|$)|` + // heading
+	`\s*[-*+]\s|` + // bullet
+	`\s*\d{1,9}[.)]\s|` + // ordered item
+	`\s*>|` + // quote
+	"\\s*(?:```|~~~)|" + // code fence
+	`\s*\||` + // table row
+	`\s*(?:-{3,}|\*{3,}|_{3,})\s*$` + // thematic break
+	")")
+
+// prefixReply puts a post's prefix in front of the model's text. On the same
+// line it would turn a reply that starts with a block marker (a heading, a
+// list item, a quote, a code fence) into plain text, so such a reply gets the
+// prefix on a line of its own, followed by a blank line.
+func prefixReply(prefix, reply string) string {
+	if prefix == "" {
+		return reply
+	}
+
+	firstLine, _, _ := strings.Cut(reply, "\n")
+	if blockMarkdownStart.MatchString(firstLine) {
+		return strings.TrimRight(prefix, " ") + "\n\n" + reply
+	}
+
+	return prefix + reply
 }

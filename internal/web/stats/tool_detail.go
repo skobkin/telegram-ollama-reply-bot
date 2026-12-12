@@ -221,7 +221,7 @@ func toolErrorFigures(r statistics.ToolRowView, total uint64) []Figure {
 	return figs
 }
 
-// toolModesFigure splits a tool between explicit and proactive turns.
+// toolModesFigure splits a tool between explicit, proactive and scheduled turns.
 func toolModesFigure(r statistics.ToolRowView) Figure {
 	table := Table{
 		Head: []string{"Mode", "Advertised turns", "Attempts", "Succeeded", "Unsuccessful"},
@@ -231,7 +231,7 @@ func toolModesFigure(r statistics.ToolRowView) Figure {
 	for _, m := range []struct {
 		label  string
 		counts statistics.ToolModeCounts
-	}{{"Explicit", r.Modes.Explicit}, {"Proactive", r.Modes.Proactive}} {
+	}{{"Explicit", r.Modes.Explicit}, {"Proactive", r.Modes.Proactive}, {"Scheduled", r.Modes.Scheduled}} {
 		table.Rows = append(table.Rows, []string{
 			m.label, num(m.counts.AdvertisedTurns), num(m.counts.Attempts),
 			ratio(m.counts.Succeeded, m.counts.Attempts), ratio(m.counts.Unsuccessful, m.counts.Attempts),
@@ -239,8 +239,8 @@ func toolModesFigure(r statistics.ToolRowView) Figure {
 	}
 
 	return Figure{
-		ID: "modes", Title: "Explicit and proactive turns",
-		Note: "Explicit: someone addressed the bot. Proactive: the bot joined in.", Table: &table,
+		ID: "modes", Title: "Explicit, proactive and scheduled turns",
+		Note: "Explicit: someone addressed the bot. Proactive: the bot joined in. Scheduled: a scheduled task ran.", Table: &table,
 	}.Seal()
 }
 

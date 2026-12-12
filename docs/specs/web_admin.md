@@ -135,7 +135,7 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/statistics/participation`, `/scores`, `/latency`, `/compare` | Interaction views with the scope bar. `/compare` takes `by=profile\|model\|chat`. |
 | GET | `/statistics/tools` | Tools table. `view=models` compares generation models; `sort` and `dir` sort the table; `chat` narrows to one group. |
 | GET | `/statistics/tools/{name}` | One tool. A name without usage or catalog entry is a 404 that does not echo the name. |
-| GET | `/statistics/llm` | LLM request metrics (section 9, "LLM"). Filters `kind` (`chat`, `tool_turn`, `summary`, `image`, `router`) and `origin` (`explicit`, `proactive`, `none`); there is no chat selection. |
+| GET | `/statistics/llm` | LLM request metrics (section 9, "LLM"). Filters `kind` (`chat`, `tool_turn`, `summary`, `image`, `router`) and `origin` (`explicit`, `proactive`, `scheduled`, `none`); there is no chat selection. |
 | GET | `/statistics/export/interaction.json`, `/general.json`, `/tools.json`, `/llm.json` | JSON downloads from the exporters the Telegram menu uses (the LLM export, `tg-llm-bot/llm-request-statistics`, is web-only and takes the page's `kind` and `origin`). |
 | GET | `/statistics/reset/{dataset}` | Confirmation page for `interaction`, `tools`, `llm` or `general`. |
 | POST | `/statistics/reset/{dataset}` | Runs the reset (global within the dataset, as in the Telegram menu) and reports whether it was saved. |

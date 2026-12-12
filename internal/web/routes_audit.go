@@ -72,6 +72,7 @@ var auditActions = []struct {
 		{audit.ActionSchedulePause, "Scheduled item paused"},
 		{audit.ActionScheduleResume, "Scheduled item resumed"},
 		{audit.ActionScheduleRemove, "Scheduled item removed"},
+		{audit.ActionScheduleRun, "Scheduled task run"},
 	}},
 }
 

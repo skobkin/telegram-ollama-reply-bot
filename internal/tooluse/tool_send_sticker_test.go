@@ -277,6 +277,38 @@ func TestStickerCooldownAppliesOnlyToProactiveTurns(tst *testing.T) {
 	}
 }
 
+// A scheduled run is unsolicited like a proactive turn: it is declined inside
+// the cooldown, and it stamps the chat for the next unsolicited send.
+func TestStickerCooldownAppliesToScheduledRuns(tst *testing.T) {
+	sender := sentOK()
+	r, clock := directSticker(tst, sender)
+
+	scheduledCall := func(chat int64) CallContext {
+		call := stickerCall(chat, 0, false)
+		call.run.scheduled = true
+
+		return call
+	}
+
+	if result := sendStickerID(tst, r, scheduledCall(5), "sticker_01"); result.Status != "ok" {
+		tst.Fatalf("the first scheduled send must pass: %+v", result.Error)
+	}
+	*clock = clock.Add(10 * time.Second)
+	declined := sendStickerID(tst, r, scheduledCall(5), "sticker_01")
+	if declined.Error == nil || declined.Error.Code != "sticker_cooldown" {
+		tst.Fatalf("a scheduled send inside the window must be declined: %+v", declined)
+	}
+	if result := sendStickerID(tst, r, stickerCall(5, 0, true), "sticker_01"); result.Error == nil || result.Error.Code != "sticker_cooldown" {
+		tst.Fatalf("a proactive send must not follow right behind a scheduled one: %+v", result)
+	}
+	if result := sendStickerID(tst, r, stickerCall(5, 0, false), "sticker_02"); result.Status != "ok" {
+		tst.Fatalf("an explicit request is never declined: %+v", result.Error)
+	}
+	if got := len(sender.stickerCalls()); got != 2 {
+		tst.Fatalf("declined sends must not dispatch, got %d", got)
+	}
+}
+
 func TestOnlyADispatchAttemptAffectsTheCooldown(tst *testing.T) {
 	sender := sentOK()
 	r, _ := directSticker(tst, sender)

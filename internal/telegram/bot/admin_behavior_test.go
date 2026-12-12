@@ -18,6 +18,8 @@ type adminStoreStub struct {
 	adminconfig.GlobalSettings
 	chatSettings adminconfig.ChatSettings
 	chatFound    bool
+	// chats is the chat catalog ListChats serves.
+	chats []adminconfig.ChatCatalogEntry
 	// promptTemplates serves settable per-feature prompt template bodies;
 	// a missing feature falls through to the caller's default exactly like
 	// the hardcoded empty store it replaces.
@@ -64,7 +66,7 @@ func (s *adminStoreStub) UpsertChatCatalog(context.Context, adminconfig.ChatCata
 	return nil
 }
 func (s *adminStoreStub) ListChats(context.Context) ([]adminconfig.ChatCatalogEntry, error) {
-	return nil, nil
+	return s.chats, nil
 }
 func (s *adminStoreStub) AddWhitelistChat(context.Context, int64, int64) error   { return nil }
 func (s *adminStoreStub) RemoveWhitelistChat(context.Context, int64) error       { return nil }

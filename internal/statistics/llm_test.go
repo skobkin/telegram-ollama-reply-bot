@@ -3,6 +3,7 @@ package statistics
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -414,5 +415,22 @@ func TestLLMSnapshotKindModelRollUpMergesOriginsAndStaysOutOfTheExport(t *testin
 	}
 	if strings.Contains(string(data), "ByKindModel") || strings.Contains(string(data), "kind_model") {
 		t.Error("the export (schema v1) must not carry the web-only roll-up")
+	}
+}
+
+// A scheduled task's requests are recorded under their own origin, and the
+// origin filter finds them.
+func TestLLMScheduledOriginIsKnownRecordedAndFilterable(t *testing.T) {
+	if !slices.Contains(LLMOrigins(), LLMOriginScheduled) {
+		t.Fatalf("scheduled is not a known origin: %v", LLMOrigins())
+	}
+
+	c := newLLMCollector()
+	c.ObserveLLM(llmObs(LLMKindChat, LLMOriginScheduled, "m1", LLMOutcomeOK, time.Second))
+	c.ObserveLLM(llmObs(LLMKindChat, LLMOriginExplicit, "m1", LLMOutcomeOK, time.Second))
+
+	narrowed := c.LLMSnapshot(LLMFilter{Origin: LLMOriginScheduled})
+	if len(narrowed.Rows) != 1 || narrowed.Rows[0].Origin != "scheduled" || narrowed.Totals.Requests != 1 {
+		t.Fatalf("scheduled rows = %+v", narrowed.Rows)
 	}
 }

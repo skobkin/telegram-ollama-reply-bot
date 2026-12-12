@@ -43,6 +43,8 @@ const (
 	LLMOriginExplicit LLMOrigin = "explicit"
 	// LLMOriginProactive: the bot chose to join in by itself.
 	LLMOriginProactive LLMOrigin = "proactive"
+	// LLMOriginScheduled: a scheduled task ran its stored prompt.
+	LLMOriginScheduled LLMOrigin = "scheduled"
 	// LLMOriginNone: no conversational trigger (for example a summary).
 	LLMOriginNone LLMOrigin = "none"
 )
@@ -63,7 +65,7 @@ const (
 // a payload written by a build that knows more values still restores.
 var (
 	llmKinds   = []LLMKind{LLMKindChat, LLMKindToolTurn, LLMKindSummary, LLMKindImage, LLMKindRouter}
-	llmOrigins = []LLMOrigin{LLMOriginExplicit, LLMOriginProactive, LLMOriginNone}
+	llmOrigins = []LLMOrigin{LLMOriginExplicit, LLMOriginProactive, LLMOriginScheduled, LLMOriginNone}
 )
 
 // LLMKinds returns the known request kinds in display order.

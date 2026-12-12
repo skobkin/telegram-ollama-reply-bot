@@ -328,3 +328,73 @@ func TestToolWorstCasePayloadFitsTheWriteLimit(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+// A tool payload written before the scheduled mode existed (format version 1,
+// only modes 0 and 1) must keep restoring: a restore failure quarantines the
+// persisted statistics. The payload is frozen here as the previous build wrote
+// it; ToolModeScheduled is appended to the mode numbering, so the format
+// version stays 1.
+func TestToolRestoreAcceptsAPayloadWrittenBeforeTheScheduledMode(t *testing.T) {
+	const previousBuildPayload = `{"period_started_at":"2026-11-20T12:00:00Z","resets":0,"chats":[5],"models":["m"],"tools":["alpha"],"error_codes":[],"oversized_id_folds":0,"admission":null,` +
+		`"by_model":[{"model":0,"mode":0,"tool":0,"c":[1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"classes":[0,0,0,0,0,0,0,0,0],"codes":[],"latency":[0,0,0,1,0,0,0,0,0,0,0,0,0,0]},` +
+		`{"model":0,"mode":1,"tool":0,"c":[1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"classes":[0,0,0,0,0,0,0,0,0],"codes":[],"latency":[0,0,0,1,0,0,0,0,0,0,0,0,0,0]}],` +
+		`"by_chat":[{"chat":0,"mode":0,"tool":0,"c":[1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"classes":[0,0,0,0,0,0,0,0,0],"codes":[],"latency":[0,0,0,1,0,0,0,0,0,0,0,0,0,0]},` +
+		`{"chat":0,"mode":1,"tool":0,"c":[1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"classes":[0,0,0,0,0,0,0,0,0],"codes":[],"latency":[0,0,0,1,0,0,0,0,0,0,0,0,0,0]}],` +
+		`"turns_by_model":[{"model":0,"mode":0,"turns":1,"with_calls":1,"failures":[0,0,0]},{"model":0,"mode":1,"turns":1,"with_calls":1,"failures":[0,0,0]}],` +
+		`"turns_by_chat":[{"chat":0,"mode":0,"turns":1,"with_calls":1,"failures":[0,0,0]},{"chat":0,"mode":1,"turns":1,"with_calls":1,"failures":[0,0,0]}]}`
+
+	c := newToolCollector()
+	c.SetToolCatalog([]string{"alpha"})
+	if err := c.ToolDataset().Restore(toolFormatVersion, PersistPair{}, []byte(previousBuildPayload)); err != nil {
+		t.Fatalf("a payload of the previous build must restore: %v", err)
+	}
+
+	snap := c.ToolSnapshot(GlobalScope())
+	row := findTool(t, snap, "alpha")
+	if row.Modes.Explicit.Attempts != 1 || row.Modes.Proactive.Attempts != 1 || row.Modes.Scheduled.Attempts != 0 {
+		t.Fatalf("restored modes = %+v", row.Modes)
+	}
+	turns := map[string]uint64{}
+	for _, v := range snap.Turns {
+		turns[v.Mode] = v.Turns
+	}
+	if turns["explicit"] != 1 || turns["proactive"] != 1 || turns["scheduled"] != 0 {
+		t.Fatalf("restored turns = %v", turns)
+	}
+}
+
+// The scheduled mode is recorded as its own mode and survives the round trip.
+func TestToolScheduledModeIsRecordedAndRoundTrips(t *testing.T) {
+	src := newToolCollector()
+	scheduled := func(o *ToolTurnObservation) { o.Mode = ToolModeScheduled }
+	recordTurn(src, []string{"alpha"}, []ToolCallObservation{okCall("alpha"), okCall("alpha")}, inChat(5), withModel("m"), scheduled)
+	recordTurn(src, []string{"alpha"}, []ToolCallObservation{okCall("alpha")}, inChat(5), withModel("m"))
+
+	check := func(c *Collector) {
+		t.Helper()
+
+		snap := c.ToolSnapshot(GlobalScope())
+		row := findTool(t, snap, "alpha")
+		if row.Modes.Scheduled.Attempts != 2 || row.Modes.Explicit.Attempts != 1 || row.Modes.Proactive.Attempts != 0 {
+			t.Fatalf("modes = %+v", row.Modes)
+		}
+		turns := map[string]uint64{}
+		for _, v := range snap.Turns {
+			turns[v.Mode] = v.Turns
+		}
+		if turns["scheduled"] != 1 || turns["explicit"] != 1 {
+			t.Fatalf("turns = %v", turns)
+		}
+		if got := ToolModeScheduled.String(); got != "scheduled" {
+			t.Fatalf("mode name = %q", got)
+		}
+	}
+	check(src)
+
+	pair, payload := capturePayloadOf(t, src.ToolDataset())
+	dst := newToolCollector()
+	if err := dst.ToolDataset().Restore(toolFormatVersion, pair, payload); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	check(dst)
+}

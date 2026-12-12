@@ -128,3 +128,59 @@ func TestARecorderFailureNeitherFailsNorUndoesTheAction(t *testing.T) {
 		}
 	}
 }
+
+// RunNow records schedule.run for an accepted run, with the actor, the
+// interface of the context, the task's chat and its ID; a refused run (a
+// reminder, a busy task) records nothing.
+func TestRunNowRecordsOneScheduleRunEvent(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	spy := &auditSpy{}
+	h.svc.SetAuditRecorder(spy)
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(6*time.Hour)))
+	seed(h.svc, h.store, oneShot("rem_r", stateNow.Add(time.Hour), StateActive))
+
+	if _, err := h.svc.RunNow(audit.WithSource(context.Background(), audit.SourceTelegram), "task_a", 77); err != nil {
+		t.Fatalf("RunNow() = %v", err)
+	}
+	if _, err := h.svc.RunNow(audit.WithSource(context.Background(), audit.SourceWeb), "task_a", 78); err != nil {
+		t.Fatalf("RunNow() = %v", err)
+	}
+	if _, err := h.svc.RunNow(context.Background(), "rem_r", 79); !errors.Is(err, ErrNotATask) {
+		t.Fatalf("RunNow(reminder) = %v, want ErrNotATask", err)
+	}
+	if _, err := h.svc.RunNow(context.Background(), "task_missing", 79); !errors.Is(err, ErrReminderNotFound) {
+		t.Fatalf("RunNow(missing) = %v", err)
+	}
+
+	if len(spy.events) != 2 {
+		t.Fatalf("recorded %d events, want 2 (refusals record nothing): %+v", len(spy.events), spy.events)
+	}
+	for i, want := range []struct {
+		actor  int64
+		source audit.Source
+	}{{77, audit.SourceTelegram}, {78, audit.SourceWeb}} {
+		got := spy.events[i]
+		if got.Action != audit.ActionScheduleRun || got.Target != "task_a" || got.ActorID != want.actor ||
+			got.Scope != audit.ScopeChat || got.ChatID != -100 || got.OldValue != "" || got.NewValue != "" || got.Detail != "" {
+			t.Errorf("event %d = %+v", i, got)
+		}
+		if spy.sources[i] != want.source {
+			t.Errorf("event %d source = %q, want %q", i, spy.sources[i], want.source)
+		}
+	}
+}
+
+// A refusal because the task is already running records nothing, and neither
+// does a task run the scheduler started by itself.
+func TestOnlyManualRunsAreAudited(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	spy := &auditSpy{}
+	h.svc.SetAuditRecorder(spy)
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(-time.Hour)))
+
+	h.scheduledRun(t)
+
+	if len(spy.events) != 0 {
+		t.Fatalf("a scheduled run recorded %+v", spy.events)
+	}
+}

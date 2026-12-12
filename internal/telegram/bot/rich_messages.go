@@ -14,14 +14,15 @@ import (
 const RichMessageCharLimit = 32768
 
 // buildRichMessageParams assembles sendRichMessage parameters for a markdown
-// rich message replying to the given message.
+// rich message replying to the given message. A message without an ID has
+// nothing to reply to (a scheduled task's post): no reply parameters are set.
 func buildRichMessageParams(chatID t.ChatID, message t.Message, markdownText string) *t.SendRichMessageParams {
 	params := &t.SendRichMessageParams{
 		ChatID:      chatID,
 		RichMessage: tu.RichMessageMarkdown(markdownText),
-		ReplyParameters: &t.ReplyParameters{
-			MessageID: message.MessageID,
-		},
+	}
+	if message.MessageID != 0 {
+		params.ReplyParameters = &t.ReplyParameters{MessageID: message.MessageID}
 	}
 	if message.MessageThreadID != 0 {
 		params.MessageThreadID = message.MessageThreadID

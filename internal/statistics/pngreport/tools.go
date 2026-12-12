@@ -131,21 +131,28 @@ func renderToolHeader(p *charts.Painter, input ToolReport, top int) int {
 		scope = "Global"
 	}
 
-	var explicit, proactive statistics.ToolTurnView
+	var explicit, proactive, scheduled statistics.ToolTurnView
 	for _, v := range snap.Turns {
-		if v.Mode == "proactive" {
+		switch v.Mode {
+		case "proactive":
 			proactive = v
-		} else {
+		case "scheduled":
+			scheduled = v
+		default:
 			explicit = v
 		}
+	}
+	turnModes := fmt.Sprintf("%s explicit, %s proactive", formatUint(explicit.Turns), formatUint(proactive.Turns))
+	if scheduled.Turns > 0 {
+		turnModes += ", " + formatUint(scheduled.Turns) + " scheduled"
 	}
 	totals := snap.Totals.Counters
 	lines := []string{
 		"Tool usage statistics",
 		fmt.Sprintf("Scope: %s · period since %s · resets: %d · persistence: %s", scope,
 			snap.Period.StartedAt.Format("2006-01-02 15:04"), snap.Period.Resets, snap.Persistence.State),
-		fmt.Sprintf("Turns: %s explicit, %s proactive · attempts %s (%s ok, %s failed, %s rejected)",
-			formatUint(explicit.Turns), formatUint(proactive.Turns), formatUint(totals.Attempts),
+		fmt.Sprintf("Turns: %s · attempts %s (%s ok, %s failed, %s rejected)",
+			turnModes, formatUint(totals.Attempts),
 			formatUint(totals.Succeeded), formatUint(totals.Failed), formatUint(totals.Rejected)),
 		fmt.Sprintf("Catalog: %d registered, %d tracked, %d omitted", snap.Catalog.Size, snap.Catalog.Tracked, snap.Catalog.Omitted),
 	}

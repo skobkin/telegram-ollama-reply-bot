@@ -399,9 +399,10 @@ func TestToolFailedCancelledAndTimedOutTurnsRetainStatistics(t *testing.T) {
 	}
 	var explicit, pro ToolTurnView
 	for _, v := range snap.Turns {
-		if v.Mode == "explicit" {
+		switch v.Mode {
+		case "explicit":
 			explicit = v
-		} else {
+		case "proactive":
 			pro = v
 		}
 	}

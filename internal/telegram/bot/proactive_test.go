@@ -60,12 +60,19 @@ type turnStubLLM struct {
 	// zero time when it had none) and calledAt when each one started.
 	deadlines []time.Time
 	calledAt  []time.Time
+	// lastUser is the final message of the most recent build's reply
+	// context; origins and lastMessages record each Generate call's origin
+	// and message list (the tool results of the previous round included).
+	lastUser     llm.Message
+	origins      []llm.Origin
+	lastMessages []llm.Message
 }
 
 func (s *turnStubLLM) BuildChatToolRequest(_ context.Context, _ llm.PromptScope, requestContext llm.ChatReplyContext, generationModel string, tools []llm.ToolDefinition, _ string, extraMessages []llm.Message, _ bool) (llm.Request, error) {
 	s.mu.Lock()
 	s.builds++
 	s.lastHint = requestContext.SystemHint
+	s.lastUser = requestContext.UserMessage
 	s.lastTools = s.lastTools[:0]
 	for _, tool := range tools {
 		s.lastTools = append(s.lastTools, tool.Name)
@@ -82,8 +89,10 @@ func (s *turnStubLLM) BuildChatToolRequest(_ context.Context, _ llm.PromptScope,
 	return llm.Request{Feature: llm.FeatureChat, Model: generationModel, Tools: tools, Messages: extraMessages}, nil
 }
 
-func (s *turnStubLLM) Generate(ctx context.Context, _ llm.Request) (llm.Response, error) {
+func (s *turnStubLLM) Generate(ctx context.Context, req llm.Request) (llm.Response, error) {
 	s.mu.Lock()
+	s.origins = append(s.origins, req.Origin)
+	s.lastMessages = req.Messages
 	deadline, _ := ctx.Deadline()
 	s.deadlines = append(s.deadlines, deadline)
 	s.calledAt = append(s.calledAt, time.Now())

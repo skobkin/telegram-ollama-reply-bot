@@ -18,6 +18,9 @@ const (
 	// TriggerProactive marks a turn the bot started on its own: the engine
 	// evaluated a non-explicit message and decided to participate.
 	TriggerProactive TriggerKind = "proactive"
+	// TriggerScheduled marks a turn that runs a scheduled task's stored
+	// prompt: no chat participant wrote a message, see ScheduledTask.
+	TriggerScheduled TriggerKind = "scheduled"
 )
 
 type HydrateFunc func(context.Context, []state.Message, ImageRecognition) []state.Message
@@ -40,6 +43,11 @@ type ReplyInput struct {
 	Scope          state.ConversationScope
 	CurrentMessage state.Message
 	Trigger        TriggerKind
+	// Scheduled describes the task a TriggerScheduled turn runs. When set it
+	// replaces the current message: the model is given the task's
+	// instruction block as the final message of the request, and
+	// CurrentMessage is ignored.
+	Scheduled *ScheduledTask
 	// ReactionOnly marks the restricted proactive reaction turn: the only
 	// permitted outcome is a set_reaction call on the trigger message or
 	// doing nothing, and the system hint says so. Any text the run produces
@@ -121,7 +129,10 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 		return llm.ChatReplyContext{}, fmt.Errorf("read history tail: %w", err)
 	}
 	history := b.hydrate(ctx, tail.Messages, input.Images)
-	current := hydrateOne(ctx, input.CurrentMessage, input.Images, b.hydrate)
+	userMessage := scheduledTaskMessage(input.Scheduled)
+	if input.Scheduled == nil {
+		userMessage = messageToLLM(hydrateOne(ctx, input.CurrentMessage, input.Images, b.hydrate))
+	}
 
 	result := llm.ChatReplyContext{
 		SystemHint:     renderSystemHint(input),
@@ -132,7 +143,7 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 			NewestMessageAt:  tail.Retained.Newest,
 		},
 		History:     messagesToLLM(history),
-		UserMessage: messageToLLM(current),
+		UserMessage: userMessage,
 	}
 
 	return result, nil
@@ -228,6 +239,13 @@ func renderSystemHint(input ReplyInput) string {
 
 	if input.Scope.TopicID != 0 {
 		lines = append(lines, "- The current request is inside a Telegram topic. Use only this topic's context.")
+	}
+
+	// A scheduled task has no addressed user and no requester profile.
+	if input.Scheduled != nil {
+		lines = append(lines, "- This is a scheduled task: no chat participant wrote the final message, it is the task's own instruction. Nobody is waiting for an answer, so do not address anyone as the requester.")
+
+		return strings.Join(lines, "\n")
 	}
 
 	switch input.Chat.Type {

@@ -701,3 +701,34 @@ func TestToolDetailNoticesUnderAChatSelection(t *testing.T) {
 		t.Errorf("legacy notices = %v", p.Notices)
 	}
 }
+
+// Scheduled turns are a mode of their own on the tools pages: they show in the
+// turns summary and in the tool's mode split, never folded into explicit.
+func TestToolsPagesShowScheduledTurnsAsTheirOwnMode(t *testing.T) {
+	c := statistics.NewCollector(statistics.Config{Now: func() time.Time { return fixtureNow }})
+	c.RecordToolTurn(statistics.ToolTurnObservation{
+		Epoch: c.ToolEpoch(), ChatID: -1, GenerationModel: "m", Mode: statistics.ToolModeScheduled, Advertised: []string{"a"},
+		Calls: []statistics.ToolCallObservation{{Name: "a", Executed: true, Status: "ok"}},
+	})
+	snap := c.ToolSnapshot(statistics.GlobalScope())
+
+	turns := figureByID(t, Tools(snap, nil, ToolQuery{}), "turns").Table
+	if scheduled := rowOf(t, turns, "Scheduled"); scheduled[1] != "1" {
+		t.Errorf("scheduled turns row = %v", scheduled)
+	}
+	if explicit := rowOf(t, turns, "Explicit"); explicit[1] != "0" {
+		t.Errorf("a scheduled turn must not count as explicit: %v", explicit)
+	}
+
+	detail, ok := ToolDetail(snap, snap, nil, ToolQuery{}, "a")
+	if !ok {
+		t.Fatal("tool a has a detail page")
+	}
+	modes := figureByID(t, detail, "modes").Table
+	if scheduled := rowOf(t, modes, "Scheduled"); scheduled[2] != "1" {
+		t.Errorf("scheduled attempts row = %v", scheduled)
+	}
+	if explicit := rowOf(t, modes, "Explicit"); explicit[2] != "0" {
+		t.Errorf("explicit attempts row = %v", explicit)
+	}
+}

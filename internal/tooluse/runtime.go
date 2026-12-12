@@ -124,6 +124,10 @@ type ChatRequest struct {
 	// never from model output; tools use it to apply limits that must not
 	// get in the way of an explicit request (the sticker cooldown).
 	Proactive bool
+	// Scheduled marks a turn that runs a scheduled task's prompt. It only
+	// attributes the run's model requests to the scheduled origin in the
+	// request metrics; the tool set is restricted through AllowedTools.
+	Scheduled bool
 }
 
 // ToolCallRecord is the authoritative record of one tool invocation, in
@@ -458,6 +462,7 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		imageRecognitionEnabled: req.TurnConfig.ImageRecognitionEnabled,
 		scheduledTasksEnabled:   req.TurnConfig.ScheduledTasksEnabled,
 		proactive:               req.Proactive,
+		scheduled:               req.Scheduled,
 		runtime:                 req.TurnConfig.RuntimeOrDefault(),
 	}
 
@@ -532,7 +537,7 @@ func (r *Runtime) ReplyWithTools(ctx context.Context, req ChatRequest) (Result, 
 		// The request metrics classify a request by its place in the loop
 		// (first = chat, later = tool turn) and by what started the turn.
 		request.Iteration = i
-		request.Origin = turnOrigin(req.Proactive)
+		request.Origin = turnOrigin(req.Proactive, req.Scheduled)
 
 		// Advertisement counts only for a request that is actually submitted.
 		for _, definition := range definitions {
@@ -881,8 +886,11 @@ func buildToolPolicy(definitions []Definition, fetchPolicy adminconfig.URLFetchP
 }
 
 // turnOrigin maps a turn's mode to the origin of its generation requests.
-func turnOrigin(proactive bool) llm.Origin {
-	if proactive {
+func turnOrigin(proactive, scheduled bool) llm.Origin {
+	switch {
+	case scheduled:
+		return llm.OriginScheduled
+	case proactive:
 		return llm.OriginProactive
 	}
 

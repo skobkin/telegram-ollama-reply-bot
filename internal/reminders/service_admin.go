@@ -184,7 +184,8 @@ func (s *Service) Resume(ctx context.Context, reminderID string, actorID int64, 
 }
 
 // storedReminder reads a reminder of any state, reporting ErrReminderNotFound
-// for an unknown ID. The caller holds the write lock.
+// for an unknown ID. Callers that go on to change the item hold the write lock;
+// AdminGet reads without it.
 func (s *Service) storedReminder(ctx context.Context, reminderID string) (Reminder, error) {
 	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
 	if err != nil {

@@ -331,3 +331,25 @@ func TestClosedDatabaseFailsWithAnErrorInsteadOfPanicking(t *testing.T) {
 		t.Fatalf("closed database error %q is not recognized as a shutdown error", err)
 	}
 }
+
+// The app marks the bot as shutting down when it gives up waiting for a
+// scheduled task run, so the run's closed-store errors are not reported.
+func TestMarkShuttingDownSilencesLateShutdownErrors(t *testing.T) {
+	counter := bindSentryEventCounter(t)
+	logs := &safeBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	b := &Bot{}
+	closed := errors.New("sql: database is closed")
+
+	b.reportError(logger, "before", closed)
+	b.MarkShuttingDown()
+	b.reportError(logger, "after", closed)
+
+	out := logs.String()
+	if !strings.Contains(out, "level=ERROR msg=before") || strings.Contains(out, "level=ERROR msg=after") {
+		t.Fatalf("only the error before the mark is reported at ERROR:\n%s", out)
+	}
+	if got := counter.events.Load(); got != 1 {
+		t.Fatalf("%d Sentry events, want 1", got)
+	}
+}

@@ -132,3 +132,16 @@ func (b *Bot) handleUpdateError(_ *th.Context, update t.Update, err error) {
 
 	b.api.Logger().Errorf("Error processing update %d, err: %s", update.UpdateID, err)
 }
+
+// DrainTimeout is how long shutdown waits for in-flight work to wind down
+// (see drainTimeout). The app aligns the wait for scheduled task runs with it.
+func (b *Bot) DrainTimeout() time.Duration {
+	return b.drainTimeout()
+}
+
+// MarkShuttingDown tells the bot that work it started outlives the shutdown
+// (the app gave up waiting for a scheduled task run), so the cancellation and
+// closed-resource errors of that work are expected and are not reported.
+func (b *Bot) MarkShuttingDown() {
+	b.shuttingDown.Store(true)
+}

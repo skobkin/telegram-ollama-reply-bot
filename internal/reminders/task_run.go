@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"runtime/debug"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 var (
@@ -102,13 +104,19 @@ func (f *runFault) Error() string { return f.message }
 // that succeeds is completed; a task the scheduler paused after repeated
 // failures (Reminder.PausedByFailures) and that succeeds is resumed, its next
 // run the first occurrence in the future; an admin's pause is never undone by a
-// run. The actor is passed for the caller's audit
-// trail and is deliberately not logged here.
-func (s *Service) RunNow(ctx context.Context, taskID string, _ int64) (RunResult, error) {
+// run. An accepted run is recorded as schedule.run through the optional audit
+// recorder (SetAuditRecorder) with the actor and the interface the context
+// carries (audit.WithSource); the actor is deliberately not logged here.
+func (s *Service) RunNow(ctx context.Context, taskID string, actorID int64) (RunResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return RunResult{}, err
 	}
 	task, info, runner, lifecycle, err := s.claimManualRun(ctx, taskID)
+	if err == nil {
+		// Recorded once the run is accepted, still under the write lock, so
+		// the record follows commit order; a refusal records nothing.
+		s.recordAudit(ctx, actorID, audit.ActionScheduleRun, task)
+	}
 	s.unlockWrite()
 	if err != nil {
 		return RunResult{}, err

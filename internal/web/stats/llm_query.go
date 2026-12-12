@@ -85,6 +85,7 @@ var kindLabels = map[string]string{
 var originLabels = map[string]string{
 	string(statistics.LLMOriginExplicit):  "Explicit",
 	string(statistics.LLMOriginProactive): "Proactive",
+	string(statistics.LLMOriginScheduled): "Scheduled",
 	string(statistics.LLMOriginNone):      "None",
 }
 

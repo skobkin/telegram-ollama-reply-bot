@@ -154,6 +154,11 @@ type Bot struct {
 	// liveStatus computes the /stats live block per request; nil keeps
 	// /stats to the general counters (SetLiveStatus).
 	liveStatus func(context.Context) statistics.LiveStatus
+	// scheduledTasks serves the Retry button of a failed task's notice; nil
+	// answers every press as no longer available (SetScheduledTasks).
+	scheduledTasks ScheduledTasks
+	// scheduledRetryWindow overrides scheduledRetryAckWindow; set by tests.
+	scheduledRetryWindow time.Duration
 }
 
 func NewBot(
@@ -402,6 +407,10 @@ func (b *Bot) registerRoutes(bh *th.BotHandler) {
 	if b.adminUI != nil {
 		b.adminUI.RegisterRoutes(bh, b.me.ID, commandForMe)
 	}
+
+	// The Retry button of a failed scheduled task's notice. Like the admin
+	// callbacks it ends the chain here: no history, no statistics.
+	bh.HandleCallbackQuery(b.scheduledRetryHandler, th.CallbackDataPrefix(scheduledRetryPrefix))
 
 	// Administrative commands: same handlers and authorization as before,
 	// but registered before the ephemeral-state middlewares so they no

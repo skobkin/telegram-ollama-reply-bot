@@ -32,7 +32,14 @@ var (
 	ErrRequestTimeout   = errors.New("request timed out")
 )
 
+// reply makes newMessage an answer to originalMessage. A message without an ID
+// (a turn that no message triggered, such as a scheduled task) has nothing to
+// answer: Telegram rejects reply parameters for message 0, so none are set.
 func (b *Bot) reply(originalMessage t.Message, newMessage *t.SendMessageParams) *t.SendMessageParams {
+	if originalMessage.MessageID == 0 {
+		return newMessage
+	}
+
 	return newMessage.WithReplyParameters(&t.ReplyParameters{
 		MessageID: originalMessage.MessageID,
 	})

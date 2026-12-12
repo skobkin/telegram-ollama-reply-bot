@@ -105,13 +105,15 @@ func (s *Service) AddTask(ctx context.Context, scope state.ConversationScope, cr
 
 // cleanTaskTitle makes a title safe for one line of a chat notice: every run of
 // whitespace (newlines and tabs included) becomes one space, other control
-// characters are dropped, and the ends are trimmed.
+// characters and Unicode format characters (category Cf: bidi overrides and
+// isolates, zero-width characters) are dropped, and the ends are trimmed. A
+// title made only of such characters comes out empty.
 func cleanTaskTitle(title string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
 			return ' '
-		case unicode.IsControl(r):
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
 			return -1
 		default:
 			return r

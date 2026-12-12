@@ -110,10 +110,11 @@ type ToolModeCounts struct {
 	Unsuccessful    uint64 `json:"unsuccessful"`
 }
 
-// ToolModes splits a row between explicit and proactive generation.
+// ToolModes splits a row between explicit, proactive and scheduled generation.
 type ToolModes struct {
 	Explicit  ToolModeCounts `json:"explicit"`
 	Proactive ToolModeCounts `json:"proactive"`
+	Scheduled ToolModeCounts `json:"scheduled"`
 }
 
 // ToolRowView is one tool's row. Tool is nil for the tagged overflow rows
@@ -401,8 +402,12 @@ func (c *Collector) ToolSnapshot(scope InteractionScope) ToolSnapshot {
 		for _, sel := range perTool[key] {
 			row.add(sel.row)
 			counts := &modes.Explicit
-			if sel.mode == ToolModeProactive {
+			switch sel.mode {
+			case ToolModeProactive:
 				counts = &modes.Proactive
+			case ToolModeScheduled:
+				counts = &modes.Scheduled
+			case ToolModeExplicit:
 			}
 			counts.AdvertisedTurns += sel.row.c[tcAdvertisedTurns]
 			counts.Attempts += sel.row.c[tcAttempts]

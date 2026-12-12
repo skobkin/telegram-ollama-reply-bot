@@ -680,8 +680,16 @@ func Run(ctx context.Context) (runErr error) {
 	}, logManager.Logger("reminders"))
 	// Admin schedule actions (pause, resume, remove) are audited (#117).
 	reminderService.SetAuditRecorder(auditService)
+	// The scheduler runs scheduled tasks, which use the bot, the previews and
+	// the stores: shutdown joins it (joinScheduler) while they are alive. It is
+	// stopped through its own context, so an exit of the bot without a signal
+	// stops it too.
+	schedulerCtx, stopScheduler := context.WithCancel(ctx)
+	defer stopScheduler()
+	schedulerDone := make(chan struct{})
 	go func() {
-		if err := reminderService.Run(ctx); err != nil {
+		defer close(schedulerDone)
+		if err := reminderService.Run(schedulerCtx); err != nil {
 			logger.Error("reminder scheduler exited with error", "error", err)
 			sentry.CaptureException(err)
 		}
@@ -961,6 +969,11 @@ func Run(ctx context.Context) (runErr error) {
 	// the whole re-creation send timeout.
 	stopMenuRecreate := adminAdapter.StartWatching(ctx, dispatcher)
 
+	// Scheduled tasks run as conversation turns, which need everything wired
+	// above (previews, tool statistics catalog, the dispatcher), so the runner
+	// is attached last; until then a due task is deferred, not failed.
+	attachScheduledTasks(reminderService, botService, backend.availability, adminService)
+
 	go pollingHealth.Monitor(ctx, pollingMonitorInterval)
 
 	// Only mounting is left for here: the handler was built (the fallible
@@ -985,6 +998,10 @@ func Run(ctx context.Context) (runErr error) {
 	// the shutdown.
 	alerts.beginShutdown()
 	stopHTTP()
+	// In-flight scheduled task runs are generation turns like the proactive
+	// ones below and are joined first, for the same reason.
+	stopScheduler()
+	joinScheduler(schedulerDone, reminderService, botService.DrainTimeout(), logger, botService.MarkShuttingDown)
 	// Proactive participation drains first: its tasks run full generation
 	// turns that register preview runs, publish events, and record history,
 	// so they must be joined while previews, the dispatcher, the tool

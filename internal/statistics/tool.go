@@ -26,18 +26,26 @@ const (
 	otherCodeID uint16 = math.MaxUint16
 )
 
-// ToolMode distinguishes explicit from proactive generation turns.
+// ToolMode distinguishes explicit, proactive and scheduled generation turns.
+// The numeric values are persisted (tool format version 1): new modes are only
+// ever appended, so a payload written before a mode existed restores as is.
 type ToolMode uint8
 
 const (
 	ToolModeExplicit ToolMode = iota
 	ToolModeProactive
+	// ToolModeScheduled is a turn that ran a scheduled task's prompt.
+	ToolModeScheduled
 	toolModeCount
 )
 
 func (m ToolMode) String() string {
-	if m == ToolModeProactive {
+	switch m {
+	case ToolModeProactive:
 		return "proactive"
+	case ToolModeScheduled:
+		return "scheduled"
+	case ToolModeExplicit:
 	}
 
 	return "explicit"

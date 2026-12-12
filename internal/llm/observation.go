@@ -22,6 +22,8 @@ const (
 	OriginExplicit Origin = "explicit"
 	// OriginProactive: the bot chose to join in by itself.
 	OriginProactive Origin = "proactive"
+	// OriginScheduled: a scheduled task ran its stored prompt.
+	OriginScheduled Origin = "scheduled"
 )
 
 // RequestObserver receives one content-free observation per backend request.

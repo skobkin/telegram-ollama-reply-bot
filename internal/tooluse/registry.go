@@ -155,6 +155,8 @@ type runState struct {
 	scheduledTasksEnabled bool
 	// proactive mirrors ChatRequest.Proactive for this run.
 	proactive bool
+	// scheduled mirrors ChatRequest.Scheduled for this run.
+	scheduled bool
 	// stickerAttempted is set immediately before a sticker send is
 	// dispatched, so a failed or ambiguous attempt also uses up the turn's
 	// single sticker send. stickerMisses counts unknown or malformed sticker

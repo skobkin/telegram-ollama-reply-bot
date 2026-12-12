@@ -320,7 +320,7 @@ func (r *Runtime) evaluateDecision(ctx context.Context, callCtx CallContext, dec
 	}
 
 	// The request metrics attribute the decision to the turn that made it.
-	ctx = llm.ContextWithOrigin(ctx, turnOrigin(callCtx.run.proactive))
+	ctx = llm.ContextWithOrigin(ctx, turnOrigin(callCtx.run.proactive, callCtx.run.scheduled))
 
 	answers, err := r.decisionClient.Evaluate(ctx, request)
 	if err != nil {

@@ -68,13 +68,16 @@ func (c *Controller) toolStatsData(ctx context.Context, state ScreenState) *Tool
 	view.Warning = strings.Join(warnings, "; ")
 
 	var turns, withCalls uint64
-	var explicit, proactive uint64
+	var explicit, proactive, scheduled uint64
 	for _, t := range snapshot.Turns {
 		turns += t.Turns
 		withCalls += t.TurnsWithCalls
-		if t.Mode == "proactive" {
+		switch t.Mode {
+		case "proactive":
 			proactive = t.Turns
-		} else {
+		case "scheduled":
+			scheduled = t.Turns
+		default:
 			explicit = t.Turns
 		}
 	}
@@ -84,8 +87,14 @@ func (c *Controller) toolStatsData(ctx context.Context, state ScreenState) *Tool
 	}
 
 	totals := snapshot.Totals.Counters
+	turnModes := fmt.Sprintf("explicit %d · proactive %d", explicit, proactive)
+	if scheduled > 0 {
+		// The scheduled share is shown only once a task has run, so the line
+		// is unchanged for a deployment without scheduled tasks.
+		turnModes += fmt.Sprintf(" · scheduled %d", scheduled)
+	}
 	view.Summary = append(view.Summary,
-		fmt.Sprintf("Turns %d (explicit %d · proactive %d) · with tool calls %d", turns, explicit, proactive, withCalls),
+		fmt.Sprintf("Turns %d (%s) · with tool calls %d", turns, turnModes, withCalls),
 		fmt.Sprintf("Attempts %d · ok %d (%s) · failed %d · rejected %d",
 			totals.Attempts, totals.Succeeded, rateText(snapshot.Totals.Rates.SuccessRate), totals.Failed, totals.Rejected),
 	)

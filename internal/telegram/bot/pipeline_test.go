@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,9 @@ type fakeAPIServer struct {
 	requests      []fakeAPIRequest
 	nextMessageID atomic.Int64
 	failures      map[string]int
+	// failureAnswer overrides the injected failure's error code and
+	// description for a method; the default is 400 "injected failure".
+	failureAnswer map[string]fakeAPIFailure
 	// serveFiles makes getFile resolve every file ID and the file download
 	// return the ID as the file body, so image recognition tests can run
 	// the real download path. Off by default: getFile then answers empty.
@@ -52,6 +56,26 @@ func (f *fakeAPIServer) failNext(method string, times int) {
 		f.failures = make(map[string]int)
 	}
 	f.failures[method] += times
+}
+
+// fakeAPIFailure is the error a failing method answers with.
+type fakeAPIFailure struct {
+	Code        int
+	Description string
+}
+
+// failNextWith is failNext with a chosen error code and description, for the
+// refusals the bot tells apart (a removed bot, an unknown chat).
+func (f *fakeAPIServer) failNextWith(method string, times int, failure fakeAPIFailure) {
+	f.failNext(method, times)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.failureAnswer == nil {
+		f.failureAnswer = make(map[string]fakeAPIFailure)
+	}
+	f.failureAnswer[method] = failure
 }
 
 func newFakeAPIServer(t *testing.T) *fakeAPIServer {
@@ -81,7 +105,13 @@ func newFakeAPIServer(t *testing.T) *fakeAPIServer {
 		fake.mu.Lock()
 		if fake.failures[method] > 0 {
 			fake.failures[method]--
+			answer, custom := fake.failureAnswer[method]
 			fake.mu.Unlock()
+			if custom {
+				_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":%q}`, answer.Code, answer.Description)
+
+				return
+			}
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"injected failure"}`))
 
 			return
