@@ -78,16 +78,26 @@ func (s *Stores) Images() state.ImageStore {
 }
 
 type conversationBucket struct {
-	scope               state.ConversationScope
-	messages            []state.Message
-	searchIndex         *conversationSearchIndex
-	earlierSummary      string
-	summaryMessageCount int
-	bytes               int64
-	lastUpdatedAt       time.Time
-	// revision is the raw-history version: reaction changes and head trims
-	// bump it so in-flight summary generation commits only when the source
-	// it rendered from is unchanged.
+	scope       state.ConversationScope
+	messages    []state.Message
+	searchIndex *conversationSearchIndex
+	// lastSeq is the last sequence number assigned in this stream; the next
+	// append gets lastSeq+1. It survives head trims and dies with the stream.
+	lastSeq int64
+	// earlierSummary is the committed summary (it exists iff non-empty) and
+	// summarizedThrough the Seq of the last message it covers.
+	earlierSummary    string
+	summarizedThrough int64
+	// summaryLost records that a commit skipped messages after the previous
+	// summary's coverage: they were trimmed before any summary covered them.
+	// It is cleared with the summary.
+	summaryLost   bool
+	bytes         int64
+	lastUpdatedAt time.Time
+	// revision is the raw-history version: reaction changes and summary
+	// commits bump it so in-flight summary generation commits only when the
+	// source it rendered from is unchanged. Head trims do not: coverage is
+	// tracked by sequence number, so a trim cannot misalign a summary.
 	revision int64
 	// reactionSeq tracks the newest applied reaction update per (message,
 	// user) so stale out-of-order updates are rejected; reaction updates are
@@ -135,6 +145,8 @@ type ConversationStore struct {
 	// record count used to decide when a prune rebuilds the map.
 	ids     map[int64]map[int]string
 	idsPeak map[int64]int
+	// counters is the monotonic part of Stats, guarded by mu.
+	counters conversationCounters
 }
 
 func newConversationStore(cfg Config, logger *slog.Logger, budget *budgetTracker) *ConversationStore {
@@ -157,7 +169,7 @@ func newConversationStore(cfg Config, logger *slog.Logger, budget *budgetTracker
 }
 
 // nextRevision returns a revision no stream has had before. It starts above 0,
-// which Snapshot reports for a missing stream. Callers hold s.mu.
+// which a missing stream reports. Callers hold s.mu.
 func (s *ConversationStore) nextRevision() int64 {
 	s.lastRevision++
 
@@ -191,6 +203,8 @@ func (s *ConversationStore) AppendMessage(ctx context.Context, scope state.Conve
 
 	msg.ChatID = scope.ChatID
 	msg.TopicID = scope.TopicID
+	bucket.lastSeq++
+	msg.Seq = bucket.lastSeq
 	if msg.CreatedAt.IsZero() {
 		msg.CreatedAt = time.Now().UTC()
 	}
@@ -219,6 +233,10 @@ func (s *ConversationStore) AppendMessage(ctx context.Context, scope state.Conve
 	return state.AppendResult{Status: state.AppendStored}, nil
 }
 
+// Snapshot returns a copy of the scope's whole raw history and summary state;
+// a scope without a conversation yields an empty snapshot with Revision 0. It
+// is a debugging and test aid of this type only: it is not part of
+// state.ConversationStore, and no reply or tool call may depend on it.
 func (s *ConversationStore) Snapshot(ctx context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return state.ConversationSnapshot{}, err
@@ -233,21 +251,45 @@ func (s *ConversationStore) Snapshot(ctx context.Context, scope state.Conversati
 	}
 
 	result := state.ConversationSnapshot{
-		Messages:            cloneMessages(bucket.messages),
-		EarlierSummary:      bucket.earlierSummary,
-		SummaryMessageCount: bucket.summaryMessageCount,
-		MessageCount:        len(bucket.messages),
-		ApproxBytes:         bucket.bytes,
-		LastUpdatedAtUTC:    bucket.lastUpdatedAt,
-		Revision:            bucket.revision,
+		Messages:          cloneMessages(bucket.messages),
+		EarlierSummary:    bucket.earlierSummary,
+		SummarizedThrough: bucket.summarizedThrough,
+		Gap:               bucket.hasGap(),
+		MessageCount:      len(bucket.messages),
+		ApproxBytes:       bucket.bytes,
+		LastUpdatedAtUTC:  bucket.lastUpdatedAt,
+		Revision:          bucket.revision,
 	}
 
 	return result, nil
 }
 
-func (s *ConversationStore) SetEarlierSummary(ctx context.Context, scope state.ConversationScope, text string, summaryMessageCount int, historyRevision int64) error {
+// firstRetainedSeq is the Seq of the oldest retained message, or the next
+// number to assign when nothing is retained.
+func (b *conversationBucket) firstRetainedSeq() int64 {
+	if len(b.messages) == 0 {
+		return b.lastSeq + 1
+	}
+
+	return b.messages[0].Seq
+}
+
+// hasGap reports whether messages after the summary's coverage were lost
+// before any summary covered them.
+func (b *conversationBucket) hasGap() bool {
+	if b.earlierSummary == "" {
+		return false
+	}
+
+	return b.summaryLost || b.firstRetainedSeq() > b.summarizedThrough+1
+}
+
+func (s *ConversationStore) SetEarlierSummary(ctx context.Context, scope state.ConversationScope, commit state.SummaryCommit) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if commit.Text == "" || commit.FromSeq < 1 || commit.FromSeq > commit.ThroughSeq {
+		return state.ErrInvalid
 	}
 
 	s.mu.Lock()
@@ -258,29 +300,44 @@ func (s *ConversationStore) SetEarlierSummary(ctx context.Context, scope state.C
 	if !ok {
 		// No lazy bucket creation: the stream is gone (reset or eviction)
 		// and committing would resurrect a summary with no history behind it.
+		s.counters.summaryRejections++
+
 		return state.ErrStale
 	}
-	if historyRevision != bucket.revision {
+	if commit.Revision != bucket.revision {
 		// The raw history changed while the summary was being generated;
 		// keep the summary cleared rather than restoring stale derived state.
 		s.logger.Debug("rejecting summary commit for changed history",
 			"chat_id", scope.ChatID, "topic_id", scope.TopicID,
-			"commit_revision", historyRevision, "current_revision", bucket.revision)
+			"commit_revision", commit.Revision, "current_revision", bucket.revision)
+		s.counters.summaryRejections++
+
+		return state.ErrStale
+	}
+	if commit.ThroughSeq > bucket.lastSeq {
+		return state.ErrInvalid
+	}
+	if commit.ThroughSeq <= bucket.summarizedThrough {
+		// Another commit already covers this range.
+		s.counters.summaryRejections++
 
 		return state.ErrStale
 	}
 
+	// Skipping messages after an existing summary's coverage means they were
+	// trimmed uncovered. The first summary of a stream, or a rebuild after a
+	// reaction cleared the summary, covers from wherever retention starts and
+	// loses nothing it ever had.
+	if bucket.earlierSummary != "" && commit.FromSeq > bucket.summarizedThrough+1 {
+		bucket.summaryLost = true
+	}
+
 	oldSize := int64(len(bucket.earlierSummary))
-	newSize := int64(len(text))
-	if summaryMessageCount < 0 {
-		summaryMessageCount = 0
-	}
-	if summaryMessageCount > len(bucket.messages) {
-		summaryMessageCount = len(bucket.messages)
-	}
-	bucket.earlierSummary = text
-	bucket.summaryMessageCount = summaryMessageCount
+	newSize := int64(len(commit.Text))
+	bucket.earlierSummary = commit.Text
+	bucket.summarizedThrough = commit.ThroughSeq
 	bucket.revision = s.nextRevision()
+	s.counters.summaryCommits++
 	bucket.lastUpdatedAt = time.Now().UTC()
 	bucket.bytes += newSize - oldSize
 	s.totalBytes += newSize - oldSize
@@ -328,7 +385,7 @@ func (s *ConversationStore) SetMessageReactions(ctx context.Context, chatID int6
 		seqKey := reactionSeqKey{messageID: int64(messageID), userID: userID}
 		if lastSeq, tracked := bucket.reactionSeq[seqKey]; tracked && updateSeq <= lastSeq {
 			s.logger.Debug("rejecting stale reaction update",
-				"chat_id", chatID, "message_id", messageID, "user_id", userID,
+				"chat_id", chatID, "message_id", messageID,
 				"update_seq", updateSeq, "last_seq", lastSeq)
 
 			return state.ReactionResult{Status: state.ReactionStale}, nil
@@ -367,7 +424,7 @@ func (s *ConversationStore) SetMessageReactions(ctx context.Context, chatID int6
 		// A reaction change on an already-summarized message makes the
 		// cached summary stale (it embeds the old reaction rendering), so
 		// drop it and let the next summarization rebuild from raw history.
-		if i < bucket.summaryMessageCount {
+		if msg.Seq <= bucket.summarizedThrough {
 			s.clearBucketSummary(bucket)
 		}
 		// Any applied reaction change can invalidate in-flight summary
@@ -447,7 +504,7 @@ func (s *ConversationStore) SetBotReaction(ctx context.Context, scope state.Conv
 		// A reaction change on an already-summarized message makes the
 		// cached summary stale (it embeds the old reaction rendering), so
 		// drop it and let the next summarization rebuild from raw history.
-		if i < bucket.summaryMessageCount {
+		if msg.Seq <= bucket.summarizedThrough {
 			s.clearBucketSummary(bucket)
 		}
 		// Any applied reaction change can invalidate in-flight summary
@@ -612,6 +669,7 @@ func (s *ConversationStore) trimBucketHead(key string, bucket *conversationBucke
 
 	removed := bucket.messages[0]
 	bucket.messages = bucket.messages[1:]
+	s.counters.trimmedMessages++
 	size := messageApproxBytes(removed)
 	if bucket.searchIndex != nil {
 		beforeSearchBytes := bucket.searchIndex.bytes
@@ -657,25 +715,20 @@ func (s *ConversationStore) trimBucketHead(key string, bucket *conversationBucke
 		bucket.bytes -= messageIDRecordApproxBytes
 		s.totalBytes -= messageIDRecordApproxBytes
 	}
-
-	// Once the raw prefix is trimmed, the cached summary no longer aligns with the
-	// available message sequence, so reset it and rebuild on future summarization.
-	if bucket.summaryMessageCount > 0 || bucket.earlierSummary != "" {
-		s.clearBucketSummary(bucket)
-	}
-	// Trimming changes the raw history and can invalidate in-flight summary
-	// generation just like a reaction change does.
-	bucket.revision = s.nextRevision()
+	// The summary and the revision stay: coverage is tracked by sequence
+	// number, so the summary still covers what it covered, and a trim of
+	// uncovered messages shows up as a gap (see hasGap).
 }
 
 func (s *ConversationStore) clearBucketSummary(bucket *conversationBucket) {
-	if bucket.earlierSummary == "" && bucket.summaryMessageCount == 0 {
+	if bucket.earlierSummary == "" && bucket.summarizedThrough == 0 && !bucket.summaryLost {
 		return
 	}
 
 	oldSize := int64(len(bucket.earlierSummary))
 	bucket.earlierSummary = ""
-	bucket.summaryMessageCount = 0
+	bucket.summarizedThrough = 0
+	bucket.summaryLost = false
 	bucket.bytes -= oldSize
 	s.totalBytes -= oldSize
 }
@@ -689,6 +742,7 @@ func (s *ConversationStore) evictOldestStream(reason string) {
 	s.streamOrder = s.streamOrder[1:]
 	bucket := s.streams[oldest]
 	if bucket != nil {
+		s.counters.streamEvictions++
 		s.logger.Warn("evicting conversation stream", "reason", reason, "chat_id", bucket.scope.ChatID, "topic_id", bucket.scope.TopicID)
 	}
 	s.removeStream(oldest)
@@ -713,6 +767,8 @@ type ImageStore struct {
 	items            map[string]*imageEntry
 	order            []string
 	featureTypeIndex map[string]map[string]struct{}
+	// counters is the monotonic part of Stats, guarded by mu.
+	counters imageCounters
 }
 
 func newImageStore(cfg Config, logger *slog.Logger, budget *budgetTracker) *ImageStore {
@@ -727,38 +783,73 @@ func newImageStore(cfg Config, logger *slog.Logger, budget *budgetTracker) *Imag
 	}
 }
 
-func (s *ImageStore) Get(imageMeta *state.ImageMeta) (string, bool) {
-	if imageMeta == nil {
-		return "", false
+func (s *ImageStore) Get(ctx context.Context, imageMeta *state.ImageMeta) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
 	}
 
 	key := imageMeta.CacheKey()
 	if key == "" {
-		return "", false
+		return "", false, nil
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.removeExpiredLocked(time.Now().UTC())
 
+	description, ok := s.lookupLocked(key)
+
+	return description, ok, nil
+}
+
+func (s *ImageStore) GetMany(ctx context.Context, imageMetas []*state.ImageMeta) (map[string]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	found := make(map[string]string)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeExpiredLocked(time.Now().UTC())
+
+	for _, imageMeta := range imageMetas {
+		key := imageMeta.CacheKey()
+		if key == "" {
+			continue
+		}
+		if description, ok := s.lookupLocked(key); ok {
+			found[key] = description
+		}
+	}
+
+	return found, nil
+}
+
+// lookupLocked reads one entry and counts the lookup. The caller holds s.mu
+// and has removed the expired entries.
+func (s *ImageStore) lookupLocked(key string) (string, bool) {
 	entry, ok := s.items[key]
 	if !ok {
+		s.counters.misses++
+
 		return "", false
 	}
 
+	s.counters.hits++
 	entry.lastAccess = time.Now().UTC()
 
 	return entry.desc, true
 }
 
-func (s *ImageStore) Set(imageMeta *state.ImageMeta, description string) {
-	if imageMeta == nil {
-		return
+func (s *ImageStore) Set(ctx context.Context, imageMeta *state.ImageMeta, description string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	key := imageMeta.CacheKey()
 	if key == "" {
-		return
+		return nil
 	}
 
 	now := time.Now().UTC()
@@ -794,6 +885,8 @@ func (s *ImageStore) Set(imageMeta *state.ImageMeta, description string) {
 		s.evictOldestLocked("image_cache_byte_limit")
 	}
 	s.budget.Set("image_cache", s.totalBytes)
+
+	return nil
 }
 
 func (s *ImageStore) removeExpiredLocked(now time.Time) {
@@ -823,7 +916,8 @@ func (s *ImageStore) evictOldestLocked(reason string) {
 	delete(s.items, key)
 	dropStringIndexKey(s.featureTypeIndex, "image_cache", key)
 	s.totalBytes -= entry.bytes
-	s.logger.Warn("evicting image cache entry", "reason", reason, "key", key)
+	s.counters.evictions++
+	s.logger.Warn("evicting image cache entry", "reason", reason, "freed_bytes", entry.bytes, "entries", len(s.items))
 }
 
 func (s *ImageStore) touchOrder(key string) {

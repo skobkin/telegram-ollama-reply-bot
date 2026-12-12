@@ -55,12 +55,12 @@ func TestConversationStoreSeparatesTopics(t *testing.T) {
 	if len(topicSnapshot.Messages) != 1 || topicSnapshot.Messages[0].Text != "topic-only" {
 		t.Fatalf("unexpected topic scope snapshot: %#v", topicSnapshot.Messages)
 	}
-	if topicSnapshot.EarlierSummary != "topic-summary" || topicSnapshot.SummaryMessageCount != 1 {
+	if topicSnapshot.EarlierSummary != "topic-summary" || topicSnapshot.SummarizedThrough != 1 {
 		t.Fatalf("unexpected topic summary state: %#v", topicSnapshot)
 	}
 }
 
-func TestConversationStoreTrimsOversizedSingleScopeAndClearsSummary(t *testing.T) {
+func TestConversationStoreTrimsOversizedSingleScopeAndKeepsSummary(t *testing.T) {
 	t.Parallel()
 
 	stores := New(Config{
@@ -76,6 +76,7 @@ func TestConversationStoreTrimsOversizedSingleScopeAndClearsSummary(t *testing.T
 	if !commitSummary(t, store, scope, "cached summary", 1, mustSnapshot(t, store, scope).Revision) {
 		t.Fatal("expected cached summary commit to succeed")
 	}
+	committed := mustSnapshot(t, store, scope)
 	mustAppend(t, store, scope, state.Message{Text: "third message that forces trimming by bytes", FromID: 3})
 
 	snapshot := mustSnapshot(t, store, scope)
@@ -85,8 +86,16 @@ func TestConversationStoreTrimsOversizedSingleScopeAndClearsSummary(t *testing.T
 	if snapshot.Messages[0].Text == "first message that is long enough" {
 		t.Fatalf("expected oldest message to be trimmed, got %#v", snapshot.Messages)
 	}
-	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
-		t.Fatalf("expected summary cache reset after head trim, got %#v", snapshot)
+	// A head trim keeps the summary and the revision; it reports a gap only
+	// when an uncovered message (seq 2) was trimmed too.
+	if snapshot.EarlierSummary != "cached summary" || snapshot.SummarizedThrough != 1 {
+		t.Fatalf("expected the summary to survive the head trim, got %q through %d", snapshot.EarlierSummary, snapshot.SummarizedThrough)
+	}
+	if wantGap := snapshot.Messages[0].Seq > 2; snapshot.Gap != wantGap {
+		t.Fatalf("gap = %v with first retained seq %d, want %v", snapshot.Gap, snapshot.Messages[0].Seq, wantGap)
+	}
+	if snapshot.Revision != committed.Revision {
+		t.Fatalf("a head trim must not change the revision: %d -> %d", committed.Revision, snapshot.Revision)
 	}
 }
 
@@ -142,15 +151,17 @@ func TestImageStoreExpiresEntries(t *testing.T) {
 	store := stores.Images()
 	meta := &state.ImageMeta{FileUniqueID: "unique"}
 
-	store.Set(meta, "description")
-	if _, ok := store.Get(meta); !ok {
-		t.Fatal("expected image description in cache")
+	if err := store.Set(t.Context(), meta, "description"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if _, ok, err := store.Get(t.Context(), meta); err != nil || !ok {
+		t.Fatalf("Get = %v, %v; want the description in cache", ok, err)
 	}
 
 	time.Sleep(25 * time.Millisecond)
 
-	if _, ok := store.Get(meta); ok {
-		t.Fatal("expected image description to expire")
+	if _, ok, err := store.Get(t.Context(), meta); err != nil || ok {
+		t.Fatalf("Get = %v, %v; want the description expired", ok, err)
 	}
 }
 
@@ -497,7 +508,7 @@ func TestConversationStoreSetBotReactionInvalidatesStaleSummary(t *testing.T) {
 		t.Fatalf("expected bot reaction to apply")
 	}
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+	if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 		t.Fatalf("summary must be invalidated by a bot reaction inside the summarized prefix: %#v", snapshot)
 	}
 
@@ -511,7 +522,7 @@ func TestConversationStoreSetBotReactionInvalidatesStaleSummary(t *testing.T) {
 		t.Fatalf("expected bot reaction to apply")
 	}
 	snapshot = mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "fresh summary" || snapshot.SummaryMessageCount != 1 {
+	if snapshot.EarlierSummary != "fresh summary" || snapshot.SummarizedThrough != 1 {
 		t.Fatalf("summary must survive a bot reaction outside the summarized prefix: %#v", snapshot)
 	}
 }
@@ -538,7 +549,7 @@ func TestConversationStoreSummaryCommitRejectedAfterBotReaction(t *testing.T) {
 		t.Fatalf("summary commit after a bot reaction must be rejected")
 	}
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+	if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 		t.Fatalf("stale summary must not be restored: %#v", snapshot)
 	}
 
@@ -617,7 +628,7 @@ func TestConversationStoreSetMessageReactionsInvalidatesStaleSummary(t *testing.
 		t.Fatalf("expected reaction to apply")
 	}
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+	if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 		t.Fatalf("summary must be invalidated by a reaction inside the summarized prefix: %#v", snapshot)
 	}
 
@@ -631,7 +642,7 @@ func TestConversationStoreSetMessageReactionsInvalidatesStaleSummary(t *testing.
 		t.Fatalf("expected reaction to apply")
 	}
 	snapshot = mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "fresh summary" || snapshot.SummaryMessageCount != 1 {
+	if snapshot.EarlierSummary != "fresh summary" || snapshot.SummarizedThrough != 1 {
 		t.Fatalf("summary must survive a reaction outside the summarized prefix: %#v", snapshot)
 	}
 }
@@ -659,7 +670,7 @@ func TestConversationStoreSummaryCommitRejectedAfterReactionChange(t *testing.T)
 		t.Fatalf("summary commit after a reaction change must be rejected")
 	}
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+	if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 		t.Fatalf("stale summary must not be restored: %#v", snapshot)
 	}
 

@@ -71,8 +71,12 @@ func ClassifyError(err error, sideEffecting bool) *ToolError {
 	switch {
 	case errors.As(err, &syntax), errors.As(err, &value):
 		return NewToolError("invalid_arguments", ErrorArguments, "Arguments must match the tool's JSON schema.", true, "Correct the JSON object and try again.")
-	case isHistoryStoreError(err):
+	case errors.Is(err, state.ErrUnavailable):
 		return NewToolError("history_unavailable", ErrorUnavailable, "The conversation history cannot be read right now.", true, "Try again later, or continue without the history.")
+	case isHistoryStoreError(err):
+		// A restarted or incompatible store fails the turn closed: neither a
+		// retry nor an answer without the history can be trusted.
+		return NewToolError("history_unavailable", ErrorUnavailable, "The conversation history changed or is incompatible.", false, "Stop; do not answer from history in this turn.")
 	case errors.Is(err, errDecisionInvalidArguments):
 		return NewToolError("invalid_arguments", ErrorArguments, err.Error(), true, "Correct the decision arguments and try again.")
 	case errors.Is(err, errDecisionRequestTooLarge):

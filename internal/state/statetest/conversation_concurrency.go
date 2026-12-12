@@ -131,6 +131,12 @@ func testConcurrentAppendsAndReactions(t *testing.T, newStore Factory) {
 				if _, err := store.SearchURLs(ctx, reactScope); err != nil {
 					t.Errorf("SearchURLs under load: %v", err)
 				}
+				if _, err := store.ScanBackward(ctx, reactScope, state.ScanFilter{ExcludeOwn: true}, 0, 5); err != nil {
+					t.Errorf("ScanBackward under load: %v", err)
+				}
+				if _, err := store.GetMessageWindow(ctx, reactScope, 2, 2, 2); err != nil {
+					t.Errorf("GetMessageWindow under load: %v", err)
+				}
 			}
 		})
 	}
@@ -139,7 +145,7 @@ func testConcurrentAppendsAndReactions(t *testing.T, newStore Factory) {
 	for c := range casContender {
 		wg.Go(func() {
 			<-start
-			err := store.SetEarlierSummary(ctx, casScope, fmt.Sprintf("summary %d", c), 1, casRevision)
+			err := store.SetEarlierSummary(ctx, casScope, state.SummaryCommit{Text: fmt.Sprintf("summary %d", c), FromSeq: 1, ThroughSeq: 1, Revision: casRevision})
 			switch {
 			case err == nil:
 				winners.Add(1)
@@ -249,6 +255,7 @@ func testCancelledContext(t *testing.T, newStore Factory) {
 	mustStore(t, store, otherChat, userMsg(6, "other chat"))
 	rememberURLs(t, store, scope, "https://live.example/")
 	before := readAll(t, store, scope)
+	beforeView := overview(t, store, scope)
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -265,16 +272,72 @@ func testCancelledContext(t *testing.T, newStore Factory) {
 
 			return err
 		}},
+		{"Overview", func() error {
+			got, err := store.Overview(cancelled, scope)
+			if got != (state.Overview{}) {
+				t.Errorf("Overview = %+v on a canceled context", got)
+			}
+
+			return err
+		}},
+		{"ReadTail", func() error {
+			got, err := store.ReadTail(cancelled, scope, state.TailQuery{})
+			if len(got.Messages) != 0 || got.Overview != (state.Overview{}) {
+				t.Errorf("ReadTail returned %d messages on a canceled context", len(got.Messages))
+			}
+
+			return err
+		}},
+		{"ReadRange", func() error {
+			got, err := store.ReadRange(cancelled, scope, 0, 10)
+			if len(got.Messages) != 0 || got.Overview != (state.Overview{}) {
+				t.Errorf("ReadRange returned %d messages on a canceled context", len(got.Messages))
+			}
+
+			return err
+		}},
 		{"Search", func() error {
-			matches, err := store.Search(cancelled, scope, state.HistorySearchQuery{Keywords: []string{"answer"}})
-			if len(matches) != 0 {
-				t.Errorf("Search returned %d matches on a canceled context", len(matches))
+			got, err := store.Search(cancelled, scope, state.HistorySearchQuery{Keywords: []string{"answer"}})
+			if len(got.Matches) != 0 || got.Searched != 0 {
+				t.Errorf("Search returned %d matches over %d on a canceled context", len(got.Matches), got.Searched)
+			}
+
+			return err
+		}},
+		{"GetMessages", func() error {
+			got, err := store.GetMessages(cancelled, scope, []int{5})
+			if len(got) != 0 {
+				t.Errorf("GetMessages returned %d messages on a canceled context", len(got))
+			}
+
+			return err
+		}},
+		{"GetMessageWindow", func() error {
+			got, err := store.GetMessageWindow(cancelled, scope, 5, 1, 1)
+			if got.Found || got.Overview != (state.Overview{}) {
+				t.Errorf("GetMessageWindow found the target on a canceled context")
+			}
+
+			return err
+		}},
+		{"ListReplies", func() error {
+			got, more, err := store.ListReplies(cancelled, scope, 5, nil, 3)
+			if len(got) != 0 || more {
+				t.Errorf("ListReplies returned %d replies on a canceled context", len(got))
+			}
+
+			return err
+		}},
+		{"ScanBackward", func() error {
+			got, err := store.ScanBackward(cancelled, scope, state.ScanFilter{}, 0, 10)
+			if len(got.Messages) != 0 || got.NextBefore != 0 {
+				t.Errorf("ScanBackward returned %d messages on a canceled context", len(got.Messages))
 			}
 
 			return err
 		}},
 		{"SetEarlierSummary", func() error {
-			return store.SetEarlierSummary(cancelled, scope, "summary", 1, before.Revision)
+			return store.SetEarlierSummary(cancelled, scope, state.SummaryCommit{Text: "summary", FromSeq: 1, ThroughSeq: 1, Revision: before.Revision})
 		}},
 		{"SetMessageReactions", func() error {
 			result, err := store.SetMessageReactions(cancelled, scope.ChatID, 5, 9, 1, like(9))
@@ -317,7 +380,7 @@ func testCancelledContext(t *testing.T, newStore Factory) {
 	// Nothing changed: not the stream, not the other chat, not the indexes.
 	after := readAll(t, store, scope)
 	if after.Revision != before.Revision || len(after.Messages) != 1 || len(after.Messages[0].Reactions) != 0 ||
-		after.EarlierSummary != "" || !after.LastUpdatedAtUTC.Equal(before.LastUpdatedAtUTC) {
+		after.EarlierSummary != "" || overview(t, store, scope) != beforeView {
 		t.Fatalf("canceled calls changed the stream: revision %d -> %d, %d messages", before.Revision, after.Revision, len(after.Messages))
 	}
 	if got := readAll(t, store, otherChat).Messages; len(got) != 1 || len(got[0].Reactions) != 0 {

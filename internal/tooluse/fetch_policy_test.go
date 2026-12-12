@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -553,5 +554,51 @@ func TestFetchURLContentLogsHostOnly(t *testing.T) {
 		if strings.Contains(out, leaked) {
 			t.Fatalf("log leaked %q: %s", leaked, out)
 		}
+	}
+}
+
+// countingScans counts the ScanBackward pages a lookup reads.
+type countingScans struct {
+	state.ConversationStore
+	pages int
+}
+
+func (s *countingScans) ScanBackward(ctx context.Context, scope state.ConversationScope, f state.ScanFilter, beforeSeq int64, limit int) (state.ScanPage, error) {
+	s.pages++
+
+	return s.ConversationStore.ScanBackward(ctx, scope, f, beforeSeq, limit)
+}
+
+// A trusted link older than one store page is still known: the policy pages
+// back until it finds the link or history ends.
+func TestKnownURLFoundBeyondFirstPage(t *testing.T) {
+	t.Parallel()
+
+	f := newFetchFixture(nil)
+	scope := state.ConversationScope{ChatID: 1}
+	const target = "https://example.com/oldest"
+	mustAppend(t, f.history, scope, state.Message{Text: "see " + target, MessageID: 1, FromID: 10, Name: "alice"})
+	for id := 2; id <= 250; id++ {
+		mustAppend(t, f.history, scope, state.Message{Text: fmt.Sprintf("see https://example.com/%d", id), MessageID: id, FromID: 10, Name: "alice"})
+	}
+	scans := &countingScans{ConversationStore: f.history}
+	f.runtime.history = scans
+
+	known, err := f.runtime.knownURL(t.Context(), CallContext{Scope: scope}, target)
+	if err != nil || !known {
+		t.Fatalf("knownURL(oldest link) = %v, %v; want true", known, err)
+	}
+	if scans.pages < 2 {
+		t.Fatalf("the oldest link was found in %d page(s); the test must span more than one", scans.pages)
+	}
+
+	// An unknown link reads to the end of history and stops there.
+	scans.pages = 0
+	known, err = f.runtime.knownURL(t.Context(), CallContext{Scope: scope}, "https://example.com/never")
+	if err != nil || known {
+		t.Fatalf("knownURL(unknown link) = %v, %v; want false", known, err)
+	}
+	if scans.pages != 2 {
+		t.Fatalf("an unknown link read %d pages of 250 messages, want 2", scans.pages)
 	}
 }

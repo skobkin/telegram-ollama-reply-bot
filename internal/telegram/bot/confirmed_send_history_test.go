@@ -17,7 +17,7 @@ import (
 type flakyConversationStore struct {
 	state.ConversationStore
 	failAppend    bool
-	failSnapshot  bool
+	failLookups   bool
 	failReset     bool
 	failReactions bool
 	reactionSets  atomic.Int32
@@ -31,12 +31,12 @@ func (s *flakyConversationStore) AppendMessage(ctx context.Context, scope state.
 	return s.ConversationStore.AppendMessage(ctx, scope, msg)
 }
 
-func (s *flakyConversationStore) Snapshot(ctx context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
-	if s.failSnapshot {
-		return state.ConversationSnapshot{}, state.ErrUnavailable
+func (s *flakyConversationStore) GetMessages(ctx context.Context, scope state.ConversationScope, ids []int) ([]state.Message, error) {
+	if s.failLookups {
+		return nil, state.ErrUnavailable
 	}
 
-	return s.ConversationStore.Snapshot(ctx, scope)
+	return s.ConversationStore.GetMessages(ctx, scope, ids)
 }
 
 func (s *flakyConversationStore) SetMessageReactions(ctx context.Context, chatID int64, messageID int, userID int64, updateSeq int64, reactions []state.Reaction) (state.ReactionResult, error) {
@@ -126,6 +126,34 @@ func TestRecordBotMessageSkipsReactionReplayWhenAppendFails(t *testing.T) {
 	}
 }
 
+// storedBotReply serves only the bot's own messages, as a shallow copy without
+// the stored reply ancestry.
+func TestStoredBotReplyIsOwnAndShallow(t *testing.T) {
+	store := newMemoryConversationStore()
+	p := newReactionTestBot(t, &dmCatalogSpy{}, store)
+	scope := state.ConversationScope{ChatID: attachmentChatID}
+	p.bot.RecordBotMessage(t.Context(), scope, state.Message{
+		MessageID: 777, Text: "answer", ReplyTo: &state.Message{MessageID: 776, Text: "question"},
+	})
+	if _, err := store.AppendMessage(t.Context(), scope, state.Message{MessageID: 778, Text: "user text", FromID: 5}); err != nil {
+		t.Fatalf("AppendMessage: %v", err)
+	}
+
+	got := p.bot.storedBotReply(t.Context(), scope, 777)
+	if got == nil || got.Text != "answer" || !got.IsMe || got.ReplyTo != nil {
+		t.Fatalf("storedBotReply(777) = %+v, want the bot answer without its reply target", got)
+	}
+	if got := mustSnapshot(t, store, scope).Messages[0].ReplyTo; got == nil {
+		t.Fatal("stripping the copy changed the stored message")
+	}
+	if got := p.bot.storedBotReply(t.Context(), scope, 778); got != nil {
+		t.Fatalf("storedBotReply of a user message = %+v, want nil", got)
+	}
+	if got := p.bot.storedBotReply(t.Context(), scope, 999); got != nil {
+		t.Fatalf("storedBotReply of a missing message = %+v, want nil", got)
+	}
+}
+
 // An unreadable history behaves like a quote that is no longer stored: the
 // wire text path applies, nothing panics.
 func TestQuotedBotMessageFallsBackToWireTextWhenHistoryUnreadable(t *testing.T) {
@@ -134,7 +162,7 @@ func TestQuotedBotMessageFallsBackToWireTextWhenHistoryUnreadable(t *testing.T) 
 	p.bot.me = testBotID
 	scope := state.ConversationScope{ChatID: attachmentChatID}
 	p.bot.RecordBotMessage(t.Context(), scope, state.Message{MessageID: 777, Text: "stored clean answer"})
-	store.failSnapshot = true
+	store.failLookups = true
 
 	quoted := quotedBotMessage(func(q *tg.Message) { q.Text = "wire answer" })
 	if got := p.bot.storedBotReply(t.Context(), scope, 777); got != nil {

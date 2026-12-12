@@ -209,6 +209,7 @@ Ordinary chat replies always use the tool-capable chat workflow. The generation 
 - `fetch_url_content` for opening links that matter to the conversation and reading search results, within the chat's URL fetch policy (see "URL fetch policy"; returns the article as Markdown when structure is available)
 - `read_feed` for reading an RSS, Atom or JSON feed: items newest first (title, link, publication time, a short plain-text summary), optionally only those after an RFC3339 `since`, up to 30 per call (default 10); within the chat's URL fetch policy
 - `find_feeds` for finding the feeds a web page advertises (`<link rel="alternate">`), or, when it advertises none, the first feed found at `/feed`, `/rss.xml`, `/atom.xml`, `/feed.xml` or `/index.xml` of the same site; also within the URL fetch policy
+- `list_recent_links` for finding the exact URL of a link mentioned earlier in the current chat/topic history; only `http://` and `https://` links with a host are listed, so scheme-only or opaque forms such as `http:foo` or `https:/x` are skipped (they cannot be fetched anyway)
 - `list_recent_images` for identifying recent image-bearing messages by `message_id` in the current chat/topic (while image recognition is enabled)
 - `analyze_image` for re-analyzing one of those images under the model's own focused prompt (while image recognition is enabled; each call is a paid recognition request)
 - `search_history` for indexed keyword and fuzzy full in-memory history lookup in the current chat/topic

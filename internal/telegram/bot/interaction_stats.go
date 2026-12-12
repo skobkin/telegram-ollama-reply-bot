@@ -111,8 +111,9 @@ func decisionOutcome(err error, decision interactivity.ActionDecision) statistic
 			errors.Is(err, interactivity.ErrContextTooLarge),
 			errors.Is(err, interactivity.ErrHistoryUnavailable),
 			errors.Is(err, interactivity.ErrTargetUnavailable):
-			// ErrHistoryUnavailable and ErrTargetUnavailable are unreachable
-			// in production wiring; kept in the mapping defensively.
+			// ErrHistoryUnavailable is reached when botDecisionHistory cannot
+			// read the store. ErrTargetUnavailable is unreachable in
+			// production wiring; kept in the mapping defensively.
 			return statistics.OutcomePreparationFailed
 		default:
 			// The engine returns typed errors only; this is defensive.

@@ -10,8 +10,8 @@ import (
 	"telegram-ollama-reply-bot/internal/state"
 )
 
-func newSearchURLStore(cfg Config) state.ConversationStore {
-	return New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
+func newSearchURLStore(cfg Config) *ConversationStore {
+	return New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations().(*ConversationStore)
 }
 
 func TestSearchURLsStayInTheirScope(t *testing.T) {

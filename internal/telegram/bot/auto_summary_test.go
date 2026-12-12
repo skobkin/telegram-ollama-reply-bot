@@ -295,17 +295,58 @@ func (s *autoSummaryHistorySpy) AppendMessage(_ context.Context, _ state.Convers
 	return state.AppendResult{Status: state.AppendStored}, nil
 }
 
-func (s *autoSummaryHistorySpy) Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error) {
+// Overview, ReadTail and ReadRange serve the recorded messages as a history
+// without a summary or sequence numbers: the auto-summary pipeline never
+// summarizes (no history limit is configured).
+func (s *autoSummaryHistorySpy) Overview(context.Context, state.ConversationScope) (state.Overview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return state.ConversationSnapshot{Messages: append([]state.Message(nil), s.messages...)}, nil
+	return s.overviewLocked(), nil
 }
 
-func (s *autoSummaryHistorySpy) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) ([]state.HistorySearchMatch, error) {
-	return nil, nil
+func (s *autoSummaryHistorySpy) ReadTail(_ context.Context, _ state.ConversationScope, q state.TailQuery) (state.Tail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	start := state.ConversationSnapshot{Messages: s.messages}.TailStart(q)
+
+	return state.Tail{Overview: s.overviewLocked(), Messages: append([]state.Message(nil), s.messages[start:]...)}, nil
 }
-func (s *autoSummaryHistorySpy) SetEarlierSummary(context.Context, state.ConversationScope, string, int, int64) error {
+
+func (s *autoSummaryHistorySpy) ReadRange(context.Context, state.ConversationScope, int64, int) (state.Range, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return state.Range{Overview: s.overviewLocked(), Messages: make([]state.Message, 0)}, nil
+}
+
+func (s *autoSummaryHistorySpy) overviewLocked() state.Overview {
+	return state.Overview{Retained: state.RetainedInfo{Count: len(s.messages)}, Unsummarized: len(s.messages)}
+}
+
+// The bounded lookups find nothing: the auto-summary pipeline runs no tools
+// and quotes no stored bot reply.
+func (s *autoSummaryHistorySpy) GetMessages(context.Context, state.ConversationScope, []int) ([]state.Message, error) {
+	return make([]state.Message, 0), nil
+}
+
+func (s *autoSummaryHistorySpy) GetMessageWindow(context.Context, state.ConversationScope, int, int, int) (state.Window, error) {
+	return state.Window{}, nil
+}
+
+func (s *autoSummaryHistorySpy) ListReplies(context.Context, state.ConversationScope, int, []int, int) ([]state.Message, bool, error) {
+	return make([]state.Message, 0), false, nil
+}
+
+func (s *autoSummaryHistorySpy) ScanBackward(context.Context, state.ConversationScope, state.ScanFilter, int64, int) (state.ScanPage, error) {
+	return state.ScanPage{Messages: make([]state.Message, 0)}, nil
+}
+
+func (s *autoSummaryHistorySpy) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) (state.SearchResult, error) {
+	return state.SearchResult{}, nil
+}
+func (s *autoSummaryHistorySpy) SetEarlierSummary(context.Context, state.ConversationScope, state.SummaryCommit) error {
 	return state.ErrStale
 }
 func (s *autoSummaryHistorySpy) RememberSearchURLs(context.Context, state.ConversationScope, []string) error {
@@ -322,6 +363,10 @@ func (s *autoSummaryHistorySpy) SetBotReaction(context.Context, state.Conversati
 }
 func (s *autoSummaryHistorySpy) Reset(context.Context, state.ConversationScope) error { return nil }
 func (s *autoSummaryHistorySpy) ResetChat(context.Context, int64) error               { return nil }
+
+func (s *autoSummaryHistorySpy) Stats(context.Context) (state.ConversationStats, error) {
+	return state.ConversationStats{}, nil
+}
 
 func (s *autoSummaryHistorySpy) botReplies() []state.Message {
 	s.mu.Lock()

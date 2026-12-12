@@ -7,7 +7,9 @@ import "errors"
 // errors.Is. Cancellation and deadline errors pass through unchanged.
 var (
 	// ErrNotFound reports a missing stream or message where absence is not an
-	// in-band result.
+	// in-band result. It is reserved: no current operation returns it (a
+	// summary commit to a missing stream is ErrStale, reads report absence
+	// in-band).
 	ErrNotFound = errors.New("state: not found")
 	// ErrStale reports a conflicting or outdated mutation, for example a
 	// summary commit against a changed history revision.

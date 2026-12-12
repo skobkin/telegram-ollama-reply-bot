@@ -52,18 +52,40 @@ type lockedImageCache struct {
 	entries map[string]string
 }
 
-func (c *lockedImageCache) Get(meta *state.ImageMeta) (string, bool) {
+func (c *lockedImageCache) Get(_ context.Context, meta *state.ImageMeta) (string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	desc, ok := c.entries[meta.FileID]
+	desc, ok := c.entries[meta.CacheKey()]
 
-	return desc, ok
+	return desc, ok, nil
 }
 
-func (c *lockedImageCache) Set(meta *state.ImageMeta, description string) {
+func (c *lockedImageCache) GetMany(_ context.Context, metas []*state.ImageMeta) (map[string]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[meta.FileID] = description
+	found := make(map[string]string)
+	for _, meta := range metas {
+		if desc, ok := c.entries[meta.CacheKey()]; ok {
+			found[meta.CacheKey()] = desc
+		}
+	}
+
+	return found, nil
+}
+
+func (c *lockedImageCache) Set(_ context.Context, meta *state.ImageMeta, description string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[meta.CacheKey()] = description
+
+	return nil
+}
+
+func (c *lockedImageCache) Stats(context.Context) (state.ImageStats, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return state.ImageStats{Entries: len(c.entries)}, nil
 }
 
 // recognitionObservingClient wraps the decision client and records how many

@@ -38,15 +38,15 @@ func TestMemoryStoreHonoursCancelledContext(t *testing.T) {
 			return err
 		},
 		"Search": func() error {
-			matches, err := store.Search(ctx, scope, state.HistorySearchQuery{Keywords: []string{"answer"}})
-			if len(matches) != 0 {
-				t.Errorf("Search returned %d matches on a canceled context", len(matches))
+			result, err := store.Search(ctx, scope, state.HistorySearchQuery{Keywords: []string{"answer"}})
+			if len(result.Matches) != 0 {
+				t.Errorf("Search returned %d matches on a canceled context", len(result.Matches))
 			}
 
 			return err
 		},
 		"SetEarlierSummary": func() error {
-			return store.SetEarlierSummary(ctx, scope, "summary", 1, before.Revision)
+			return store.SetEarlierSummary(ctx, scope, state.SummaryCommit{Text: "summary", FromSeq: 1, ThroughSeq: 1, Revision: before.Revision})
 		},
 		"SetMessageReactions": func() error {
 			result, err := store.SetMessageReactions(ctx, scope.ChatID, 5, 9, 1, []state.Reaction{{UserID: 9, Emoji: "👍"}})
@@ -129,16 +129,16 @@ func TestSetEarlierSummaryReportsErrStale(t *testing.T) {
 	store := newSearchURLStore(Config{})
 	scope := state.ConversationScope{ChatID: 1}
 
-	if err := store.SetEarlierSummary(t.Context(), scope, "gone", 1, 1); !errors.Is(err, state.ErrStale) {
+	if err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: "gone", FromSeq: 1, ThroughSeq: 1, Revision: 1}); !errors.Is(err, state.ErrStale) {
 		t.Fatalf("commit on a missing stream = %v, want ErrStale", err)
 	}
 
 	mustAppend(t, store, scope, state.Message{Text: "hi"})
 	revision := mustSnapshot(t, store, scope).Revision
-	if err := store.SetEarlierSummary(t.Context(), scope, "old", 1, revision+1); !errors.Is(err, state.ErrStale) {
+	if err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: "old", FromSeq: 1, ThroughSeq: 1, Revision: revision + 1}); !errors.Is(err, state.ErrStale) {
 		t.Fatalf("commit against a wrong revision = %v, want ErrStale", err)
 	}
-	if err := store.SetEarlierSummary(t.Context(), scope, "ok", 1, revision); err != nil {
+	if err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: "ok", FromSeq: 1, ThroughSeq: 1, Revision: revision}); err != nil {
 		t.Fatalf("commit against the current revision = %v", err)
 	}
 }

@@ -57,8 +57,8 @@ serialized against the 3000-character budget; anything that would not be deliver
 
 ## get_message_context
 
-Reads only the current chat/topic snapshot. Messages are folded by message ID (duplicates merged,
-ID 0 skipped) and ordered by ID, independent of insertion order. `before` and `after` (0..10, default 3)
+Reads one bounded window of the current chat/topic from the history store (`GetMessageWindow`).
+Messages are ordered by message ID (unique per chat; ID 0 skipped), independent of insertion order. `before` and `after` (0..10, default 3)
 are listed **nearest first**, so budget reduction drops the farthest messages first.
 
 `retained_window.start_reached` / `end_reached` mean only "the returned window includes the oldest /

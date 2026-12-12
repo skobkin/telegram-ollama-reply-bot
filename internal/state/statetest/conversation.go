@@ -10,7 +10,6 @@
 package statetest
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -48,6 +47,24 @@ func RunConversationStoreTests(t *testing.T, newStore Factory) {
 		{"SearchFindsRetainedMessages", testSearchFindsRetainedMessages},
 		{"SummaryCompareAndSet", testSummaryCompareAndSet},
 		{"SummaryRejectedAfterReset", testSummaryRejectedAfterReset},
+		{"SequenceAndSummaryWatermark", testSequenceAndSummaryWatermark},
+		{"TailWithoutSummary", testTailWithoutSummary},
+		{"TailAfterSummary", testTailAfterSummary},
+		{"TailClampsPartialRebuild", testTailClampsPartialRebuild},
+		{"TailZeroLimitsReturnEverything", testTailZeroLimitsReturnEverything},
+		{"RangeAfterSeq", testRangeAfterSeq},
+		{"RangeIsCapped", testRangeIsCapped},
+		{"OverviewOfMissingStream", testOverviewOfMissingStream},
+		{"GetMessagesSkipsMissing", testGetMessagesSkipsMissing},
+		{"WindowOrdersByMessageID", testWindowOrdersByMessageID},
+		{"WindowEdges", testWindowEdges},
+		{"ListRepliesBounded", testListRepliesBounded},
+		{"ScanFilters", testScanFilters},
+		{"ScanPagesToTheEnd", testScanPagesToTheEnd},
+		{"HasURLMatchesUpperCaseAndQuotedText", testHasURLMatchesUpperCaseAndQuotedText},
+		{"SearchReportsSearchedCount", testSearchReportsSearchedCount},
+		{"SearchIsCapped", testSearchIsCapped},
+		{"StatsAreContentFreeAggregates", testStatsAreContentFreeAggregates},
 		{"UserReactionsReplaceAndRejectStale", testUserReactionsReplaceAndRejectStale},
 		{"BotReactionIsIdempotent", testBotReactionIsIdempotent},
 		{"SearchURLsBoundedAndDroppedWithStream", testSearchURLsBoundedAndDroppedWithStream},
@@ -89,27 +106,48 @@ func botMsg(id int, text string) state.Message {
 	return state.Message{MessageID: id, Text: text, IsMe: true, Name: "Bot"}
 }
 
-// readAll is the one place the suite reads a scope's state back. It relies on
-// the store's full-snapshot method, which exists on the Go types only for
-// tests and debugging (docs/specs/history_storage_contract.md §5). It is the
-// single point to reimplement on bounded reads once the snapshot leaves the
-// interface.
+// readAll is the one place the suite reads a scope's whole state back. The
+// contract has no full-history read, so it pages through ReadRange from the
+// overview's first sequence number and requires every page to agree with that
+// overview. Fields no bounded read exposes (ApproxBytes, LastUpdatedAtUTC)
+// stay zero.
 func readAll(t *testing.T, store state.ConversationStore, scope state.ConversationScope) state.ConversationSnapshot {
 	t.Helper()
 
-	reader, ok := store.(interface {
-		Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error)
-	})
-	if !ok {
-		t.Fatalf("store %T cannot read a scope back: it has no Snapshot method", store)
+	view := overview(t, store, scope)
+	result := state.ConversationSnapshot{
+		Messages:          make([]state.Message, 0, view.Retained.Count),
+		SummarizedThrough: view.SummarizedThrough,
+		Gap:               view.Gap,
+		MessageCount:      view.Retained.Count,
+		Revision:          view.Revision,
+	}
+	// The overview carries no text: the summary comes with the range pages,
+	// and at least one page is read so that a summary with no retained
+	// message is read back too.
+	for after := max(view.FirstSeq-1, 0); ; {
+		page := readRange(t, store, scope, after, state.MaxReadMessages)
+		if page.Overview != view || (after < view.LastSeq && len(page.Messages) == 0) {
+			t.Fatalf("scope %+v changed while it was read back: overview %+v, then %+v with %d messages", scope, view, page.Overview, len(page.Messages))
+		}
+		if page.HasSummary != (page.Summary != "") {
+			t.Fatalf("scope %+v: HasSummary %t disagrees with a summary of %d bytes", scope, page.HasSummary, len(page.Summary))
+		}
+		result.EarlierSummary = page.Summary
+		result.Messages = append(result.Messages, page.Messages...)
+		if len(page.Messages) == 0 {
+			break
+		}
+		after = page.Messages[len(page.Messages)-1].Seq
+		if after >= view.LastSeq {
+			break
+		}
+	}
+	if len(result.Messages) != view.Retained.Count {
+		t.Fatalf("scope %+v read back %d messages, overview counts %d", scope, len(result.Messages), view.Retained.Count)
 	}
 
-	snapshot, err := reader.Snapshot(t.Context(), scope)
-	if err != nil {
-		t.Fatalf("read scope %+v: %v", scope, err)
-	}
-
-	return snapshot
+	return result
 }
 
 func appendMsg(t *testing.T, store state.ConversationStore, scope state.ConversationScope, msg state.Message) state.AppendStatus {
@@ -134,10 +172,10 @@ func mustStore(t *testing.T, store state.ConversationStore, scope state.Conversa
 
 // commit reports whether the store accepted the summary. A stale rejection is
 // false; any other error fails the test.
-func commit(t *testing.T, store state.ConversationStore, scope state.ConversationScope, text string, count int, revision int64) bool {
+func commit(t *testing.T, store state.ConversationStore, scope state.ConversationScope, text string, through int64, revision int64) bool {
 	t.Helper()
 
-	err := store.SetEarlierSummary(t.Context(), scope, text, count, revision)
+	err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: text, FromSeq: 1, ThroughSeq: through, Revision: revision})
 	if err != nil && !errors.Is(err, state.ErrStale) {
 		t.Fatalf("SetEarlierSummary: %v", err)
 	}
@@ -170,12 +208,18 @@ func reactBot(t *testing.T, store state.ConversationStore, scope state.Conversat
 func search(t *testing.T, store state.ConversationStore, scope state.ConversationScope, query state.HistorySearchQuery) []state.HistorySearchMatch {
 	t.Helper()
 
-	matches, err := store.Search(t.Context(), scope, query)
+	return searchResult(t, store, scope, query).Matches
+}
+
+func searchResult(t *testing.T, store state.ConversationStore, scope state.ConversationScope, query state.HistorySearchQuery) state.SearchResult {
+	t.Helper()
+
+	result, err := store.Search(t.Context(), scope, query)
 	if err != nil {
 		t.Fatalf("Search(scope %+v): %v", scope, err)
 	}
 
-	return matches
+	return result
 }
 
 func rememberURLs(t *testing.T, store state.ConversationStore, scope state.ConversationScope, urls ...string) {
@@ -236,7 +280,7 @@ func assertEmpty(t *testing.T, store state.ConversationStore, scope state.Conver
 	t.Helper()
 
 	snapshot := readAll(t, store, scope)
-	if len(snapshot.Messages) != 0 || snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+	if len(snapshot.Messages) != 0 || snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 		t.Fatalf("%s: scope %+v still holds %d messages (summary %q)", why, scope, len(snapshot.Messages), snapshot.EarlierSummary)
 	}
 }
@@ -536,7 +580,7 @@ func testSummaryCompareAndSet(t *testing.T, newStore Factory) {
 		t.Parallel()
 
 		store := newStore(t, Limits{})
-		err := store.SetEarlierSummary(t.Context(), state.ConversationScope{ChatID: 1}, "gone", 1, 1)
+		err := store.SetEarlierSummary(t.Context(), state.ConversationScope{ChatID: 1}, state.SummaryCommit{Text: "gone", FromSeq: 1, ThroughSeq: 1, Revision: 1})
 		if !errors.Is(err, state.ErrStale) {
 			t.Fatalf("commit on a missing stream = %v, want ErrStale", err)
 		}
@@ -552,19 +596,19 @@ func testSummaryCompareAndSet(t *testing.T, newStore Factory) {
 		mustStore(t, store, scope, userMsg(2, "two"))
 		built := readAll(t, store, scope)
 
-		if err := store.SetEarlierSummary(t.Context(), scope, "wrong", 1, built.Revision+1); !errors.Is(err, state.ErrStale) {
+		if err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: "wrong", FromSeq: 1, ThroughSeq: 1, Revision: built.Revision + 1}); !errors.Is(err, state.ErrStale) {
 			t.Fatalf("commit against a wrong revision = %v, want ErrStale", err)
 		}
 		if got := readAll(t, store, scope).EarlierSummary; got != "" {
 			t.Fatal("a rejected commit must not store anything")
 		}
 
-		if err := store.SetEarlierSummary(t.Context(), scope, "first", 1, built.Revision); err != nil {
+		if err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: "first", FromSeq: 1, ThroughSeq: 1, Revision: built.Revision}); err != nil {
 			t.Fatalf("commit against the current revision = %v", err)
 		}
 		committed := readAll(t, store, scope)
-		if committed.EarlierSummary != "first" || committed.SummaryMessageCount != 1 {
-			t.Fatalf("summary not stored: %q covering %d", committed.EarlierSummary, committed.SummaryMessageCount)
+		if committed.EarlierSummary != "first" || committed.SummarizedThrough != 1 {
+			t.Fatalf("summary not stored: %q covering %d", committed.EarlierSummary, committed.SummarizedThrough)
 		}
 		if committed.Revision <= built.Revision {
 			t.Fatalf("a commit must advance the revision: %d -> %d", built.Revision, committed.Revision)
@@ -593,8 +637,8 @@ func testSummaryCompareAndSet(t *testing.T, newStore Factory) {
 		mustStore(t, store, scope, userMsg(2, "two"))
 
 		after := readAll(t, store, scope)
-		if after.EarlierSummary != "first" || after.SummaryMessageCount != 1 || len(after.Messages) != 2 {
-			t.Fatalf("an append must keep the summary: %q covering %d of %d messages", after.EarlierSummary, after.SummaryMessageCount, len(after.Messages))
+		if after.EarlierSummary != "first" || after.SummarizedThrough != 1 || len(after.Messages) != 2 {
+			t.Fatalf("an append must keep the summary: %q covering %d of %d messages", after.EarlierSummary, after.SummarizedThrough, len(after.Messages))
 		}
 		if after.Revision != committed.Revision {
 			t.Fatalf("an append must not change the revision: %d -> %d", committed.Revision, after.Revision)
@@ -604,8 +648,8 @@ func testSummaryCompareAndSet(t *testing.T, newStore Factory) {
 		if !commit(t, store, scope, "both", 2, after.Revision) {
 			t.Fatal("a commit rendered after the append must be accepted")
 		}
-		if got := readAll(t, store, scope); got.EarlierSummary != "both" || got.SummaryMessageCount != 2 {
-			t.Fatalf("replacement summary not stored: %q covering %d", got.EarlierSummary, got.SummaryMessageCount)
+		if got := readAll(t, store, scope); got.EarlierSummary != "both" || got.SummarizedThrough != 2 {
+			t.Fatalf("replacement summary not stored: %q covering %d", got.EarlierSummary, got.SummarizedThrough)
 		}
 	})
 
@@ -626,8 +670,8 @@ func testSummaryCompareAndSet(t *testing.T, newStore Factory) {
 			t.Fatal("a commit carrying another stream's revision must be rejected")
 		}
 
-		if got := readAll(t, store, topic); got.EarlierSummary != "topic-summary" || got.SummaryMessageCount != 1 {
-			t.Fatalf("unexpected topic summary state: %q covering %d", got.EarlierSummary, got.SummaryMessageCount)
+		if got := readAll(t, store, topic); got.EarlierSummary != "topic-summary" || got.SummarizedThrough != 1 {
+			t.Fatalf("unexpected topic summary state: %q covering %d", got.EarlierSummary, got.SummarizedThrough)
 		}
 		if got := readAll(t, store, root).EarlierSummary; got != "" {
 			t.Fatalf("root scope picked up a summary: %q", got)

@@ -20,9 +20,9 @@ const (
 )
 
 func (r *Runtime) getMessageThreadContext(ctx context.Context, callCtx CallContext, _ json.RawMessage) (toolResult, error) {
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	overview, err := r.history.Overview(ctx, callCtx.Scope)
 	if err != nil {
-		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+		return toolResult{}, fmt.Errorf("read history overview: %w", err)
 	}
 	if isEmptyThreadMessage(callCtx.Requester) {
 		result := toolResult{
@@ -38,9 +38,25 @@ func (r *Runtime) getMessageThreadContext(ctx context.Context, callCtx CallConte
 		return result, nil
 	}
 
-	index := buildThreadMessageIndex(snapshot.Messages)
-	chain, anchorReason, chainTruncated := reconstructThreadChain(callCtx.Requester, index)
-	adjacentReplies, adjacentTruncated := collectAdjacentReplies(snapshot.Messages, chain)
+	lookup := func(id int) (state.Message, bool, error) {
+		found, err := r.history.GetMessages(ctx, callCtx.Scope, []int{id})
+		if err != nil || len(found) == 0 {
+			return state.Message{}, false, err
+		}
+
+		return found[0], true, nil
+	}
+	chain, anchorReason, chainTruncated, err := reconstructThreadChain(callCtx.Requester, lookup)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read thread chain: %w", err)
+	}
+	listReplies := func(parentID int, excludeIDs []int, limit int) ([]state.Message, bool, error) {
+		return r.history.ListReplies(ctx, callCtx.Scope, parentID, excludeIDs, limit)
+	}
+	adjacentReplies, adjacentTruncated, err := collectAdjacentReplies(chain, listReplies)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("read thread replies: %w", err)
+	}
 
 	totalAdjacentReplies := 0
 	for _, group := range adjacentReplies {
@@ -56,7 +72,7 @@ func (r *Runtime) getMessageThreadContext(ctx context.Context, callCtx CallConte
 			"topic_id":               callCtx.Scope.TopicID,
 			"anchor_reason":          anchorReason,
 			"anchor_message_id":      threadAnchorMessageID(chain),
-			"snapshot_message_count": len(snapshot.Messages),
+			"snapshot_message_count": overview.Retained.Count,
 			"chain":                  threadMessagesView(chain),
 			"adjacent_replies":       adjacentReplies,
 			"truncated": map[string]any{
@@ -69,38 +85,28 @@ func (r *Runtime) getMessageThreadContext(ctx context.Context, callCtx CallConte
 		"chain_count", len(chain),
 		"adjacent_reply_groups_count", len(adjacentReplies),
 		"adjacent_replies_count", totalAdjacentReplies,
-		"snapshot_message_count", len(snapshot.Messages),
+		"snapshot_message_count", overview.Retained.Count,
 	)
 
 	return result, nil
 }
 
-func buildThreadMessageIndex(messages []state.Message) map[int]state.Message {
-	result := make(map[int]state.Message, len(messages))
-	for _, msg := range messages {
-		if msg.MessageID == 0 {
-			continue
-		}
+// threadLookup returns the retained message with a positive Telegram message
+// ID, reporting whether it is retained.
+type threadLookup func(id int) (state.Message, bool, error)
 
-		if existing, ok := result[msg.MessageID]; ok {
-			result[msg.MessageID] = mergeThreadMessage(existing, msg)
-
-			continue
-		}
-
-		result[msg.MessageID] = cloneThreadMessage(msg)
-	}
-
-	return result
-}
-
-func reconstructThreadChain(requester state.Message, index map[int]state.Message) ([]state.Message, string, bool) {
+// reconstructThreadChain follows the requester's reply chain upwards, one
+// stored lookup per step, merging each node with its retained copy.
+func reconstructThreadChain(requester state.Message, lookup threadLookup) ([]state.Message, string, bool, error) {
 	anchorReason := "request_message"
 	if requester.ReplyTo != nil {
 		anchorReason = "request_reply_target"
 	}
 
-	current := enrichThreadMessage(requester, index)
+	current, err := enrichThreadMessage(requester, lookup)
+	if err != nil {
+		return nil, "", false, err
+	}
 	chainNewestFirst := make([]state.Message, 0, messageThreadChainLimit)
 	seen := make(map[int]struct{}, messageThreadChainLimit)
 	truncated := false
@@ -124,23 +130,32 @@ func reconstructThreadChain(requester state.Message, index map[int]state.Message
 			break
 		}
 
-		current = enrichThreadMessage(*current.ReplyTo, index)
+		if current, err = enrichThreadMessage(*current.ReplyTo, lookup); err != nil {
+			return nil, "", false, err
+		}
 	}
 
 	slices.Reverse(chainNewestFirst)
 
-	return chainNewestFirst, anchorReason, truncated
+	return chainNewestFirst, anchorReason, truncated, nil
 }
 
-func collectAdjacentReplies(snapshot []state.Message, chain []state.Message) ([]map[string]any, bool) {
-	if len(chain) == 0 || len(snapshot) == 0 {
-		return make([]map[string]any, 0), false
+// replyLister lists the retained direct replies to a message (see
+// state.ConversationStore.ListReplies).
+type replyLister func(parentID int, excludeIDs []int, limit int) ([]state.Message, bool, error)
+
+// collectAdjacentReplies lists, per chain node, the replies that are not part
+// of the chain itself: at most messageThreadAdjacentPerNodeMax per node and
+// messageThreadAdjacentTotalMax in all.
+func collectAdjacentReplies(chain []state.Message, list replyLister) ([]map[string]any, bool, error) {
+	if len(chain) == 0 {
+		return make([]map[string]any, 0), false, nil
 	}
 
-	chainIDs := make(map[int]struct{}, len(chain))
+	chainIDs := make([]int, 0, len(chain))
 	for _, msg := range chain {
 		if msg.MessageID != 0 {
-			chainIDs[msg.MessageID] = struct{}{}
+			chainIDs = append(chainIDs, msg.MessageID)
 		}
 	}
 
@@ -158,23 +173,12 @@ func collectAdjacentReplies(snapshot []state.Message, chain []state.Message) ([]
 			break
 		}
 
-		children := make([]state.Message, 0, messageThreadAdjacentPerNodeMax)
-		for _, candidate := range snapshot {
-			if candidate.ReplyTo == nil || candidate.ReplyTo.MessageID != parent.MessageID {
-				continue
-			}
-			if _, ok := chainIDs[candidate.MessageID]; ok {
-				continue
-			}
-			if len(children) >= messageThreadAdjacentPerNodeMax || total >= messageThreadAdjacentTotalMax {
-				truncated = true
-
-				break
-			}
-
-			children = append(children, candidate)
-			total++
+		children, more, err := list(parent.MessageID, chainIDs, min(messageThreadAdjacentPerNodeMax, messageThreadAdjacentTotalMax-total))
+		if err != nil {
+			return nil, false, err
 		}
+		total += len(children)
+		truncated = truncated || more
 
 		if len(children) == 0 {
 			continue
@@ -186,17 +190,21 @@ func collectAdjacentReplies(snapshot []state.Message, chain []state.Message) ([]
 		})
 	}
 
-	return result, truncated
+	return result, truncated, nil
 }
 
-func enrichThreadMessage(msg state.Message, index map[int]state.Message) state.Message {
-	if msg.MessageID != 0 {
-		if indexed, ok := index[msg.MessageID]; ok {
-			return mergeThreadMessage(indexed, msg)
+func enrichThreadMessage(msg state.Message, lookup threadLookup) (state.Message, error) {
+	if msg.MessageID > 0 {
+		stored, ok, err := lookup(msg.MessageID)
+		if err != nil {
+			return state.Message{}, err
+		}
+		if ok {
+			return mergeThreadMessage(stored, msg), nil
 		}
 	}
 
-	return cloneThreadMessage(msg)
+	return cloneThreadMessage(msg), nil
 }
 
 func mergeThreadMessage(primary, secondary state.Message) state.Message {

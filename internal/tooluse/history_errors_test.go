@@ -26,8 +26,28 @@ type unreadableHistory struct {
 	state.ConversationStore
 }
 
-func (unreadableHistory) Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error) {
-	return state.ConversationSnapshot{}, state.ErrUnavailable
+func (unreadableHistory) Overview(context.Context, state.ConversationScope) (state.Overview, error) {
+	return state.Overview{}, state.ErrUnavailable
+}
+
+func (unreadableHistory) GetMessages(context.Context, state.ConversationScope, []int) ([]state.Message, error) {
+	return nil, state.ErrUnavailable
+}
+
+func (unreadableHistory) GetMessageWindow(context.Context, state.ConversationScope, int, int, int) (state.Window, error) {
+	return state.Window{}, state.ErrUnavailable
+}
+
+func (unreadableHistory) ListReplies(context.Context, state.ConversationScope, int, []int, int) ([]state.Message, bool, error) {
+	return nil, false, state.ErrUnavailable
+}
+
+func (unreadableHistory) ScanBackward(context.Context, state.ConversationScope, state.ScanFilter, int64, int) (state.ScanPage, error) {
+	return state.ScanPage{}, state.ErrUnavailable
+}
+
+func (unreadableHistory) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) (state.SearchResult, error) {
+	return state.SearchResult{}, state.ErrUnavailable
 }
 
 func (unreadableHistory) SearchURLs(context.Context, state.ConversationScope) ([]string, error) {
@@ -94,6 +114,30 @@ func requireHistoryUnavailable(t *testing.T, toolErr *ToolError) {
 
 	if toolErr.Code != "history_unavailable" || toolErr.Class != ErrorUnavailable || !toolErr.Retryable {
 		t.Fatalf("tool error = %+v, want a retryable history_unavailable", toolErr)
+	}
+}
+
+// Only an unreachable backend is worth a retry. A restarted daemon or an
+// incompatible one means the turn must stop (fail closed), so the model is
+// neither invited to retry nor to continue without the history.
+func TestHistoryStoreErrorRetryability(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		err       error
+		retryable bool
+	}{
+		{state.ErrUnavailable, true},
+		{state.ErrEpochChanged, false},
+		{state.ErrIncompatible, false},
+	} {
+		got := ClassifyError(fmt.Errorf("read history: %w", tc.err), false)
+		if got.Code != "history_unavailable" || got.Class != ErrorUnavailable || got.Retryable != tc.retryable {
+			t.Fatalf("ClassifyError(%v) = %+v, want history_unavailable with retryable %t", tc.err, got, tc.retryable)
+		}
+		if !tc.retryable && (strings.Contains(got.RecoveryHint, "retry") || strings.Contains(got.RecoveryHint, "Try again") || strings.Contains(got.RecoveryHint, "without the history")) {
+			t.Fatalf("ClassifyError(%v) hint %q invites a retry or a turn without history", tc.err, got.RecoveryHint)
+		}
 	}
 }
 
@@ -192,26 +236,43 @@ func (failingBotReaction) SetBotReaction(context.Context, state.ConversationScop
 func TestSetReactionSucceedsWhenRecordFails(t *testing.T) {
 	t.Parallel()
 
-	logs := &bytes.Buffer{}
-	base := memory.New(memory.Config{}, testLogger()).Conversations()
-	scope := state.ConversationScope{ChatID: 100}
-	mustAppend(t, base, scope, state.Message{Text: "a joke", FromID: 11, MessageID: 42, Name: "alice"})
+	// The warning goes to the call's logger (it carries the tool call
+	// identity) and to the runtime's logger only without one.
+	for _, withCallLogger := range []bool{true, false} {
+		t.Run(fmt.Sprintf("call logger=%t", withCallLogger), func(t *testing.T) {
+			t.Parallel()
 
-	runtime := newSetReactionRuntime(t, failingBotReaction{ConversationStore: base}, &stubActionSender{})
-	runtime.logger = slog.New(slog.NewTextHandler(logs, nil))
-	recorder := &recordingDispatcher{}
-	runtime.config.Dispatcher = recorder
+			callLogs, runtimeLogs := &bytes.Buffer{}, &bytes.Buffer{}
+			base := memory.New(memory.Config{}, testLogger()).Conversations()
+			scope := state.ConversationScope{ChatID: 100}
+			mustAppend(t, base, scope, state.Message{Text: "a joke", FromID: 11, MessageID: 42, Name: "alice"})
 
-	callCtx := reactionCallCtx(scope, state.Message{FromID: 11, ChatID: 100, MessageID: 42})
-	result := callSetReaction(t, runtime, callCtx, `{"emoji":"🎉"}`)
-	if result.Status != execution.StatusOK {
-		t.Fatalf("Telegram confirmed the reaction; the tool must succeed, got %+v", result)
-	}
-	if got := eventsOf[execution.BotReactionSet](recorder.events); len(got) != 1 {
-		t.Fatalf("BotReactionSet events = %d, want 1", len(got))
-	}
-	if !strings.Contains(logs.String(), "level=WARN") {
-		t.Fatalf("lost reaction record was not logged:\n%s", logs.String())
+			runtime := newSetReactionRuntime(t, failingBotReaction{ConversationStore: base}, &stubActionSender{})
+			runtime.logger = slog.New(slog.NewTextHandler(runtimeLogs, nil))
+			recorder := &recordingDispatcher{}
+			runtime.config.Dispatcher = recorder
+
+			callCtx := reactionCallCtx(scope, state.Message{FromID: 11, ChatID: 100, MessageID: 42})
+			callCtx.Logger = nil
+			want, other := runtimeLogs, callLogs
+			if withCallLogger {
+				callCtx.Logger = slog.New(slog.NewTextHandler(callLogs, nil))
+				want, other = callLogs, runtimeLogs
+			}
+			result := callSetReaction(t, runtime, callCtx, `{"emoji":"🎉"}`)
+			if result.Status != execution.StatusOK {
+				t.Fatalf("Telegram confirmed the reaction; the tool must succeed, got %+v", result)
+			}
+			if got := eventsOf[execution.BotReactionSet](recorder.events); len(got) != 1 {
+				t.Fatalf("BotReactionSet events = %d, want 1", len(got))
+			}
+			if !strings.Contains(want.String(), "cannot record confirmed reaction") {
+				t.Fatalf("lost reaction record was not logged:\n%s", want.String())
+			}
+			if strings.Contains(other.String(), "cannot record confirmed reaction") {
+				t.Fatalf("lost reaction record went to the wrong logger:\n%s", other.String())
+			}
+		})
 	}
 }
 
@@ -292,5 +353,33 @@ func TestRecordSentLogsLostAppendAsError(t *testing.T) {
 				t.Fatalf("log carries message content:\n%s", logs.String())
 			}
 		})
+	}
+}
+
+// An image the triggering message or its reply chain carries needs no history
+// read: the request itself is the source, so the image tools still work while
+// history is unreadable.
+func TestImageToolsUseTheRequesterChainWithoutHistory(t *testing.T) {
+	t.Parallel()
+
+	history := unreadableHistory{ConversationStore: memory.New(memory.Config{}, testLogger()).Conversations()}
+	runtime := New(&stubLLM{}, history, &stubExtractor{}, nil, &stubActionSender{}, nil, testLogger(), Config{})
+	analyzer := &stubAnalyzer{analysis: "a cat on a mat"}
+	runtime.AttachImageAnalyzer(analyzer)
+	call := CallContext{Scope: state.ConversationScope{ChatID: 7}, Requester: imageMessage(5, 7, 0, "f-requester"), run: recognitionRun(true, adminconfig.RecognizerOpenAICompat)}
+
+	result, err := runtime.analyzeImage(t.Context(), call, json.RawMessage(`{"message_id":5,"prompt":"what is it?"}`))
+	if err != nil || result.Status != execution.StatusOK || analyzer.lastMeta.FileID != "f-requester" {
+		t.Fatalf("analyze_image of the requester = %+v, %v (meta %+v); want the requester's image analyzed", result, err, analyzer.lastMeta)
+	}
+
+	result, err = runtime.listRecentImages(t.Context(), call, json.RawMessage(`{"limit":1}`))
+	if err != nil || result.Status != execution.StatusOK {
+		t.Fatalf("list_recent_images filled by the requester = %+v, %v; want ok", result, err)
+	}
+
+	// A message outside the chain does need history, and fails closed.
+	if _, err := runtime.analyzeImage(t.Context(), call, json.RawMessage(`{"message_id":4,"prompt":"what is it?"}`)); !errors.Is(err, state.ErrUnavailable) {
+		t.Fatalf("analyze_image outside the chain error = %v, want ErrUnavailable", err)
 	}
 }

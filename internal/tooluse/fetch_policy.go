@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
-	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
 )
 
@@ -107,7 +106,7 @@ func (r *Runtime) rememberToolURLs(ctx context.Context, callCtx CallContext, raw
 	if err := r.history.RememberSearchURLs(ctx, callCtx.Scope, urls); err != nil {
 		// The result is still returned; later known_only fetches of these
 		// URLs are refused until the model is shown them again.
-		logging.FromContext(ctx, r.logger).Warn("cannot remember tool URLs",
+		callLogger(ctx, callCtx, r.logger).Warn("cannot remember tool URLs",
 			"chat_id", callCtx.Scope.ChatID, "topic_id", callCtx.Scope.TopicID, "url_count", len(urls), "error", err)
 	}
 }
@@ -124,12 +123,21 @@ func (r *Runtime) knownURL(ctx context.Context, callCtx CallContext, canonical s
 		return false, nil
 	}
 	mentions := func(msg state.Message) bool { return messageMentionsURL(msg, canonical) }
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
-	if err != nil {
-		return false, fmt.Errorf("read history snapshot: %w", err)
-	}
-	if slices.ContainsFunc(snapshot.Messages, mentions) {
-		return true, nil
+	// The HasURL pages are a superset of the messages that can mention the
+	// URL; the scan ends at a match or at the oldest retained message. A reset
+	// between pages may skip or repeat messages, which at worst refuses.
+	for before := int64(0); ; {
+		page, err := r.history.ScanBackward(ctx, callCtx.Scope, state.ScanFilter{HasURL: true}, before, state.MaxReadMessages)
+		if err != nil {
+			return false, fmt.Errorf("scan history for links: %w", err)
+		}
+		if slices.ContainsFunc(page.Messages, mentions) {
+			return true, nil
+		}
+		if page.NextBefore == 0 {
+			break
+		}
+		before = page.NextBefore
 	}
 	searchURLs, err := r.history.SearchURLs(ctx, callCtx.Scope)
 	if err != nil {

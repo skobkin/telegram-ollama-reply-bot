@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,5 +407,51 @@ func TestNoReactionsRendersNoSuffix(t *testing.T) {
 	}
 	if strings.Contains(presentMessage(state.Message{Name: "A", Text: "x"}), "[reactions") {
 		t.Fatalf("no reaction suffix expected without reactions")
+	}
+}
+
+// TestReplyBuilderFindsSummaryBoundaryBySeq proves the unsummarized tail
+// starts at the first retained message after the summary's watermark, not at
+// a message count: after head trims the two differ.
+func TestReplyBuilderFindsSummaryBoundaryBySeq(t *testing.T) {
+	t.Parallel()
+
+	retained := func() []state.Message {
+		messages := make([]state.Message, 0, 6)
+		for seq := int64(5); seq <= 10; seq++ {
+			messages = append(messages, state.Message{MessageID: int(seq), Seq: seq, Text: fmt.Sprintf("seq%d", seq)})
+		}
+
+		return messages
+	}
+	identity := func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message { return messages }
+
+	cases := []struct {
+		name    string
+		through int64
+		want    []int
+	}{
+		{name: "watermark inside the retained run", through: 7, want: []int{8, 9, 10}},
+		{name: "watermark before the retained run", through: 2, want: []int{5, 6, 7, 8, 9, 10}},
+		{name: "watermark at the newest message", through: 10, want: []int{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := &tailStore{snapshot: state.ConversationSnapshot{Messages: retained(), EarlierSummary: "summary", SummarizedThrough: tc.through}}
+			builder := NewReplyBuilder(store, identity)
+			messages, summary, err := builder.DecisionHistory(t.Context(), t.Context(), state.ConversationScope{ChatID: 1}, Window{Recent: 2, SummaryTail: 100}, 0, ImageRecognition{})
+			if err != nil {
+				t.Fatalf("DecisionHistory: %v", err)
+			}
+			got := make([]int, 0, len(messages))
+			for _, msg := range messages {
+				got = append(got, msg.MessageID)
+			}
+			if summary != "summary" || !slices.Equal(got, tc.want) {
+				t.Fatalf("history = %v with summary %q, want %v", got, summary, tc.want)
+			}
+		})
 	}
 }

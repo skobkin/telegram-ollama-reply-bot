@@ -37,7 +37,7 @@ func TestResetFailureIsReported(t *testing.T) {
 	if got := p.bot.stats.GeneralSnapshot().ChatHistoryResets; got != 0 {
 		t.Fatalf("failed reset counted in statistics: %d", got)
 	}
-	if got := mustSnapshot(t, store, scope).MessageCount; got != 1 {
+	if got := mustSnapshot(t, store.ConversationStore, scope).MessageCount; got != 1 {
 		t.Fatalf("failed reset changed history: %d messages", got)
 	}
 }
@@ -61,7 +61,7 @@ func TestIncomingReactionKeepsHoldWhenHistoryUnavailable(t *testing.T) {
 	if len(held) != 1 || held[0].userID != 42 || held[0].updateSeq != 101 || len(held[0].reactions) != 1 || held[0].reactions[0].Emoji != "🔥" {
 		t.Fatalf("held updates = %+v, want the unapplied reaction", held)
 	}
-	if reactions := mustSnapshot(t, store, scope).Messages[0].Reactions; len(reactions) != 0 {
+	if reactions := mustSnapshot(t, store.ConversationStore, scope).Messages[0].Reactions; len(reactions) != 0 {
 		t.Fatalf("reaction applied despite the store error: %+v", reactions)
 	}
 }

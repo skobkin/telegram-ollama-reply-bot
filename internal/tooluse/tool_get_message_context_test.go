@@ -79,6 +79,38 @@ func TestMessageContextNearestFirstAndWindowFlags(t *testing.T) {
 	}
 }
 
+func TestMessageContextReportsSummaryExistence(t *testing.T) {
+	t.Parallel()
+
+	scope := state.ConversationScope{ChatID: 1}
+	r := contextRuntime(t, scope, seqMessages(10, 11, 12)...)
+	summaryExists := func() any {
+		t.Helper()
+
+		result, err := callContext(t, r, scope, `{"message_id":11,"before":1,"after":1}`)
+		if err != nil || result.Status != "ok" {
+			t.Fatalf("get_message_context = %+v, %v", result.Error, err)
+		}
+
+		return result.Data.(map[string]any)["retained_window"].(map[string]any)["earlier_summary_exists"]
+	}
+
+	if got := summaryExists(); got != false {
+		t.Fatalf("earlier_summary_exists = %v without a summary, want false", got)
+	}
+	overview, err := r.history.Overview(t.Context(), scope)
+	if err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+	commit := state.SummaryCommit{Text: "earlier", FromSeq: 1, ThroughSeq: 1, Revision: overview.Revision}
+	if err := r.history.SetEarlierSummary(t.Context(), scope, commit); err != nil {
+		t.Fatalf("SetEarlierSummary: %v", err)
+	}
+	if got := summaryExists(); got != true {
+		t.Fatalf("earlier_summary_exists = %v with a summary, want true", got)
+	}
+}
+
 func TestMessageContextOrderIgnoresInsertionOrder(t *testing.T) {
 	scope := state.ConversationScope{ChatID: 1}
 	messages := seqMessages(30, 10, 20, 40)
@@ -93,25 +125,6 @@ func TestMessageContextOrderIgnoresInsertionOrder(t *testing.T) {
 	}
 	if got := viewIDs(data["after"].([]map[string]any)); !slices.Equal(got, []int{30, 40}) {
 		t.Errorf("after = %v", got)
-	}
-}
-
-// The store deduplicates positive message IDs, so duplicates can no longer
-// reach the tool through history; the merge stays as a defensive fold over
-// snapshots and is covered on its own.
-func TestThreadMessageIndexMergesDuplicatesAndSkipsUnidentified(t *testing.T) {
-	merged := buildThreadMessageIndex([]state.Message{
-		{Name: "u", Text: "m", MessageID: 20},
-		{Name: "u", Text: "much longer text", MessageID: 20, ReplyTo: &state.Message{MessageID: 10}},
-		{Name: "noid", Text: "x"},
-	})
-
-	if len(merged) != 1 {
-		t.Fatalf("expected the duplicate folded and the ID-less entry skipped, got %d entries", len(merged))
-	}
-	target := merged[20]
-	if target.Text != "much longer text" || target.ReplyTo == nil || target.ReplyTo.MessageID != 10 {
-		t.Errorf("duplicate not merged: %+v", target)
 	}
 }
 

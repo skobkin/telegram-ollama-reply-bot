@@ -9,6 +9,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/execution"
+	"telegram-ollama-reply-bot/internal/state"
 )
 
 func (r *Runtime) listRecentLinks(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
@@ -25,46 +26,27 @@ func (r *Runtime) listRecentLinks(ctx context.Context, callCtx CallContext, args
 		payload.Limit = maxRecentLinksResultLimit
 	}
 
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
-	if err != nil {
-		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
-	}
 	// Links the bot wrote cannot be opened under known_only, so they are not
 	// offered as candidates.
-	skipOwn := callCtx.urlFetchPolicy() == adminconfig.URLFetchKnownOnly
+	filter := state.ScanFilter{HasURL: true, ExcludeOwn: callCtx.urlFetchPolicy() == adminconfig.URLFetchKnownOnly}
 	seen := make(map[string]struct{}, payload.Limit)
 	links := make([]map[string]any, 0, payload.Limit)
 
-	for i := len(snapshot.Messages) - 1; i >= 0 && len(links) < payload.Limit; i-- {
-		msg := snapshot.Messages[i]
-		if skipOwn && msg.IsMe {
-			continue
+	for before := int64(0); len(links) < payload.Limit; {
+		page, err := r.history.ScanBackward(ctx, callCtx.Scope, filter, before, historyScanPageSize)
+		if err != nil {
+			return toolResult{}, fmt.Errorf("scan history for links: %w", err)
 		}
-		urls := ExtractHTTPURLs(msg.Text)
-		if len(urls) == 0 {
-			continue
-		}
-
-		for _, link := range urls {
-			if _, ok := seen[link]; ok {
-				continue
-			}
-			seen[link] = struct{}{}
-
-			links = append(links, map[string]any{
-				"url":          link,
-				"name":         msg.Name,
-				"username":     msg.Username,
-				"message_id":   msg.MessageID,
-				"from_id":      msg.FromID,
-				"created_at":   msg.CreatedAt.UTC().Format(time.RFC3339),
-				"text_snippet": truncateUTF8(normalizeWhitespace(msg.Text), recentLinksSnippetCharLimit),
-				"truncated":    utf8.RuneCountInString(normalizeWhitespace(msg.Text)) > recentLinksSnippetCharLimit,
-			})
+		for _, msg := range page.Messages {
 			if len(links) >= payload.Limit {
 				break
 			}
+			links = appendMessageLinks(links, seen, msg, payload.Limit)
 		}
+		if page.NextBefore == 0 {
+			break
+		}
+		before = page.NextBefore
 	}
 
 	if len(links) == 0 {
@@ -93,4 +75,31 @@ func (r *Runtime) listRecentLinks(ctx context.Context, callCtx CallContext, args
 	logToolResult(callCtx, result, "links_count", len(links))
 
 	return result, nil
+}
+
+// appendMessageLinks appends the message's links not seen yet, up to limit
+// links in all.
+func appendMessageLinks(links []map[string]any, seen map[string]struct{}, msg state.Message, limit int) []map[string]any {
+	for _, link := range ExtractHTTPURLs(msg.Text) {
+		if _, ok := seen[link]; ok {
+			continue
+		}
+		seen[link] = struct{}{}
+
+		links = append(links, map[string]any{
+			"url":          link,
+			"name":         msg.Name,
+			"username":     msg.Username,
+			"message_id":   msg.MessageID,
+			"from_id":      msg.FromID,
+			"created_at":   msg.CreatedAt.UTC().Format(time.RFC3339),
+			"text_snippet": truncateUTF8(normalizeWhitespace(msg.Text), recentLinksSnippetCharLimit),
+			"truncated":    utf8.RuneCountInString(normalizeWhitespace(msg.Text)) > recentLinksSnippetCharLimit,
+		})
+		if len(links) >= limit {
+			break
+		}
+	}
+
+	return links
 }

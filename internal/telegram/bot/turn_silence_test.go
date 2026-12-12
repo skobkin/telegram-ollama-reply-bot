@@ -92,7 +92,7 @@ func TestConversationTurnRestrictedReactionCancellation(t *testing.T) {
 	if p.llm.buildCount() != 1 || p.api.callCount("setMessageReaction") != 1 || len(p.apiRequests()) != 1 {
 		t.Fatalf("unexpected followup or delivery: builds=%d requests=%v", p.llm.buildCount(), p.apiRequests())
 	}
-	snapshot := mustSnapshot(t, p.history, scopeFromMessage(msg))
+	snapshot := mustSnapshot(t, p.history.ConversationStore, scopeFromMessage(msg))
 	if len(snapshot.Messages) != 1 || len(snapshot.Messages[0].Reactions) != 1 {
 		t.Fatalf("reaction history lost: %+v", snapshot.Messages)
 	}
@@ -186,7 +186,7 @@ func TestConversationTurnIntentionalSilence(t *testing.T) {
 				if wire.callCount("sendRichMessageDraft") != beforeDrafts {
 					t.Fatal("private draft refreshed after intentional completion")
 				}
-				snapshot := mustSnapshot(t, p.history, scopeFromMessage(msg))
+				snapshot := mustSnapshot(t, p.history.ConversationStore, scopeFromMessage(msg))
 				if len(snapshot.Messages) != 1 || snapshot.Messages[0].IsMe || (len(snapshot.Messages[0].Reactions) == 1) != reaction {
 					t.Fatalf("history changed incorrectly: %+v", snapshot.Messages)
 				}

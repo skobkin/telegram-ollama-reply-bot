@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/execution"
-	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/telegram/reactionemoji"
 
@@ -407,10 +406,10 @@ func (r *Runtime) setReaction(ctx context.Context, callCtx CallContext, args jso
 	cancelRecord()
 	switch {
 	case recordErr != nil:
-		logging.FromContext(ctx, r.logger).Warn("cannot record confirmed reaction in history",
+		callLogger(ctx, callCtx, r.logger).Warn("cannot record confirmed reaction in history",
 			"chat_id", target.chatID, "message_id", target.messageID, "error", recordErr)
 	case !stored.Resolved():
-		callCtx.Logger.Warn("confirmed reaction target missing from history",
+		callLogger(ctx, callCtx, r.logger).Warn("confirmed reaction target missing from history",
 			"chat_id", target.chatID, "message_id", target.messageID)
 	}
 

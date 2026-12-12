@@ -24,3 +24,13 @@ func TestConversationStoreContract(t *testing.T) {
 		}, slog.New(slog.NewJSONHandler(io.Discard, nil))).Conversations()
 	})
 }
+
+// TestImageStoreContract runs the shared image cache suite against the memory
+// store with its default limits.
+func TestImageStoreContract(t *testing.T) {
+	t.Parallel()
+
+	statetest.RunImageStoreTests(t, func(*testing.T) state.ImageStore {
+		return New(Config{}, slog.New(slog.NewJSONHandler(io.Discard, nil))).Images()
+	})
+}

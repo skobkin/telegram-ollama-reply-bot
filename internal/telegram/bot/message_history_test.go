@@ -91,7 +91,7 @@ func TestMaybeSummarizeHistoryDiscardsSummaryAfterReactionChange(t *testing.T) {
 	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+	if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 		t.Fatalf("stale in-flight summary must be discarded, got: %#v", snapshot)
 	}
 	if len(snapshot.Messages[0].Reactions) != 1 {
@@ -124,7 +124,7 @@ func TestMaybeSummarizeHistoryCommitsWithoutInterveningChange(t *testing.T) {
 	testBot.maybeSummarizeHistory(context.Background(), message, false, runtime, llmcontext.ImageRecognition{})
 
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.EarlierSummary != "summary built from old reactions" || snapshot.SummaryMessageCount == 0 {
+	if snapshot.EarlierSummary != "summary built from old reactions" || snapshot.SummarizedThrough == 0 {
 		t.Fatalf("unchanged history must accept the summary commit, got: %#v", snapshot)
 	}
 }
@@ -184,7 +184,7 @@ func TestMaybeSummarizeHistoryRebuildsClearedSummaryInBoundedChunks(t *testing.T
 	}
 
 	snapshot := mustSnapshot(t, store, scope)
-	if snapshot.SummaryMessageCount != 6 || snapshot.EarlierSummary != "chunk summary" {
+	if snapshot.SummarizedThrough != 6 || snapshot.EarlierSummary != "chunk summary" {
 		t.Fatalf("chunk progress must be committed, got: %#v", snapshot)
 	}
 }
@@ -222,7 +222,7 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	if got := strings.Count(summarizer.inputs[0], "filler message"); got != 6 {
 		t.Fatalf("expected the six accumulated messages in one request, got %d: %q", got, summarizer.inputs[0])
 	}
-	if snapshot := mustSnapshot(t, store, scope); snapshot.SummaryMessageCount != 6 || snapshot.EarlierSummary != "chunk summary" {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.SummarizedThrough != 6 || snapshot.EarlierSummary != "chunk summary" {
 		t.Fatalf("unexpected commit state: %#v", snapshot)
 	}
 
@@ -243,7 +243,142 @@ func TestMaybeSummarizeHistorySingleRequestForOrdinaryCrossing(t *testing.T) {
 	if got := strings.Count(second, "filler message"); got != 6 {
 		t.Fatalf("second request must carry only the new messages, got %d: %q", got, second)
 	}
-	if snapshot := mustSnapshot(t, store, scope); snapshot.SummaryMessageCount != 12 {
+	if snapshot := mustSnapshot(t, store, scope); snapshot.SummarizedThrough != 12 {
 		t.Fatalf("unexpected second commit state: %#v", snapshot)
+	}
+}
+
+// newTrimmingSummaryBot returns a bot whose store holds about six of the
+// messages bulkyFiller builds, so appending more trims the head.
+func newTrimmingSummaryBot(t *testing.T) (*Bot, state.ConversationStore, *countingSummarizer) {
+	t.Helper()
+
+	store := memory.New(memory.Config{HistoryMaxBytes: 10000}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
+	summarizer := &countingSummarizer{}
+	testBot := &Bot{
+		ctx:     context.Background(),
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		history: store,
+		stats:   statistics.NewCollector(statistics.Config{}),
+		llm:     summarizer,
+	}
+
+	return testBot, store, summarizer
+}
+
+func bulkyFiller(i int) string {
+	return fmt.Sprintf("filler message number %d ", i) + strings.Repeat("padding ", 180)
+}
+
+// TestMaybeSummarizeHistoryRecordsGapAfterUncoveredTrim proves a partial
+// rebuild whose watermark is behind the retained tail starts from the first
+// retained message: the summary covers what is left, and the store records
+// that the messages in between were lost.
+func TestMaybeSummarizeHistoryRecordsGapAfterUncoveredTrim(t *testing.T) {
+	testBot, store, summarizer := newTrimmingSummaryBot(t)
+	scope := state.ConversationScope{ChatID: 100500}
+
+	mustAppend(t, store, scope, state.Message{Text: "first", FromID: 1, MessageID: 1})
+	if !commitSummary(t, store, scope, "old summary", 1, mustSnapshot(t, store, scope).Revision) {
+		t.Fatal("expected the summary commit to be accepted")
+	}
+	for i := 0; i < 12; i++ {
+		mustAppend(t, store, scope, state.Message{Text: bulkyFiller(i), FromID: 1, MessageID: 10 + i})
+	}
+	before := mustSnapshot(t, store, scope)
+	first := before.Messages[0]
+	if first.Seq <= 2 || len(before.Messages) < 5 {
+		t.Fatalf("setup must trim uncovered messages and keep at least five, retained %d from seq %d", len(before.Messages), first.Seq)
+	}
+	if !before.Gap {
+		t.Fatal("setup must report the gap left by the trim")
+	}
+
+	testBot.maybeSummarizeHistory(context.Background(), tg.Message{MessageID: 21, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}, false, historyRuntime(2, 1), llmcontext.ImageRecognition{})
+
+	if len(summarizer.inputs) == 0 {
+		t.Fatal("a retained tail beyond the window must be summarized")
+	}
+	if !strings.Contains(summarizer.inputs[0], "old summary") || !strings.Contains(summarizer.inputs[0], fmt.Sprintf("filler message number %d ", first.MessageID-10)) {
+		t.Fatal("the first chunk must fold the old summary with the first retained message")
+	}
+	after := mustSnapshot(t, store, scope)
+	if want := after.Messages[len(after.Messages)-3].Seq; after.SummarizedThrough != want || after.EarlierSummary != "chunk summary" {
+		t.Fatalf("summary through %d (%q), want through %d", after.SummarizedThrough, after.EarlierSummary, want)
+	}
+	if !after.Gap {
+		t.Fatal("a summary folded across lost messages must keep reporting the gap")
+	}
+}
+
+// TestMaybeSummarizeHistoryFirstSummaryAfterTrimHasNoGap proves the first
+// summary of a stream whose head was trimmed before any summary existed starts
+// at the first retained message and reports no gap.
+func TestMaybeSummarizeHistoryFirstSummaryAfterTrimHasNoGap(t *testing.T) {
+	testBot, store, summarizer := newTrimmingSummaryBot(t)
+	scope := state.ConversationScope{ChatID: 100500}
+
+	for i := 0; i < 12; i++ {
+		mustAppend(t, store, scope, state.Message{Text: bulkyFiller(i), FromID: 1, MessageID: 10 + i})
+	}
+	before := mustSnapshot(t, store, scope)
+	if before.Messages[0].Seq <= 1 {
+		t.Fatal("setup must trim the head")
+	}
+
+	testBot.maybeSummarizeHistory(context.Background(), tg.Message{MessageID: 21, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}, false, historyRuntime(2, 1), llmcontext.ImageRecognition{})
+
+	if len(summarizer.inputs) == 0 || !strings.Contains(summarizer.inputs[0], fmt.Sprintf("filler message number %d ", before.Messages[0].MessageID-10)) {
+		t.Fatal("the first chunk must start at the first retained message")
+	}
+	after := mustSnapshot(t, store, scope)
+	if want := after.Messages[len(after.Messages)-3].Seq; after.SummarizedThrough != want || after.Gap {
+		t.Fatalf("summary through %d gap %v, want through %d without a gap", after.SummarizedThrough, after.Gap, want)
+	}
+}
+
+type emptySummarizer struct{ calls int }
+
+func (s *emptySummarizer) Summarize(context.Context, llm.PromptScope, string, string) (string, *llm.TokenUsage, error) {
+	s.calls++
+
+	return "", &llm.TokenUsage{}, nil
+}
+
+func (s *emptySummarizer) SummarizeSilent(ctx context.Context, scope llm.PromptScope, text string, instructions string) (string, *llm.TokenUsage, error) {
+	return s.Summarize(ctx, scope, text, instructions)
+}
+
+// TestMaybeSummarizeHistoryKeepsSummaryWhenSummarizerReturnsNothing proves an
+// empty summarizer answer is not committed: the store rejects empty summaries,
+// and the previous summary stays.
+func TestMaybeSummarizeHistoryKeepsSummaryWhenSummarizerReturnsNothing(t *testing.T) {
+	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
+	summarizer := &emptySummarizer{}
+	testBot := &Bot{
+		ctx:     context.Background(),
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		history: store,
+		stats:   statistics.NewCollector(statistics.Config{}),
+		llm:     summarizer,
+	}
+	scope := state.ConversationScope{ChatID: 100500}
+	for i := 0; i < 3; i++ {
+		mustAppend(t, store, scope, state.Message{Text: "filler", FromID: 1, MessageID: 20 + i})
+	}
+	if !commitSummary(t, store, scope, "kept summary", 1, mustSnapshot(t, store, scope).Revision) {
+		t.Fatal("expected the summary commit to be accepted")
+	}
+	for i := 3; i < 7; i++ {
+		mustAppend(t, store, scope, state.Message{Text: "filler", FromID: 1, MessageID: 20 + i})
+	}
+
+	testBot.maybeSummarizeHistory(context.Background(), tg.Message{MessageID: 26, Chat: tg.Chat{ID: 100500, Type: tg.ChatTypePrivate}}, false, historyRuntime(2, 1), llmcontext.ImageRecognition{})
+
+	if summarizer.calls == 0 {
+		t.Fatal("the summarizer must have been asked")
+	}
+	if snapshot := mustSnapshot(t, store, scope); snapshot.EarlierSummary != "kept summary" || snapshot.SummarizedThrough != 1 {
+		t.Fatalf("an empty answer must keep the previous summary, got %q through %d", snapshot.EarlierSummary, snapshot.SummarizedThrough)
 	}
 }

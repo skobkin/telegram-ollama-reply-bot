@@ -72,6 +72,17 @@ URLs are not queued.
 Anything needing history reads fails closed: replies, proactive decisions, summarization, history
 tools and the URL fetch policy check.
 
+The image tools (`list_recent_images`, `analyze_image`) and the URL fetch policy first look at the
+triggering message and its reply chain, which the turn already holds. When that alone answers the
+call (the image or the URL is there), no store read is made and the call succeeds during an outage.
+This is not fail-open: nothing is answered from partial history, only from the request itself. Any
+case that needs the store fails closed.
+
+Summarization folds at most 200 messages per read. A pass may plan a chunk of up to twice
+`HistorySummaryThreshold` messages, so with a threshold above 100 a backlog beyond 200 messages is
+summarized in chunks of 200, each committed on its own, within one pass (bounded by the pass's
+chunk limit; the rest continues on later triggers).
+
 Scheduled tasks (#175) wait with `WaitAvailable`, bounded by their own timeout, then use their
 normal failure path.
 

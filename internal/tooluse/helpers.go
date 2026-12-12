@@ -1,11 +1,14 @@
 package tooluse
 
 import (
+	"context"
+	"log/slog"
 	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/llm"
+	"telegram-ollama-reply-bot/internal/logging"
 )
 
 const (
@@ -17,6 +20,10 @@ const (
 	maxSearchHistoryResultLimit     = 20
 	defaultRecentLinksResultLimit   = 5
 	maxRecentLinksResultLimit       = 10
+
+	// historyScanPageSize is the page the list tools ask ScanBackward for:
+	// a full result fits in one page even after the reply-chain duplicates.
+	historyScanPageSize = 50
 )
 
 func truncateUTF8(text string, limit int) string {
@@ -98,6 +105,16 @@ func trimLinkPunctuation(field string) string {
 	}
 
 	return candidate[:end]
+}
+
+// callLogger prefers the call's own logger, which carries tool_name and
+// tool_call_id, and falls back to the context's or the runtime's logger.
+func callLogger(ctx context.Context, callCtx CallContext, fallback *slog.Logger) logger {
+	if callCtx.Logger != nil {
+		return callCtx.Logger
+	}
+
+	return logging.FromContext(ctx, fallback)
 }
 
 func logToolResult(callCtx CallContext, result toolResult, attrs ...any) {

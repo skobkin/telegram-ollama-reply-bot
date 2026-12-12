@@ -50,19 +50,47 @@ func (s *dmHistorySpy) AppendMessage(context.Context, state.ConversationScope, s
 	return state.AppendResult{Status: state.AppendStored}, nil
 }
 
-func (s *dmHistorySpy) Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error) {
-	return state.ConversationSnapshot{Messages: make([]state.Message, 0)}, nil
+func (s *dmHistorySpy) Overview(context.Context, state.ConversationScope) (state.Overview, error) {
+	return state.Overview{}, nil
 }
 
-func (s *dmHistorySpy) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) ([]state.HistorySearchMatch, error) {
-	return nil, nil
+func (s *dmHistorySpy) ReadTail(context.Context, state.ConversationScope, state.TailQuery) (state.Tail, error) {
+	return state.Tail{Messages: make([]state.Message, 0)}, nil
 }
 
-func (s *dmHistorySpy) SetEarlierSummary(context.Context, state.ConversationScope, string, int, int64) error {
+func (s *dmHistorySpy) ReadRange(context.Context, state.ConversationScope, int64, int) (state.Range, error) {
+	return state.Range{Messages: make([]state.Message, 0)}, nil
+}
+
+func (s *dmHistorySpy) GetMessages(context.Context, state.ConversationScope, []int) ([]state.Message, error) {
+	return make([]state.Message, 0), nil
+}
+
+func (s *dmHistorySpy) GetMessageWindow(context.Context, state.ConversationScope, int, int, int) (state.Window, error) {
+	return state.Window{}, nil
+}
+
+func (s *dmHistorySpy) ListReplies(context.Context, state.ConversationScope, int, []int, int) ([]state.Message, bool, error) {
+	return make([]state.Message, 0), false, nil
+}
+
+func (s *dmHistorySpy) ScanBackward(context.Context, state.ConversationScope, state.ScanFilter, int64, int) (state.ScanPage, error) {
+	return state.ScanPage{Messages: make([]state.Message, 0)}, nil
+}
+
+func (s *dmHistorySpy) Search(context.Context, state.ConversationScope, state.HistorySearchQuery) (state.SearchResult, error) {
+	return state.SearchResult{}, nil
+}
+
+func (s *dmHistorySpy) SetEarlierSummary(context.Context, state.ConversationScope, state.SummaryCommit) error {
 	return state.ErrStale
 }
 func (s *dmHistorySpy) Reset(context.Context, state.ConversationScope) error { return nil }
 func (s *dmHistorySpy) ResetChat(context.Context, int64) error               { return nil }
+
+func (s *dmHistorySpy) Stats(context.Context) (state.ConversationStats, error) {
+	return state.ConversationStats{}, nil
+}
 
 func (s *dmHistorySpy) RememberSearchURLs(context.Context, state.ConversationScope, []string) error {
 	return nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/state"
@@ -18,9 +17,10 @@ const (
 )
 
 // getMessageContext returns one retained message with a bounded number of
-// retained neighbours on each side. Neighbours are ordered by Telegram message
-// ID (monotonic within a chat), independent of insertion order, and listed
-// nearest first so budget reduction drops the farthest ones first.
+// retained neighbours on each side, read as one store window. Neighbours are
+// ordered by Telegram message ID (monotonic within a chat), independent of
+// insertion order, and listed nearest first so budget reduction drops the
+// farthest ones first.
 func (r *Runtime) getMessageContext(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var payload struct {
 		MessageID int  `json:"message_id"`
@@ -41,34 +41,27 @@ func (r *Runtime) getMessageContext(ctx context.Context, callCtx CallContext, ar
 		return toolResult{}, invalidArguments(fmt.Sprintf("before and after must be between 0 and %d.", messageContextMaxNeighbours))
 	}
 
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	window, err := r.history.GetMessageWindow(ctx, callCtx.Scope, payload.MessageID, before, after)
 	if err != nil {
-		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+		return toolResult{}, fmt.Errorf("read message window: %w", err)
 	}
-	index := buildThreadMessageIndex(snapshot.Messages) // merges duplicates; skips ID 0
-	ids := make([]int, 0, len(index))
-	for id := range index {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-
-	position, found := slices.BinarySearch(ids, payload.MessageID)
-	if !found {
+	retained := window.Overview.Retained.Count
+	if !window.Found {
 		result := ErrorResult(NewToolError("message_not_in_history", ErrorNotFound,
 			"The message is not in the retained history of this chat/topic.", false,
 			"Only retained history of the current chat/topic is available; find IDs with search_history."))
-		logToolResult(callCtx, result, "retained_messages", len(snapshot.Messages))
+		logToolResult(callCtx, result, "retained_messages", retained)
 
 		return result, nil
 	}
 
-	beforeViews := make([]map[string]any, 0, before)
-	for i := position - 1; i >= 0 && len(beforeViews) < before; i-- {
-		beforeViews = append(beforeViews, messageContextView(index[ids[i]]))
+	beforeViews := make([]map[string]any, 0, len(window.Before))
+	for _, msg := range window.Before {
+		beforeViews = append(beforeViews, messageContextView(msg))
 	}
-	afterViews := make([]map[string]any, 0, after)
-	for i := position + 1; i < len(ids) && len(afterViews) < after; i++ {
-		afterViews = append(afterViews, messageContextView(index[ids[i]]))
+	afterViews := make([]map[string]any, 0, len(window.After))
+	for _, msg := range window.After {
+		afterViews = append(afterViews, messageContextView(msg))
 	}
 
 	// The window flags must describe the neighbours actually serialized, so the
@@ -82,7 +75,7 @@ func (r *Runtime) getMessageContext(ctx context.Context, callCtx CallContext, ar
 			Data: map[string]any{
 				"chat_id":   callCtx.Scope.ChatID,
 				"topic_id":  callCtx.Scope.TopicID,
-				"target":    messageContextView(index[payload.MessageID]),
+				"target":    messageContextView(window.Target),
 				"before":    b,
 				"after":     a,
 				"requested": map[string]any{"before": before, "after": after},
@@ -90,10 +83,10 @@ func (r *Runtime) getMessageContext(ctx context.Context, callCtx CallContext, ar
 				// window includes the oldest/newest retained message. They say
 				// nothing about messages that may have existed and been discarded.
 				"retained_window": map[string]any{
-					"start_reached":          position-len(b) == 0,
-					"end_reached":            position+len(a) == len(ids)-1,
-					"retained_messages":      len(snapshot.Messages),
-					"earlier_summary_exists": snapshot.EarlierSummary != "",
+					"start_reached":          len(b) == selectedBefore && window.StartReached,
+					"end_reached":            len(a) == selectedAfter && window.EndReached,
+					"retained_messages":      retained,
+					"earlier_summary_exists": window.Overview.HasSummary,
 				},
 			},
 		}
@@ -123,7 +116,7 @@ func (r *Runtime) getMessageContext(ctx context.Context, callCtx CallContext, ar
 		}
 		result = build(beforeViews, afterViews)
 	}
-	logToolResult(callCtx, result, "before_count", len(beforeViews), "after_count", len(afterViews), "retained_messages", len(snapshot.Messages))
+	logToolResult(callCtx, result, "before_count", len(beforeViews), "after_count", len(afterViews), "retained_messages", retained)
 
 	return result, nil
 }

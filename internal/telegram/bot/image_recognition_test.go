@@ -545,19 +545,58 @@ func TestMentionImageDownloadHasDeadline(t *testing.T) {
 	}
 }
 
-// mapImageCache is an in-memory state.ImageStore stub.
+// mapImageCache is an in-memory state.ImageStore stub keyed by cache key. It
+// counts calls and can fail on demand; the counters are plain ints, so a test
+// that shares it between goroutines must not read them concurrently.
 type mapImageCache struct {
 	entries map[string]string
+
+	getCalls     int
+	getManyCalls int
+	setCalls     int
+
+	getErr     error
+	getManyErr error
+	setErr     error
 }
 
-func (c *mapImageCache) Get(meta *state.ImageMeta) (string, bool) {
-	desc, ok := c.entries[meta.FileID]
+func (c *mapImageCache) Get(_ context.Context, meta *state.ImageMeta) (string, bool, error) {
+	c.getCalls++
+	if c.getErr != nil {
+		return "", false, c.getErr
+	}
+	desc, ok := c.entries[meta.CacheKey()]
 
-	return desc, ok
+	return desc, ok, nil
 }
 
-func (c *mapImageCache) Set(meta *state.ImageMeta, description string) {
-	c.entries[meta.FileID] = description
+func (c *mapImageCache) GetMany(_ context.Context, metas []*state.ImageMeta) (map[string]string, error) {
+	c.getManyCalls++
+	if c.getManyErr != nil {
+		return nil, c.getManyErr
+	}
+	found := make(map[string]string)
+	for _, meta := range metas {
+		if desc, ok := c.entries[meta.CacheKey()]; ok {
+			found[meta.CacheKey()] = desc
+		}
+	}
+
+	return found, nil
+}
+
+func (c *mapImageCache) Set(_ context.Context, meta *state.ImageMeta, description string) error {
+	c.setCalls++
+	if c.setErr != nil {
+		return c.setErr
+	}
+	c.entries[meta.CacheKey()] = description
+
+	return nil
+}
+
+func (c *mapImageCache) Stats(context.Context) (state.ImageStats, error) {
+	return state.ImageStats{Entries: len(c.entries)}, nil
 }
 
 // assertImageErrorTreeClean recursively walks the error tree (single and

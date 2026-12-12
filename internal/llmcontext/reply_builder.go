@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
@@ -128,80 +127,58 @@ func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc) *Repl
 // store error is returned as is: the reply must not be built from partial
 // history.
 func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) (llm.ChatReplyContext, error) {
-	snapshot, err := b.history.Snapshot(ctx, input.Scope)
+	tail, err := b.history.ReadTail(ctx, input.Scope, tailQuery(input.Window))
 	if err != nil {
-		return llm.ChatReplyContext{}, fmt.Errorf("read history snapshot: %w", err)
+		return llm.ChatReplyContext{}, fmt.Errorf("read history tail: %w", err)
 	}
-	metadata := retainedMetadata(snapshot.Messages)
-	history := b.hydrate(ctx, boundedMessages(snapshot, input.Window), input.Images)
+	history := b.hydrate(ctx, tail.Messages, input.Images)
 	current := hydrateOne(ctx, input.CurrentMessage, input.Images, b.hydrate)
 
 	result := llm.ChatReplyContext{
-		SystemHint:      renderSystemHint(input),
-		EarlierSummary:  snapshot.EarlierSummary,
-		RetainedHistory: metadata,
-		History:         messagesToLLM(history),
-		UserMessage:     messageToLLM(current),
+		SystemHint:     renderSystemHint(input),
+		EarlierSummary: tail.Summary,
+		RetainedHistory: &llm.ConversationMetadata{
+			RetainedMessages: tail.Retained.Count,
+			OldestMessageAt:  tail.Retained.Oldest,
+			NewestMessageAt:  tail.Retained.Newest,
+		},
+		History:     messagesToLLM(history),
+		UserMessage: messageToLLM(current),
 	}
 
 	return result, nil
 }
 
-// DecisionHistory returns the bounded, hydrated history snapshot of one
-// conversation: the reply window's bounding and hydration, without a system
-// hint or a current-message slot — a proactive decision carries its target
-// separately and excludes it by message ID — then capped to the newest limit
-// messages (0 means no cap), hydrated with the operation's image setting.
-// The second value is the committed summary of the trimmed prefix ("" when
-// the full history is present). Messages between that summary and a cap
-// below the window are not shown to the decision. A store error is returned
-// as is. ctx bounds the store read; hydrationCtx bounds the image recognition
-// of the hydration, which a proactive decision runs on its own shared
+// DecisionHistory returns the bounded, hydrated history of one conversation:
+// the reply window's tail and hydration, without a system hint or a
+// current-message slot — a proactive decision carries its target separately
+// and excludes it by message ID — then capped to the newest limit messages
+// (0 means no cap), hydrated with the operation's image setting. The second
+// value is the committed summary of the trimmed prefix ("" when the full
+// history is present). Messages between that summary and a cap below the
+// window are not shown to the decision. A store error is returned as is.
+// ctx bounds the store read; hydrationCtx bounds the image recognition of
+// the hydration, which a proactive decision runs on its own shared
 // recognition deadline.
 func (b *ReplyBuilder) DecisionHistory(ctx, hydrationCtx context.Context, scope state.ConversationScope, window Window, limit int, images ImageRecognition) ([]state.Message, string, error) {
-	snapshot, err := b.history.Snapshot(ctx, scope)
+	tail, err := b.history.ReadTail(ctx, scope, tailQuery(window))
 	if err != nil {
-		return nil, "", fmt.Errorf("read history snapshot: %w", err)
+		return nil, "", fmt.Errorf("read history tail: %w", err)
 	}
-	messages := boundedMessages(snapshot, window)
+	messages := tail.Messages
 	if limit > 0 && len(messages) > limit {
 		// Capped before hydration: images outside the cap are never described.
 		messages = messages[len(messages)-limit:]
 	}
 
-	return b.hydrate(hydrationCtx, messages, images), snapshot.EarlierSummary, nil
+	return b.hydrate(hydrationCtx, messages, images), tail.Summary, nil
 }
 
-// boundedMessages applies a window to one store snapshot: from the summary
-// boundary, or the recent window when no summary exists, with the
-// partial-summary tail clamp mid-rebuild.
-func boundedMessages(snapshot state.ConversationSnapshot, window Window) []state.Message {
-	start := snapshot.SummaryMessageCount
-	if start < 0 {
-		start = 0
-	}
-	if start > len(snapshot.Messages) {
-		start = len(snapshot.Messages)
-	}
-	if snapshot.EarlierSummary == "" {
-		// No summary: bound to the recent window when one is configured.
-		// With summarization disabled entirely (limit 0) the full history
-		// stays available — nothing omitted here ever returns via a summary.
-		if window.Recent > 0 {
-			start = len(snapshot.Messages) - window.Recent
-			if start < 0 {
-				start = 0
-			}
-		}
-	} else if window.SummaryTail > 0 && len(snapshot.Messages)-start > window.SummaryTail {
-		// Partial summary mid-rebuild: the committed prefix is covered by
-		// the summary, so keep the reply context on the newest tail instead
-		// of forwarding the whole unsummarized middle. The middle returns as
-		// summarization catches up.
-		start = len(snapshot.Messages) - window.SummaryTail
-	}
-
-	return snapshot.Messages[start:]
+// tailQuery turns a window into the store's tail query: the recent window
+// while no summary exists, the unsummarized tail with the partial-rebuild
+// clamp once one does.
+func tailQuery(window Window) state.TailQuery {
+	return state.TailQuery{RecentLimit: window.Recent, SummaryTailLimit: window.SummaryTail}
 }
 
 func RenderMessagesPlainText(messages []state.Message) string {
@@ -425,30 +402,4 @@ func quotedOrUnknown(value string) string {
 	}
 
 	return quoteValue(value)
-}
-
-func retainedMetadata(messages []state.Message) *llm.ConversationMetadata {
-	result := &llm.ConversationMetadata{RetainedMessages: len(messages)}
-	missingTime := false
-	for _, message := range messages {
-		at := message.CreatedAt
-		if at.IsZero() {
-			missingTime = true
-
-			continue
-		}
-		if result.OldestMessageAt.IsZero() || at.Before(result.OldestMessageAt) {
-			result.OldestMessageAt = at.UTC()
-		}
-		if result.NewestMessageAt.IsZero() || at.After(result.NewestMessageAt) {
-			result.NewestMessageAt = at.UTC()
-		}
-	}
-	// With unknown timestamps, exact retained bounds cannot be asserted.
-	if missingTime {
-		result.OldestMessageAt = time.Time{}
-		result.NewestMessageAt = time.Time{}
-	}
-
-	return result
 }

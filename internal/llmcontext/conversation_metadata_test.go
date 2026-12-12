@@ -3,40 +3,66 @@ package llmcontext
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/state/memory"
 )
 
-type snapshotStore struct {
+// tailStore serves one fixed history through ReadTail. It selects the tail
+// with the rule every backend shares (state.ConversationSnapshot.TailStart) and
+// reports retained as the retained metadata, as is.
+type tailStore struct {
 	state.ConversationStore
 	snapshot state.ConversationSnapshot
+	retained state.RetainedInfo
 	calls    int
 	scope    state.ConversationScope
+	query    state.TailQuery
 	err      error
 }
 
-func (s *snapshotStore) Snapshot(_ context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
+func (s *tailStore) ReadTail(_ context.Context, scope state.ConversationScope, q state.TailQuery) (state.Tail, error) {
 	s.calls++
 	s.scope = scope
+	s.query = q
 	if s.err != nil {
-		return state.ConversationSnapshot{}, s.err
+		return state.Tail{}, s.err
 	}
 
-	return s.snapshot, nil
+	start := s.snapshot.TailStart(q)
+
+	return state.Tail{
+		Overview: state.Overview{
+			Retained:          s.retained,
+			HasSummary:        s.snapshot.EarlierSummary != "",
+			SummarizedThrough: s.snapshot.SummarizedThrough,
+		},
+		Summary:  s.snapshot.EarlierSummary,
+		Messages: slices.Clone(s.snapshot.Messages[start:]),
+	}, nil
 }
 
 func TestReplyMetadataUsesExactContextSnapshot(t *testing.T) {
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	store := &snapshotStore{snapshot: state.ConversationSnapshot{EarlierSummary: "earlier", SummaryMessageCount: 2}}
+	store := &tailStore{
+		snapshot: state.ConversationSnapshot{EarlierSummary: "earlier", SummarizedThrough: 2},
+		retained: state.RetainedInfo{Count: 5, Oldest: start, Newest: start.Add(4 * time.Hour)},
+	}
 	for i := 0; i < 5; i++ {
-		store.snapshot.Messages = append(store.snapshot.Messages, state.Message{MessageID: i + 1, Text: "retained", CreatedAt: start.Add(time.Duration(i) * time.Hour)})
+		store.snapshot.Messages = append(store.snapshot.Messages, state.Message{MessageID: i + 1, Seq: int64(i + 1), Text: "retained", CreatedAt: start.Add(time.Duration(i) * time.Hour)})
 	}
 	builder := NewReplyBuilder(store, func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message { return messages })
 	scope := state.ConversationScope{ChatID: 10, TopicID: 7}
 	reply := mustBuildReplyContext(t, builder, ReplyInput{Scope: scope, CurrentMessage: state.Message{Text: "trigger"}, Window: Window{Recent: 2, SummaryTail: 1}})
 	metadata := reply.RetainedHistory
+	if store.query != (state.TailQuery{RecentLimit: 2, SummaryTailLimit: 1}) {
+		t.Fatalf("tail query = %+v, want the builder's limits", store.query)
+	}
 	if store.calls != 1 || store.scope != scope || metadata == nil || metadata.RetainedMessages != 5 || len(reply.History) != 1 || !metadata.OldestMessageAt.Equal(start) || !metadata.NewestMessageAt.Equal(start.Add(4*time.Hour)) || reply.EarlierSummary != "earlier" {
 		t.Fatalf("reply=%+v metadata=%+v calls=%d", reply, metadata, store.calls)
 	}
@@ -49,7 +75,7 @@ func TestReplyMetadataUsesExactContextSnapshot(t *testing.T) {
 func TestReplyContextReturnsSnapshotError(t *testing.T) {
 	t.Parallel()
 
-	store := &snapshotStore{err: state.ErrUnavailable}
+	store := &tailStore{err: state.ErrUnavailable}
 	hydrated := false
 	builder := NewReplyBuilder(store, func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message {
 		hydrated = true
@@ -77,18 +103,38 @@ func TestReplyContextReturnsSnapshotError(t *testing.T) {
 	}
 }
 
-func TestRetainedMetadataEmptyMissingAndOutOfOrderTimes(t *testing.T) {
-	now := time.Now().UTC()
-	empty := retainedMetadata(nil)
-	if empty.RetainedMessages != 0 || !empty.OldestMessageAt.IsZero() {
-		t.Fatal(empty)
+// TestReplyMetadataRendersStoreRetainedInfo proves the retained metadata of
+// the reply context is the store's: an empty scope has no bounds, bounds are
+// the earliest and latest time whatever the order, and a store that cannot
+// assert bounds (a message without a time) yields none.
+func TestReplyMetadataRendersStoreRetainedInfo(t *testing.T) {
+	t.Parallel()
+
+	identity := func(_ context.Context, messages []state.Message, _ ImageRecognition) []state.Message { return messages }
+	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
+	builder := NewReplyBuilder(store, identity)
+	scope := state.ConversationScope{ChatID: 1}
+
+	empty := mustBuildReplyContext(t, builder, ReplyInput{Scope: scope, Window: Window{Recent: 2, SummaryTail: 1}}).RetainedHistory
+	if empty == nil || empty.RetainedMessages != 0 || !empty.OldestMessageAt.IsZero() || !empty.NewestMessageAt.IsZero() {
+		t.Fatalf("empty scope metadata = %+v, want no messages and no bounds", empty)
 	}
-	partial := retainedMetadata([]state.Message{{CreatedAt: now}, {}})
+
+	now := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
+	for i, at := range []time.Time{now, now.Add(-time.Hour), now.Add(-30 * time.Minute)} {
+		mustAppend(t, store, scope, state.Message{MessageID: i + 1, Text: "m", CreatedAt: at})
+	}
+	unordered := mustBuildReplyContext(t, builder, ReplyInput{Scope: scope, Window: Window{Recent: 2, SummaryTail: 1}}).RetainedHistory
+	if unordered.RetainedMessages != 3 || !unordered.OldestMessageAt.Equal(now.Add(-time.Hour)) || !unordered.NewestMessageAt.Equal(now) {
+		t.Fatalf("out-of-order metadata = %+v, want 3 messages %v..%v", unordered, now.Add(-time.Hour), now)
+	}
+
+	missing := &tailStore{
+		snapshot: state.ConversationSnapshot{Messages: []state.Message{{Seq: 1, CreatedAt: now}, {Seq: 2}}},
+		retained: state.RetainedInfo{Count: 2},
+	}
+	partial := mustBuildReplyContext(t, NewReplyBuilder(missing, identity), ReplyInput{Scope: scope, Window: Window{Recent: 2, SummaryTail: 1}}).RetainedHistory
 	if partial.RetainedMessages != 2 || !partial.OldestMessageAt.IsZero() || !partial.NewestMessageAt.IsZero() {
-		t.Fatal(partial)
-	}
-	unordered := retainedMetadata([]state.Message{{CreatedAt: now}, {CreatedAt: now.Add(-time.Hour)}})
-	if !unordered.OldestMessageAt.Equal(now.Add(-time.Hour)) || !unordered.NewestMessageAt.Equal(now) {
-		t.Fatal(unordered)
+		t.Fatalf("metadata without bounds = %+v, want 2 messages and no bounds", partial)
 	}
 }

@@ -811,6 +811,35 @@ func TestListRecentLinksUsesScopeAndDeduplicates(t *testing.T) {
 	}
 }
 
+// Repeated links take no room: the tool keeps paging back past a run of
+// duplicates longer than one store page until it has the unique links.
+func TestListRecentLinksPagesPastDuplicates(t *testing.T) {
+	t.Parallel()
+
+	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
+	scope := state.ConversationScope{ChatID: 1}
+	for id, link := range []string{"https://example.com/a", "https://example.com/b", "https://example.com/c"} {
+		mustAppend(t, store, scope, state.Message{Name: "alice", Text: "see " + link, MessageID: id + 1, FromID: 10})
+	}
+	for id := 4; id <= 4+2*historyScanPageSize; id++ {
+		mustAppend(t, store, scope, state.Message{Name: "bob", Text: "again https://example.com/same", MessageID: id, FromID: 11})
+	}
+
+	runtime := New(&stubLLM{}, store, &stubExtractor{}, nil, &stubActionSender{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	result, err := runtime.listRecentLinks(t.Context(), CallContext{Scope: scope}, json.RawMessage(`{"limit":3}`))
+	if err != nil {
+		t.Fatalf("listRecentLinks: %v", err)
+	}
+
+	var got []string
+	for _, link := range result.Data.(map[string]any)["links"].([]map[string]any) {
+		got = append(got, link["url"].(string))
+	}
+	if want := []string{"https://example.com/same", "https://example.com/c", "https://example.com/b"}; !slices.Equal(got, want) {
+		t.Fatalf("links = %v, want %v", got, want)
+	}
+}
+
 func TestListRecentLinksReturnsEmptyWhenNoLinksFound(t *testing.T) {
 	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
 	scope := state.ConversationScope{ChatID: 1}
@@ -1276,6 +1305,59 @@ func TestGetMessageThreadContextRespectsCapsAndTopicScope(t *testing.T) {
 	replies := adjacent[0]["replies"].([]map[string]any)
 	if len(replies) != messageThreadAdjacentPerNodeMax {
 		t.Fatalf("expected per-node adjacent cap %d, got %d", messageThreadAdjacentPerNodeMax, len(replies))
+	}
+}
+
+// The total cap applies across chain nodes: four full groups fill it and the
+// fifth node is cut, with the truncation reported.
+func TestGetMessageThreadContextAppliesTotalAdjacentCap(t *testing.T) {
+	t.Parallel()
+
+	store := memory.New(memory.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).Conversations()
+	scope := state.ConversationScope{ChatID: 1}
+	var current state.Message
+	for i := 1; i <= 5; i++ {
+		msg := state.Message{Name: "alice", Text: "chain", MessageID: i, FromID: 10}
+		if i > 1 {
+			msg.ReplyTo = &state.Message{MessageID: i - 1}
+		}
+		mustAppend(t, store, scope, msg)
+		current = msg
+	}
+	for parent := 1; parent <= 5; parent++ {
+		for j := range 4 {
+			mustAppend(t, store, scope, state.Message{
+				Name: "side", Text: "adjacent", MessageID: parent*100 + j, FromID: 20, ReplyTo: &state.Message{MessageID: parent},
+			})
+		}
+	}
+
+	runtime := New(&stubLLM{}, store, &stubExtractor{}, nil, &stubActionSender{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	result, err := runtime.getMessageThreadContext(t.Context(), CallContext{Scope: scope, Requester: current}, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("getMessageThreadContext: %v", err)
+	}
+
+	data := result.Data.(map[string]any)
+	adjacent := data["adjacent_replies"].([]map[string]any)
+	var parents, replyIDs []int
+	for _, group := range adjacent {
+		parents = append(parents, group["parent_message_id"].(int))
+		for _, reply := range group["replies"].([]map[string]any) {
+			replyIDs = append(replyIDs, reply["message_id"].(int))
+		}
+	}
+	if !slices.Equal(parents, []int{1, 2, 3, 4}) {
+		t.Fatalf("adjacent groups for parents %v, want 1..4", parents)
+	}
+	if want := []int{100, 101, 102, 200, 201, 202, 300, 301, 302, 400, 401, 402}; !slices.Equal(replyIDs, want) {
+		t.Fatalf("adjacent replies %v, want %v", replyIDs, want)
+	}
+	if got := data["truncated"].(map[string]any)["adjacent_replies"]; got != true {
+		t.Fatalf("adjacent truncation = %v, want true", got)
+	}
+	if got := data["snapshot_message_count"]; got != 25 {
+		t.Fatalf("snapshot_message_count = %v, want 25", got)
 	}
 }
 

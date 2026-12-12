@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -21,7 +22,15 @@ func mustAppend(t testing.TB, store state.ConversationStore, scope state.Convers
 func mustSnapshot(t testing.TB, store state.ConversationStore, scope state.ConversationScope) state.ConversationSnapshot {
 	t.Helper()
 
-	snapshot, err := store.Snapshot(t.Context(), scope)
+	// The full snapshot is a debugging method of the memory backend, not part
+	// of the storage contract.
+	reader, ok := store.(interface {
+		Snapshot(context.Context, state.ConversationScope) (state.ConversationSnapshot, error)
+	})
+	if !ok {
+		t.Fatalf("store %T has no debug Snapshot", store)
+	}
+	snapshot, err := reader.Snapshot(t.Context(), scope)
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
@@ -32,20 +41,20 @@ func mustSnapshot(t testing.TB, store state.ConversationStore, scope state.Conve
 func mustSearch(t testing.TB, store state.ConversationStore, scope state.ConversationScope, query state.HistorySearchQuery) []state.HistorySearchMatch {
 	t.Helper()
 
-	matches, err := store.Search(t.Context(), scope, query)
+	result, err := store.Search(t.Context(), scope, query)
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
 
-	return matches
+	return result.Matches
 }
 
 // commitSummary reports whether the store accepted the summary; a stale
 // rejection is false, any other error fails the test.
-func commitSummary(t testing.TB, store state.ConversationStore, scope state.ConversationScope, text string, count int, revision int64) bool {
+func commitSummary(t testing.TB, store state.ConversationStore, scope state.ConversationScope, text string, through int64, revision int64) bool {
 	t.Helper()
 
-	err := store.SetEarlierSummary(t.Context(), scope, text, count, revision)
+	err := store.SetEarlierSummary(t.Context(), scope, state.SummaryCommit{Text: text, FromSeq: 1, ThroughSeq: through, Revision: revision})
 	if err != nil && !errors.Is(err, state.ErrStale) {
 		t.Fatalf("SetEarlierSummary: %v", err)
 	}

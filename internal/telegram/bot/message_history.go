@@ -239,24 +239,20 @@ func (b *Bot) quotedMessageData(ctx context.Context, quoted t.Message) *state.Me
 // falls back to the wire text, which is the same path as a message that is no
 // longer stored.
 func (b *Bot) storedBotReply(ctx context.Context, scope state.ConversationScope, messageID int) *state.Message {
-	snapshot, err := b.history.Snapshot(ctx, scope)
+	found, err := b.history.GetMessages(ctx, scope, []int{messageID})
 	if err != nil {
 		b.loggerFromContext(ctx).Warn("cannot look up stored bot reply",
 			"chat_id", scope.ChatID, "topic_id", scope.TopicID, "message_id", messageID, "error", err)
 
 		return nil
 	}
-	for i := len(snapshot.Messages) - 1; i >= 0; i-- {
-		m := snapshot.Messages[i]
-		if m.IsMe && m.MessageID == messageID {
-			stored := m
-			stored.ReplyTo = nil
-
-			return &stored
-		}
+	if len(found) == 0 || !found[0].IsMe {
+		return nil
 	}
+	stored := found[0]
+	stored.ReplyTo = nil
 
-	return nil
+	return &stored
 }
 
 // ResetChatHistory drops all retained history of one chat. A store error is
@@ -276,33 +272,38 @@ const maxSummarizeChunksPerPass = 8
 // using the window, threshold, deadline and image setting of the turn's
 // settings snapshot.
 func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, silent bool, runtime adminconfig.RuntimeSettings, images llmcontext.ImageRecognition) {
-	scope := scopeFromMessage(message)
-	snapshot, err := b.history.Snapshot(ctx, scope)
-	if err != nil {
-		b.logSummarizerStoreError(ctx, scope, "cannot read history for summarization", err)
-
-		return
-	}
-	if len(snapshot.Messages) == 0 {
-		return
-	}
-
 	limit := runtime.HistoryWindow
 	threshold := runtime.HistorySummaryThreshold
 	if limit <= 0 {
 		return
 	}
 
-	historyLen := len(snapshot.Messages)
-	unsummarized := historyLen - snapshot.SummaryMessageCount
-	if unsummarized <= limit+threshold {
+	scope := scopeFromMessage(message)
+	overview, err := b.history.Overview(ctx, scope)
+	if err != nil {
+		b.logSummarizerStoreError(ctx, scope, "cannot read history for summarization", err)
+
+		return
+	}
+	if overview.Unsummarized <= limit+threshold {
 		return
 	}
 
-	end := historyLen - limit
-	start := snapshot.SummaryMessageCount
-	if start >= end {
-		return
+	// The pass folds the unsummarized messages up to endSeq, fixed here once:
+	// the newest limit messages stay raw, and neither a head trim nor an
+	// append during the pass can move that boundary. The unsummarized run
+	// starts right after the summary's coverage, or at the first retained
+	// message when the head was trimmed past that coverage; the store then
+	// records the loss on commit.
+	endSeq := overview.LastSeq - int64(limit)
+	pass := summarizePass{
+		scope:    scope,
+		afterSeq: overview.SummarizedThrough,
+		firstSeq: max(overview.FirstSeq, overview.SummarizedThrough+1),
+		endSeq:   endSeq,
+		limit:    limit,
+		silent:   silent,
+		images:   images,
 	}
 
 	workCtx, cancel := b.withProcessingDeadline(ctx, runtime.ProcessingTimeout)
@@ -310,27 +311,35 @@ func (b *Bot) maybeSummarizeHistory(ctx context.Context, message t.Message, sile
 
 	// An ordinary crossing accumulated about threshold+1 messages since the
 	// last summarization: one request covers it, as it always has. Only a
-	// cleared-summary rebuild (a reaction change or head trim on already-
-	// summarized history, or a backlog left by a failing summarizer) faces
+	// cleared-summary rebuild (a reaction change on already-summarized
+	// history, or a backlog left by a failing summarizer) faces
 	// more than that at once — far beyond one summarize request, and
 	// potentially beyond the summarizer's context window. Such a rebuild is
-	// done in threshold-sized chunks over the fixed range observed at
-	// trigger time, committing each so concurrent invalidation only costs
-	// the current chunk; whatever remains continues on later triggers.
-	if end-start <= 2*max(threshold, 1) {
-		b.summarizeHistorySlice(workCtx, scope, start, end, silent, images)
-
-		return
-	}
-
+	// done in threshold-sized chunks up to endSeq, committing each so
+	// concurrent invalidation only costs the current chunk; whatever remains
+	// continues on later triggers.
 	chunkSize := max(threshold, 1)
-	for chunks := 0; start < end && chunks < maxSummarizeChunksPerPass; chunks++ {
-		chunkEnd := min(start+chunkSize, end)
-		if !b.summarizeHistorySlice(workCtx, scope, start, chunkEnd, silent, images) {
+	if pending := int(endSeq - pass.firstSeq + 1); pending <= 2*chunkSize {
+		chunkSize = pending
+	}
+	for chunks := 0; pass.firstSeq <= endSeq && chunks < maxSummarizeChunksPerPass; chunks++ {
+		if !b.summarizeHistoryChunk(workCtx, &pass, chunkSize) {
 			return
 		}
-		start = chunkEnd
 	}
+}
+
+// summarizePass is the progress of one summarization pass. Every chunk must
+// find the stream where the previous one left it: the watermark at afterSeq
+// and the next unsummarized message at firstSeq.
+type summarizePass struct {
+	scope    state.ConversationScope
+	afterSeq int64 // the watermark the next chunk folds into
+	firstSeq int64 // the Seq the next chunk must start at
+	endSeq   int64 // the last Seq the pass may fold
+	limit    int   // the raw window that must stay unsummarized
+	silent   bool
+	images   llmcontext.ImageRecognition
 }
 
 // logSummarizerStoreError logs a store failure that ends a summarization pass.
@@ -351,33 +360,55 @@ func (b *Bot) logSummarizerStoreError(ctx context.Context, scope state.Conversat
 	logger.Warn(msg, "chat_id", scope.ChatID, "topic_id", scope.TopicID, "error", err)
 }
 
-// summarizeHistorySlice summarizes raw history range [start, end), folding
-// the cached summary into the request, and commits it against the history
-// revision it was built from. It reports whether the slice was processed;
-// false means the range no longer aligns with the stream (concurrent trim,
-// reset, or summarizer), the LLM call failed, or the commit was invalidated
-// by a concurrent history change.
-func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.ConversationScope, start, end int, silent bool, images llmcontext.ImageRecognition) bool {
-	snapshot, err := b.history.Snapshot(ctx, scope)
+// summarizeHistoryChunk reads up to n messages after the pass's watermark,
+// folds the ones up to endSeq into the stored summary and commits exactly what
+// it was given against the revision it read. It reports whether the chunk was
+// committed and advances the pass; false means the stream no longer is where
+// the pass left it (a concurrent summary, a reaction clearing the summary, a
+// trim of unfolded messages, a reset), the read, the LLM call or the commit
+// failed, or the commit was invalidated by a concurrent history change. The
+// next trigger then starts over from a fresh overview.
+func (b *Bot) summarizeHistoryChunk(ctx context.Context, pass *summarizePass, n int) bool {
+	scope := pass.scope
+	read, err := b.history.ReadRange(ctx, scope, pass.afterSeq, n)
 	if err != nil {
 		b.logSummarizerStoreError(ctx, scope, "cannot read history for summarization", err)
 
 		return false
 	}
-	if start >= end || end > len(snapshot.Messages) || snapshot.SummaryMessageCount != start {
+	messages := read.Messages
+	for len(messages) > 0 && messages[len(messages)-1].Seq > pass.endSeq {
+		messages = messages[:len(messages)-1]
+	}
+	// The chunk must start where the pass left the stream: the same
+	// watermark (no concurrent summary or reaction clear) and the next
+	// message still retained (no trim of unfolded messages). It must also
+	// leave the raw window behind it, which only a stream reset and recreated
+	// shorter during the pass could violate.
+	if read.SummarizedThrough != pass.afterSeq || len(messages) == 0 || messages[0].Seq != pass.firstSeq ||
+		read.LastSeq-messages[len(messages)-1].Seq < int64(pass.limit) {
+		gotFirstSeq := int64(0)
+		if len(messages) > 0 {
+			gotFirstSeq = messages[0].Seq
+		}
+		b.loggerFromContext(ctx).Debug("history moved during summarization, ending the pass",
+			"chat_id", scope.ChatID, "topic_id", scope.TopicID,
+			"expected_through", pass.afterSeq, "summarized_through", read.SummarizedThrough,
+			"want_first_seq", pass.firstSeq, "got_first_seq", gotFirstSeq, "last_seq", read.LastSeq)
+
 		return false
 	}
 
-	slice := b.hydrateMessagesWithImageDescriptions(ctx, snapshot.Messages[start:end], images)
+	slice := b.hydrateMessagesWithImageDescriptions(ctx, messages, pass.images)
 
 	text := llmcontext.RenderMessagesPlainText(slice)
-	if snapshot.EarlierSummary != "" {
-		text = "Earlier conversation summary:\n" + snapshot.EarlierSummary + "\n\nRecent messages:\n" + text
+	if read.Summary != "" {
+		text = "Earlier conversation summary:\n" + read.Summary + "\n\nRecent messages:\n" + text
 	}
 
 	var summary string
 	var usage *llm.TokenUsage
-	if silent {
+	if pass.silent {
 		summary, usage, err = b.llm.SummarizeSilent(ctx, llm.PromptScope{ChatID: scope.ChatID}, text, "")
 	} else {
 		summary, usage, err = b.llm.Summarize(ctx, llm.PromptScope{ChatID: scope.ChatID}, text, "")
@@ -397,14 +428,26 @@ func (b *Bot) summarizeHistorySlice(ctx context.Context, scope state.Conversatio
 	if usage != nil {
 		b.stats.AddUsage(usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens, usage.Cost)
 	}
-	if err := b.history.SetEarlierSummary(ctx, scope, summary, end, snapshot.Revision); err != nil {
+	if strings.TrimSpace(summary) == "" {
+		// The store rejects an empty summary, and a blank one would hide the
+		// folded messages behind nothing; keep the previous one.
+		b.loggerFromContext(ctx).Warn("summarizer returned an empty summary", "chat_id", scope.ChatID, "topic_id", scope.TopicID)
+
+		return false
+	}
+	throughSeq := messages[len(messages)-1].Seq
+	commit := state.SummaryCommit{Text: summary, FromSeq: messages[0].Seq, ThroughSeq: throughSeq, Revision: read.Revision}
+	if err := b.history.SetEarlierSummary(ctx, scope, commit); err != nil {
 		// A stale commit means history changed while the summary was being
-		// generated (reaction change, trim, reset): the summary is discarded
-		// rather than restoring stale context.
+		// generated (a reaction change, a concurrent summary, a reset): the
+		// summary is discarded rather than restoring stale context. Head trims
+		// do not make a commit stale.
 		b.logSummarizerStoreError(ctx, scope, "cannot commit history summary", err)
 
 		return false
 	}
+	pass.afterSeq = throughSeq
+	pass.firstSeq = throughSeq + 1
 
 	return true
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,22 +67,9 @@ func (r *Runtime) listRecentImages(ctx context.Context, callCtx CallContext, arg
 		payload.Limit = maxRecentImagesResultLimit
 	}
 
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	sources, err := r.recentImageSources(ctx, callCtx, payload.Limit)
 	if err != nil {
-		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
-	}
-	candidates := scopeMessageCandidates(callCtx.Scope, callCtx.Requester, snapshot.Messages)
-
-	sources := make([]state.Message, 0, payload.Limit)
-	for _, msg := range candidates {
-		if len(sources) >= payload.Limit {
-			break
-		}
-		if msg.MessageID == 0 || !msg.HasImage {
-			continue
-		}
-
-		sources = append(sources, msg)
+		return toolResult{}, err
 	}
 
 	if len(sources) == 0 {
@@ -250,11 +238,10 @@ func (r *Runtime) analyzeImage(ctx context.Context, callCtx CallContext, args js
 		return result, nil
 	}
 
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
+	meta, err := r.resolveImage(ctx, callCtx, payload.MessageID)
 	if err != nil {
-		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
+		return toolResult{}, err
 	}
-	meta := resolveScopeImage(callCtx.Scope, callCtx.Requester, snapshot.Messages, payload.MessageID)
 	if meta == nil {
 		// Deliberately indistinguishable for never-existed, evicted,
 		// another chat/topic, and text-only message ids — no probing.
@@ -351,64 +338,135 @@ func messageInScope(msg state.Message, scope state.ConversationScope) bool {
 	return msg.ChatID == scope.ChatID && msg.TopicID == scope.TopicID
 }
 
-// scopeMessageCandidates returns messages in image-tool resolution order —
-// the requester, then its recursive reply chain innermost-first, then the
-// current-scope snapshot newest-first — keeping only scope-validated,
-// deduplicated (by message_id) nodes. A scope-mismatched reply-chain node is
-// skipped and stops the traversal (its ancestors sit outside the current
-// scope's context); the chain is bounded by messageThreadChainLimit with
-// visited-id cycle protection.
-func scopeMessageCandidates(scope state.ConversationScope, requester state.Message, snapshot []state.Message) []state.Message {
-	result := make([]state.Message, 0, len(snapshot)+messageThreadChainLimit+1)
-	seen := make(map[int]struct{}, len(snapshot)+messageThreadChainLimit+1)
-
-	add := func(msg state.Message) bool {
-		if msg.MessageID != 0 {
-			if _, ok := seen[msg.MessageID]; ok {
-				return false
-			}
-			seen[msg.MessageID] = struct{}{}
-		}
-		result = append(result, msg)
-
-		return true
-	}
-
-	if messageInScope(requester, scope) {
-		add(requester)
-
-		node := requester.ReplyTo
-		for depth := 0; node != nil && depth < messageThreadChainLimit; depth++ {
-			if !messageInScope(*node, scope) {
-				break
-			}
-			if !add(*node) {
-				break
-			}
-			node = node.ReplyTo
+// recentImageSources returns up to limit image-bearing candidates in
+// image-tool resolution order: the requester's reply chain first, then the
+// stored image messages newest first, paged until the limit is reached or
+// history is exhausted.
+func (r *Runtime) recentImageSources(ctx context.Context, callCtx CallContext, limit int) ([]state.Message, error) {
+	candidates := newScopeCandidates(callCtx.Scope, callCtx.Requester)
+	sources := make([]state.Message, 0, limit)
+	take := func(msg state.Message) {
+		if len(sources) < limit && msg.MessageID != 0 && msg.HasImage {
+			sources = append(sources, msg)
 		}
 	}
-
-	for i := len(snapshot) - 1; i >= 0; i-- {
-		// The EVERY-candidate scope rule: snapshot nodes are scope-checked
-		// too, so a foreign node can never supply an image or shadow an
-		// in-scope duplicate (per-scope streams normally mask this, but the
-		// helper contract must hold on its own).
-		if !messageInScope(snapshot[i], scope) {
-			continue
-		}
-		add(snapshot[i])
+	for _, msg := range candidates.messages {
+		take(msg)
 	}
 
-	return result
+	for before := int64(0); len(sources) < limit; {
+		page, err := r.history.ScanBackward(ctx, callCtx.Scope, state.ScanFilter{HasImage: true}, before, historyScanPageSize)
+		if err != nil {
+			return nil, fmt.Errorf("scan history for images: %w", err)
+		}
+		for _, msg := range page.Messages {
+			if candidates.addStored(msg) {
+				take(msg)
+			}
+		}
+		if page.NextBefore == 0 {
+			break
+		}
+		before = page.NextBefore
+	}
+
+	return sources, nil
+}
+
+// resolveImage finds the image metadata for messageID among the requester's
+// reply chain and, when the chain does not hold that message, its stored copy.
+// A nil result carries no information about why (see resolveScopeImage).
+func (r *Runtime) resolveImage(ctx context.Context, callCtx CallContext, messageID int) (*state.ImageMeta, error) {
+	chain := newScopeCandidates(callCtx.Scope, callCtx.Requester).messages
+	if slices.ContainsFunc(chain, func(msg state.Message) bool { return msg.MessageID == messageID }) {
+		return resolveScopeImage(callCtx.Scope, callCtx.Requester, nil, messageID), nil
+	}
+
+	stored, err := r.history.GetMessages(ctx, callCtx.Scope, []int{messageID})
+	if err != nil {
+		return nil, fmt.Errorf("read image message: %w", err)
+	}
+
+	return resolveScopeImage(callCtx.Scope, callCtx.Requester, stored, messageID), nil
+}
+
+// scopeCandidates collects messages in image-tool resolution order — the
+// requester, then its recursive reply chain innermost-first, then stored
+// messages in the order added — keeping only scope-validated, deduplicated
+// (by message_id) nodes. A scope-mismatched reply-chain node is skipped and
+// stops the traversal (its ancestors sit outside the current scope's
+// context); the chain is bounded by messageThreadChainLimit with visited-id
+// cycle protection.
+type scopeCandidates struct {
+	scope    state.ConversationScope
+	seen     map[int]struct{}
+	messages []state.Message
+}
+
+func newScopeCandidates(scope state.ConversationScope, requester state.Message) *scopeCandidates {
+	c := &scopeCandidates{scope: scope, seen: make(map[int]struct{}, messageThreadChainLimit+1)}
+	if !messageInScope(requester, scope) {
+		return c
+	}
+
+	c.add(requester)
+	node := requester.ReplyTo
+	for depth := 0; node != nil && depth < messageThreadChainLimit; depth++ {
+		if !messageInScope(*node, scope) {
+			break
+		}
+		if !c.add(*node) {
+			break
+		}
+		node = node.ReplyTo
+	}
+
+	return c
+}
+
+func (c *scopeCandidates) add(msg state.Message) bool {
+	if msg.MessageID != 0 {
+		if _, ok := c.seen[msg.MessageID]; ok {
+			return false
+		}
+		c.seen[msg.MessageID] = struct{}{}
+	}
+	c.messages = append(c.messages, msg)
+
+	return true
+}
+
+// addStored adds a stored message and reports whether it became a candidate.
+// The EVERY-candidate scope rule: stored nodes are scope-checked too, so a
+// foreign node can never supply an image or shadow an in-scope duplicate
+// (per-scope streams normally mask this, but the helper contract must hold on
+// its own).
+func (c *scopeCandidates) addStored(msg state.Message) bool {
+	if !messageInScope(msg, c.scope) {
+		return false
+	}
+
+	return c.add(msg)
+}
+
+// scopeMessageCandidates returns the requester chain followed by the stored
+// messages newest first (stored is oldest first), as scopeCandidates orders
+// them.
+func scopeMessageCandidates(scope state.ConversationScope, requester state.Message, stored []state.Message) []state.Message {
+	c := newScopeCandidates(scope, requester)
+	for i := len(stored) - 1; i >= 0; i-- {
+		c.addStored(stored[i])
+	}
+
+	return c.messages
 }
 
 // resolveScopeImage finds the retained image metadata for messageID using
 // only scope-validated candidates. A nil result is definitive and carries no
 // information about why: never-existed, evicted, another chat/topic, and
 // text-only message ids are indistinguishable.
-func resolveScopeImage(scope state.ConversationScope, requester state.Message, snapshot []state.Message, messageID int) *state.ImageMeta {
-	for _, msg := range scopeMessageCandidates(scope, requester, snapshot) {
+func resolveScopeImage(scope state.ConversationScope, requester state.Message, stored []state.Message, messageID int) *state.ImageMeta {
+	for _, msg := range scopeMessageCandidates(scope, requester, stored) {
 		if msg.MessageID != messageID {
 			continue
 		}

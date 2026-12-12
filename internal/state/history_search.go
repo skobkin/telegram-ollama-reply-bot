@@ -10,7 +10,9 @@ const (
 type HistorySearchQuery struct {
 	Keywords  []string
 	MatchMode HistorySearchMatchMode
-	Limit     int
+	// Limit bounds the matches returned; a value below 1 or above
+	// MaxReadMessages asks for MaxReadMessages.
+	Limit int
 }
 
 type HistorySearchMatch struct {
@@ -18,4 +20,11 @@ type HistorySearchMatch struct {
 	Score           int
 	MatchKind       string
 	MatchedKeywords []string
+}
+
+// SearchResult is the outcome of a history search: the best matches and the
+// number of retained messages the search ran over.
+type SearchResult struct {
+	Matches  []HistorySearchMatch
+	Searched int
 }

@@ -255,17 +255,60 @@ func (s *countingSettingsStore) GetChatSettings(ctx context.Context, chatID int6
 	return s.adminStoreStub.GetChatSettings(ctx, chatID)
 }
 
-// countingHistoryStore counts history snapshots: the decision context read
-// is the only Snapshot call an Ignore/NoOp evaluation may make.
+// countingHistoryStore counts history reads (Overview, ReadTail, ReadRange and
+// the bounded lookups): the decision context read is the only read an
+// Ignore/NoOp evaluation may make.
 type countingHistoryStore struct {
 	state.ConversationStore
-	snapshots atomic.Int32
+	reads atomic.Int32
 }
 
-func (s *countingHistoryStore) Snapshot(ctx context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
-	s.snapshots.Add(1)
+func (s *countingHistoryStore) GetMessages(ctx context.Context, scope state.ConversationScope, ids []int) ([]state.Message, error) {
+	s.reads.Add(1)
 
-	return s.ConversationStore.Snapshot(ctx, scope)
+	return s.ConversationStore.GetMessages(ctx, scope, ids)
+}
+
+func (s *countingHistoryStore) GetMessageWindow(ctx context.Context, scope state.ConversationScope, messageID, before, after int) (state.Window, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.GetMessageWindow(ctx, scope, messageID, before, after)
+}
+
+func (s *countingHistoryStore) ListReplies(ctx context.Context, scope state.ConversationScope, parentID int, excludeIDs []int, limit int) ([]state.Message, bool, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.ListReplies(ctx, scope, parentID, excludeIDs, limit)
+}
+
+func (s *countingHistoryStore) ScanBackward(ctx context.Context, scope state.ConversationScope, f state.ScanFilter, beforeSeq int64, limit int) (state.ScanPage, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.ScanBackward(ctx, scope, f, beforeSeq, limit)
+}
+
+func (s *countingHistoryStore) Search(ctx context.Context, scope state.ConversationScope, query state.HistorySearchQuery) (state.SearchResult, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.Search(ctx, scope, query)
+}
+
+func (s *countingHistoryStore) Overview(ctx context.Context, scope state.ConversationScope) (state.Overview, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.Overview(ctx, scope)
+}
+
+func (s *countingHistoryStore) ReadTail(ctx context.Context, scope state.ConversationScope, q state.TailQuery) (state.Tail, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.ReadTail(ctx, scope, q)
+}
+
+func (s *countingHistoryStore) ReadRange(ctx context.Context, scope state.ConversationScope, afterSeq int64, limit int) (state.Range, error) {
+	s.reads.Add(1)
+
+	return s.ConversationStore.ReadRange(ctx, scope, afterSeq, limit)
 }
 
 // apiActionSender forwards tool actions to the fake-API-backed telego bot,
@@ -763,8 +806,8 @@ func TestProactiveNoOpIsFree(t *testing.T) {
 	if got := client.calls(); got != 0 {
 		t.Fatalf("NoOp must not call the backend, got %d calls", got)
 	}
-	if got := p.history.snapshots.Load(); got != 0 {
-		t.Fatalf("NoOp must not read history at all, got %d snapshots", got)
+	if got := p.history.reads.Load(); got != 0 {
+		t.Fatalf("NoOp must not read history at all, got %d reads", got)
 	}
 	if requests := p.apiRequests(); len(requests) != 0 {
 		t.Fatalf("NoOp must make no Telegram calls, got %v", requests)
@@ -980,7 +1023,7 @@ func TestProactiveReactTurnIsReactionOnly(t *testing.T) {
 	}
 	// The suppressed text is never recorded: only the middleware-saved user
 	// message is in the conversation.
-	snapshot := mustSnapshot(t, p.history, state.ConversationScope{ChatID: -100999})
+	snapshot := mustSnapshot(t, p.history.ConversationStore, state.ConversationScope{ChatID: -100999})
 	if len(snapshot.Messages) != 1 || snapshot.Messages[0].IsMe {
 		t.Fatalf("suppressed text must not be recorded, got %d messages", len(snapshot.Messages))
 	}
@@ -1021,7 +1064,7 @@ func TestProactiveReplyRunsOrdinaryPath(t *testing.T) {
 	if strings.Contains(hint, "Reaction-only run") {
 		t.Fatalf("reply turns must not carry the reaction-only restriction, got hint %q", hint)
 	}
-	snapshot := mustSnapshot(t, p.history, state.ConversationScope{ChatID: -100999})
+	snapshot := mustSnapshot(t, p.history.ConversationStore, state.ConversationScope{ChatID: -100999})
 	if len(snapshot.Messages) != 2 {
 		t.Fatalf("delivered proactive reply must be recorded, got %d messages", len(snapshot.Messages))
 	}

@@ -15,6 +15,7 @@ import (
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/logging"
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/support/errreport"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/telegram/transport"
 	"telegram-ollama-reply-bot/internal/vision"
@@ -186,13 +187,28 @@ func imageRecognitionOf(resolved adminconfig.ResolvedChatConfig) llmcontext.Imag
 	}
 }
 
+// imageRecognitionDisabledNote stands in for the description of an image while
+// recognition is off.
+const imageRecognitionDisabledNote = "🖼️ Image attached (recognition disabled)"
+
+// imageCacheWriteTimeout bounds the cache write that follows a finished
+// recognition; it runs detached from the turn context.
+const imageCacheWriteTimeout = 5 * time.Second
+
+// hydrateMessagesWithImageDescriptions fills in the image descriptions of a
+// batch of messages and of the messages they quote, with the operation's image
+// setting. The cache is read once for the whole batch, and the images it does
+// not hold are described once per cache key: a quoted copy of an image shares
+// its key with the original.
 func (b *Bot) hydrateMessagesWithImageDescriptions(ctx context.Context, messages []state.Message, images llmcontext.ImageRecognition) []state.Message {
-	result := make([]state.Message, 0, len(messages))
-	for i := range messages {
-		msg := messages[i]
-		b.ensureMessageImageDescription(ctx, &msg, images)
-		result = append(result, msg)
+	result := make([]state.Message, len(messages))
+	copy(result, messages)
+
+	var pending []*state.Message
+	for i := range result {
+		pending = appendUndescribedImages(pending, &result[i])
 	}
+	b.describePendingImages(ctx, pending, images)
 
 	return result
 }
@@ -213,37 +229,117 @@ func decisionImageRecognitionOf(resolved adminconfig.ResolvedChatConfig) llmcont
 	return images
 }
 
-// ensureMessageImageDescription describes a message's image, and those of
-// its reply chain, with the operation's image setting: off renders a
-// placeholder without any download, and a cached-only setting fills the
-// description from the cache alone, leaving an uncached image undescribed
+// appendUndescribedImages adds msg and the messages it quotes that carry an
+// image without a description to pending.
+func appendUndescribedImages(pending []*state.Message, msg *state.Message) []*state.Message {
+	for ; msg != nil; msg = msg.ReplyTo {
+		if msg.HasImage && msg.ImageMeta != nil && msg.Image == "" {
+			pending = append(pending, msg)
+		}
+	}
+
+	return pending
+}
+
+// describePendingImages describes the pending images through one batch read of
+// the cache and one recognition per distinct cache key. A cache failure is a
+// miss, and a failed recognition leaves the image without a description. Off
+// renders a placeholder without any download; a cached-only setting fills the
+// descriptions from the cache alone, leaving an uncached image undescribed
 // (never a placeholder) so that a later call that may recognize still does.
+func (b *Bot) describePendingImages(ctx context.Context, pending []*state.Message, images llmcontext.ImageRecognition) {
+	if len(pending) == 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = b.ctx
+	}
+
+	if !images.Enabled {
+		for _, msg := range pending {
+			msg.Image = imageRecognitionDisabledNote
+		}
+
+		return
+	}
+
+	metas := make([]*state.ImageMeta, len(pending))
+	for i, msg := range pending {
+		metas[i] = msg.ImageMeta
+	}
+	cached, err := b.imageCache.GetMany(ctx, metas)
+	if err != nil && ctx.Err() != nil {
+		// The turn is over: describing every image would only fail and log
+		// an error each. Any other cache error is a miss.
+		b.loggerFromContext(ctx).Debug("image cache read ended with the context, skipping descriptions", "error", err, "images", len(metas))
+
+		return
+	}
+	if err != nil {
+		b.loggerFromContext(ctx).Warn("image cache read failed, describing the images", "error", err, "images", len(metas))
+		cached = nil
+	}
+
+	// Group the misses by cache key, in first-seen order. An image without a
+	// key cannot be shared and is its own group.
+	var groups [][]*state.Message
+	groupOf := make(map[string]int)
+	for _, msg := range pending {
+		key := msg.ImageMeta.CacheKey()
+		if key != "" {
+			if description, ok := cached[key]; ok {
+				msg.Image = description
+
+				continue
+			}
+			if index, seen := groupOf[key]; seen {
+				groups[index] = append(groups[index], msg)
+
+				continue
+			}
+			groupOf[key] = len(groups)
+		}
+		groups = append(groups, []*state.Message{msg})
+	}
+	if images.CachedOnly {
+		return
+	}
+
+	for done, group := range groups {
+		if err := ctx.Err(); err != nil {
+			// The turn ended between two images: the rest would only fail
+			// and log an error each.
+			b.loggerFromContext(ctx).Debug("context ended during image hydration, skipping the remaining descriptions",
+				"error", err, "images", len(groups)-done)
+
+			return
+		}
+
+		description, ok := b.describeAndCacheImage(ctx, group[0].ImageMeta, images.Recognizer)
+		if !ok {
+			continue
+		}
+		for _, msg := range group {
+			msg.Image = description
+		}
+	}
+}
+
+// ensureMessageImageDescription fills in the image description of one message
+// and of the messages it quotes, with the operation's image setting (see
+// describePendingImages for the off and cached-only variants), reading the
+// cache image by image. Batches go through
+// hydrateMessagesWithImageDescriptions.
 func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Message, images llmcontext.ImageRecognition) {
 	if msg == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = b.ctx
+	}
 
 	if msg.HasImage && msg.ImageMeta != nil && msg.Image == "" {
-		if images.Enabled {
-			if desc, ok := b.imageCache.Get(msg.ImageMeta); ok {
-				msg.Image = desc
-			} else if !images.CachedOnly {
-				description, err := b.describeImage(ctx, msg.ImageMeta, images.Recognizer)
-				switch {
-				case errors.Is(err, llm.ErrModelNotConfigured):
-					// No model selected: an operator state, not a defect.
-					b.loggerFromContext(ctx).Debug("image not described: no model is selected", "file_id", msg.ImageMeta.FileID)
-				case err != nil:
-					b.reportError(b.loggerFromContext(ctx), "failed to describe image", err, "file_id", msg.ImageMeta.FileID)
-				default:
-					b.imageCache.Set(msg.ImageMeta, description)
-					msg.Image = description
-					b.loggerFromContext(ctx).Debug("image described", "file_id", msg.ImageMeta.FileID, "description_length", len(description))
-				}
-			}
-		} else {
-			msg.Image = "🖼️ Image attached (recognition disabled)"
-		}
+		b.describeSingleImage(ctx, msg, images)
 	}
 
 	if msg.ReplyTo != nil {
@@ -255,6 +351,71 @@ func (b *Bot) ensureMessageImageDescription(ctx context.Context, msg *state.Mess
 // a fresh deployment's expected state until an admin picks one, so it is
 // told to the user instead of reported as an error.
 const noChatModelText = "No chat model is selected yet. An admin can pick one in the admin menu (🤖 Models)."
+
+func (b *Bot) describeSingleImage(ctx context.Context, msg *state.Message, images llmcontext.ImageRecognition) {
+	if !images.Enabled {
+		msg.Image = imageRecognitionDisabledNote
+
+		return
+	}
+
+	description, hit, err := b.imageCache.Get(ctx, msg.ImageMeta)
+	if err != nil && ctx.Err() != nil {
+		// The turn is over: describing the image would only fail and log an
+		// error. Any other cache error is a miss.
+		b.loggerFromContext(ctx).Debug("image cache read ended with the context, skipping the description", "error", err)
+
+		return
+	}
+	if err != nil {
+		b.loggerFromContext(ctx).Warn("image cache read failed, describing the image", "error", err)
+		hit = false
+	}
+	if hit {
+		msg.Image = description
+
+		return
+	}
+	if images.CachedOnly {
+		return
+	}
+
+	if description, ok := b.describeAndCacheImage(ctx, msg.ImageMeta, images.Recognizer); ok {
+		msg.Image = description
+	}
+}
+
+// describeAndCacheImage describes an image the cache did not hold with the
+// operation's recognizer and stores the description. It reports false when the
+// image could not be described; a failed cache write is only logged.
+func (b *Bot) describeAndCacheImage(ctx context.Context, meta *state.ImageMeta, recognizer string) (string, bool) {
+	description, err := b.describeImage(ctx, meta, recognizer)
+	switch {
+	case errors.Is(err, llm.ErrModelNotConfigured):
+		// No model selected: an operator state, not a defect.
+		b.loggerFromContext(ctx).Debug("image not described: no model is selected", "file_id", meta.FileID)
+
+		return "", false
+	case err != nil:
+		b.loggerFromContext(ctx).Error("failed to describe image", "error", err, "file_id", meta.FileID)
+		errreport.Capture(err)
+
+		return "", false
+	}
+
+	// The description is already paid for: it is cached on a bounded context
+	// detached from the turn's cancellation, so a turn that ends right after
+	// the recognition does not pay for the same image again.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), imageCacheWriteTimeout)
+	err = b.imageCache.Set(writeCtx, meta, description)
+	cancel()
+	if err != nil {
+		b.loggerFromContext(ctx).Warn("image cache write failed", "error", err)
+	}
+	b.loggerFromContext(ctx).Debug("image described", "file_id", meta.FileID, "description_length", len(description))
+
+	return description, true
+}
 
 func (b *Bot) trySendReplyError(ctx context.Context, message t.Message) {
 	if ctx == nil {

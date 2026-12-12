@@ -180,7 +180,7 @@ func testUserReactionsReplaceAndRejectStale(t *testing.T, newStore Factory) {
 			t.Fatalf("reaction = %v, want ReactionApplied", got)
 		}
 		snapshot := readAll(t, store, scope)
-		if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+		if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 			t.Fatal("a reaction inside the summarized prefix must invalidate the summary")
 		}
 
@@ -192,7 +192,7 @@ func testUserReactionsReplaceAndRejectStale(t *testing.T, newStore Factory) {
 			t.Fatalf("reaction = %v, want ReactionApplied", got)
 		}
 		snapshot = readAll(t, store, scope)
-		if snapshot.EarlierSummary != "fresh summary" || snapshot.SummaryMessageCount != 1 {
+		if snapshot.EarlierSummary != "fresh summary" || snapshot.SummarizedThrough != 1 {
 			t.Fatal("a reaction outside the summarized prefix must keep the summary")
 		}
 	})
@@ -213,7 +213,7 @@ func testUserReactionsReplaceAndRejectStale(t *testing.T, newStore Factory) {
 			t.Fatal("a summary commit after a reaction change must be rejected")
 		}
 		snapshot := readAll(t, store, scope)
-		if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+		if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 			t.Fatal("a stale summary must not be restored")
 		}
 		if snapshot.Revision == built.Revision {
@@ -399,7 +399,7 @@ func testBotReactionIsIdempotent(t *testing.T, newStore Factory) {
 			t.Fatalf("bot reaction = %v, want ReactionApplied", got)
 		}
 		snapshot := readAll(t, store, scope)
-		if snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+		if snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 			t.Fatal("a bot reaction inside the summarized prefix must invalidate the summary")
 		}
 
@@ -412,7 +412,7 @@ func testBotReactionIsIdempotent(t *testing.T, newStore Factory) {
 			t.Fatalf("bot reaction = %v, want ReactionApplied", got)
 		}
 		snapshot = readAll(t, store, scope)
-		if snapshot.EarlierSummary != "fresh summary" || snapshot.SummaryMessageCount != 1 {
+		if snapshot.EarlierSummary != "fresh summary" || snapshot.SummarizedThrough != 1 {
 			t.Fatal("a bot reaction outside the summarized prefix must keep the summary")
 		}
 	})

@@ -12,6 +12,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/interactivity"
+	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/llmcontext"
 	"telegram-ollama-reply-bot/internal/state"
 	"telegram-ollama-reply-bot/internal/statistics"
@@ -20,40 +21,105 @@ import (
 )
 
 // failingHistory fails the selected store operations with state.ErrUnavailable
-// and delegates the rest. A non-nil gate holds every Snapshot until it is
-// closed, so a test can observe the preview of a turn that is about to fail.
+// and delegates the rest. A non-nil gate holds every read (Overview, ReadTail,
+// ReadRange and the bounded lookups) until it is closed, so a test can observe
+// the preview of a turn that is about to fail.
 type failingHistory struct {
 	state.ConversationStore
-	failSnapshot bool
-	// snapshotsBeforeFail lets that many Snapshot calls through before
-	// failSnapshot applies.
-	snapshotsBeforeFail int32
-	failSetSummary      bool
-	gate                chan struct{}
-	snapshots           atomic.Int32
+	failReads bool
+	// readsBeforeFail lets that many reads through before failReads applies.
+	readsBeforeFail int32
+	failSetSummary  bool
+	gate            chan struct{}
+	reads           atomic.Int32
 }
 
-func (s *failingHistory) Snapshot(ctx context.Context, scope state.ConversationScope) (state.ConversationSnapshot, error) {
+// read gates and counts one read and reports the error it must fail with.
+func (s *failingHistory) read(ctx context.Context) error {
 	if s.gate != nil {
 		select {
 		case <-s.gate:
 		case <-ctx.Done():
-			return state.ConversationSnapshot{}, ctx.Err()
+			return ctx.Err()
 		}
 	}
-	if s.snapshots.Add(1) > s.snapshotsBeforeFail && s.failSnapshot {
-		return state.ConversationSnapshot{}, state.ErrUnavailable
+	if s.reads.Add(1) > s.readsBeforeFail && s.failReads {
+		return state.ErrUnavailable
 	}
 
-	return s.ConversationStore.Snapshot(ctx, scope)
+	return nil
 }
 
-func (s *failingHistory) SetEarlierSummary(ctx context.Context, scope state.ConversationScope, text string, count int, revision int64) error {
+func (s *failingHistory) GetMessages(ctx context.Context, scope state.ConversationScope, ids []int) ([]state.Message, error) {
+	if err := s.read(ctx); err != nil {
+		return nil, err
+	}
+
+	return s.ConversationStore.GetMessages(ctx, scope, ids)
+}
+
+func (s *failingHistory) GetMessageWindow(ctx context.Context, scope state.ConversationScope, messageID, before, after int) (state.Window, error) {
+	if err := s.read(ctx); err != nil {
+		return state.Window{}, err
+	}
+
+	return s.ConversationStore.GetMessageWindow(ctx, scope, messageID, before, after)
+}
+
+func (s *failingHistory) ListReplies(ctx context.Context, scope state.ConversationScope, parentID int, excludeIDs []int, limit int) ([]state.Message, bool, error) {
+	if err := s.read(ctx); err != nil {
+		return nil, false, err
+	}
+
+	return s.ConversationStore.ListReplies(ctx, scope, parentID, excludeIDs, limit)
+}
+
+func (s *failingHistory) ScanBackward(ctx context.Context, scope state.ConversationScope, f state.ScanFilter, beforeSeq int64, limit int) (state.ScanPage, error) {
+	if err := s.read(ctx); err != nil {
+		return state.ScanPage{}, err
+	}
+
+	return s.ConversationStore.ScanBackward(ctx, scope, f, beforeSeq, limit)
+}
+
+func (s *failingHistory) Search(ctx context.Context, scope state.ConversationScope, query state.HistorySearchQuery) (state.SearchResult, error) {
+	if err := s.read(ctx); err != nil {
+		return state.SearchResult{}, err
+	}
+
+	return s.ConversationStore.Search(ctx, scope, query)
+}
+
+func (s *failingHistory) Overview(ctx context.Context, scope state.ConversationScope) (state.Overview, error) {
+	if err := s.read(ctx); err != nil {
+		return state.Overview{}, err
+	}
+
+	return s.ConversationStore.Overview(ctx, scope)
+}
+
+func (s *failingHistory) ReadTail(ctx context.Context, scope state.ConversationScope, q state.TailQuery) (state.Tail, error) {
+	if err := s.read(ctx); err != nil {
+		return state.Tail{}, err
+	}
+
+	return s.ConversationStore.ReadTail(ctx, scope, q)
+}
+
+func (s *failingHistory) ReadRange(ctx context.Context, scope state.ConversationScope, afterSeq int64, limit int) (state.Range, error) {
+	if err := s.read(ctx); err != nil {
+		return state.Range{}, err
+	}
+
+	return s.ConversationStore.ReadRange(ctx, scope, afterSeq, limit)
+}
+
+func (s *failingHistory) SetEarlierSummary(ctx context.Context, scope state.ConversationScope, commit state.SummaryCommit) error {
 	if s.failSetSummary {
 		return state.ErrUnavailable
 	}
 
-	return s.ConversationStore.SetEarlierSummary(ctx, scope, text, count, revision)
+	return s.ConversationStore.SetEarlierSummary(ctx, scope, commit)
 }
 
 // useHistory points the bot and its reply-context builder at store.
@@ -90,7 +156,7 @@ func TestReplyTurnWithUnreadableHistoryStaysSilent(t *testing.T) {
 			close(gate)
 		}
 	})
-	p.useHistory(&failingHistory{ConversationStore: p.history, failSnapshot: true, gate: gate})
+	p.useHistory(&failingHistory{ConversationStore: p.history, failReads: true, gate: gate})
 
 	msg := *pipelineGroupUpdate(21, "question").Message
 	done := make(chan turnEffects, 1)
@@ -135,7 +201,7 @@ func TestReplyTurnHistoryFailureLogsNoContent(t *testing.T) {
 	p := newProactiveTestBot(t, nil)
 	logs := &safeBuffer{}
 	p.bot.logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	p.useHistory(&failingHistory{ConversationStore: p.history, failSnapshot: true})
+	p.useHistory(&failingHistory{ConversationStore: p.history, failReads: true})
 
 	const secret = "needle-in-the-question"
 	msg := *pipelineGroupUpdate(21, secret).Message
@@ -165,7 +231,7 @@ func TestProactiveTurnWithUnreadableHistoryIsSilent(t *testing.T) {
 	t.Parallel()
 
 	p := newProactiveTestBot(t, nil)
-	p.useHistory(&failingHistory{ConversationStore: p.history, failSnapshot: true})
+	p.useHistory(&failingHistory{ConversationStore: p.history, failReads: true})
 
 	msg := *pipelineGroupUpdate(21, "chatter").Message
 	effects := p.bot.runProactiveReply(context.Background(), msg, state.Message{Text: msg.Text}, adminconfig.ResolvedChatConfig{}, nil)
@@ -187,7 +253,7 @@ func TestProactiveDecisionWithUnreadableHistoryReturnsError(t *testing.T) {
 	t.Parallel()
 
 	p := newProactiveTestBot(t, nil)
-	p.useHistory(&failingHistory{ConversationStore: p.history, failSnapshot: true})
+	p.useHistory(&failingHistory{ConversationStore: p.history, failReads: true})
 
 	if _, err := (botDecisionHistory{builder: p.bot.replyCtx}).DecisionHistory(t.Context(), state.ConversationScope{ChatID: -100999}); !errors.Is(err, state.ErrUnavailable) {
 		t.Fatalf("DecisionHistory error = %v, want ErrUnavailable", err)
@@ -250,18 +316,18 @@ func TestSummarizerStopsOnReadError(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name                string
-		snapshotsBeforeFail int32
+		name            string
+		readsBeforeFail int32
 	}{
-		{name: "first read", snapshotsBeforeFail: 0},
-		{name: "read before the slice", snapshotsBeforeFail: 1},
+		{name: "first read", readsBeforeFail: 0},
+		{name: "read before the slice", readsBeforeFail: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			logs := &safeBuffer{}
 			base := newMemoryConversationStore()
-			store := &failingHistory{ConversationStore: base, failSnapshot: true, snapshotsBeforeFail: tc.snapshotsBeforeFail}
+			store := &failingHistory{ConversationStore: base, failReads: true, readsBeforeFail: tc.readsBeforeFail}
 			testBot, summarizer, message := summarizerHarness(t, base, logs)
 			testBot.history = store
 
@@ -270,7 +336,7 @@ func TestSummarizerStopsOnReadError(t *testing.T) {
 			if len(summarizer.inputs) != 0 {
 				t.Fatalf("summarizer ran %d times on unreadable history", len(summarizer.inputs))
 			}
-			if snapshot := mustSnapshot(t, base, state.ConversationScope{ChatID: 100500}); snapshot.EarlierSummary != "" || snapshot.SummaryMessageCount != 0 {
+			if snapshot := mustSnapshot(t, base, state.ConversationScope{ChatID: 100500}); snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
 				t.Fatalf("summary committed despite the read error: %+v", snapshot)
 			}
 			if !strings.Contains(logs.String(), "level=WARN") {
@@ -354,8 +420,47 @@ type staleSummaryHistory struct {
 	called atomic.Bool
 }
 
-func (s *staleSummaryHistory) SetEarlierSummary(context.Context, state.ConversationScope, string, int, int64) error {
+func (s *staleSummaryHistory) SetEarlierSummary(context.Context, state.ConversationScope, state.SummaryCommit) error {
 	s.called.Store(true)
 
 	return state.ErrStale
+}
+
+// blankSummarizer answers with whitespace only.
+type blankSummarizer struct {
+	calls int
+}
+
+func (s *blankSummarizer) Summarize(context.Context, llm.PromptScope, string, string) (string, *llm.TokenUsage, error) {
+	s.calls++
+
+	return " \n\t", &llm.TokenUsage{}, nil
+}
+
+func (s *blankSummarizer) SummarizeSilent(ctx context.Context, scope llm.PromptScope, text string, instructions string) (string, *llm.TokenUsage, error) {
+	return s.Summarize(ctx, scope, text, instructions)
+}
+
+// A blank summary is not committed: it would hide the folded messages behind
+// nothing. The pass stops and the history stays unsummarized.
+func TestSummarizerDoesNotCommitABlankSummary(t *testing.T) {
+	t.Parallel()
+
+	logs := &safeBuffer{}
+	store := newMemoryConversationStore()
+	testBot, _, message := summarizerHarness(t, store, logs)
+	summarizer := &blankSummarizer{}
+	testBot.llm = summarizer
+
+	testBot.maybeSummarizeHistory(context.Background(), message, false, historyRuntime(2, 1), llmcontext.ImageRecognition{})
+
+	if summarizer.calls != 1 {
+		t.Fatalf("summarizer calls = %d, want 1: a blank summary ends the pass", summarizer.calls)
+	}
+	if snapshot := mustSnapshot(t, store, state.ConversationScope{ChatID: 100500}); snapshot.EarlierSummary != "" || snapshot.SummarizedThrough != 0 {
+		t.Fatalf("a blank summary was committed: %q through %d", snapshot.EarlierSummary, snapshot.SummarizedThrough)
+	}
+	if !strings.Contains(logs.String(), "empty summary") {
+		t.Fatalf("a blank summary must be logged:\n%s", logs.String())
+	}
 }

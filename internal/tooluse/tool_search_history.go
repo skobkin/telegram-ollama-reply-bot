@@ -42,11 +42,7 @@ func (r *Runtime) searchHistory(ctx context.Context, callCtx CallContext, args j
 		payload.Limit = maxSearchHistoryResultLimit
 	}
 
-	snapshot, err := r.history.Snapshot(ctx, callCtx.Scope)
-	if err != nil {
-		return toolResult{}, fmt.Errorf("read history snapshot: %w", err)
-	}
-	searchMatches, err := r.history.Search(ctx, callCtx.Scope, state.HistorySearchQuery{
+	searched, err := r.history.Search(ctx, callCtx.Scope, state.HistorySearchQuery{
 		Keywords:  payload.Keywords,
 		MatchMode: matchMode,
 		Limit:     payload.Limit,
@@ -54,8 +50,8 @@ func (r *Runtime) searchHistory(ctx context.Context, callCtx CallContext, args j
 	if err != nil {
 		return toolResult{}, fmt.Errorf("search history: %w", err)
 	}
-	matches := make([]map[string]any, 0, len(searchMatches))
-	for _, match := range searchMatches {
+	matches := make([]map[string]any, 0, len(searched.Matches))
+	for _, match := range searched.Matches {
 		msg := match.Message
 		text := withAttachmentPlaceholder(msg, normalizeWhitespace(msg.Text))
 		item := map[string]any{
@@ -85,10 +81,10 @@ func (r *Runtime) searchHistory(ctx context.Context, callCtx CallContext, args j
 			"match_mode": matchMode,
 			"scope":      map[string]any{"chat_id": callCtx.Scope.ChatID, "topic_id": callCtx.Scope.TopicID},
 			"matches":    matches,
-			"searched":   len(snapshot.Messages),
+			"searched":   searched.Searched,
 		},
 	}
-	logToolResult(callCtx, result, "results_count", len(matches), "searched_count", len(snapshot.Messages))
+	logToolResult(callCtx, result, "results_count", len(matches), "searched_count", searched.Searched)
 
 	return result, nil
 }

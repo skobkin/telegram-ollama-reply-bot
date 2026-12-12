@@ -89,9 +89,11 @@ func (i *conversationSearchIndex) ensureTokenID(token string) int {
 	return tokenID
 }
 
-func (s *ConversationStore) Search(ctx context.Context, scope state.ConversationScope, query state.HistorySearchQuery) ([]state.HistorySearchMatch, error) {
+// Search runs a lexical and fuzzy search over the scope's retained messages
+// and reports how many it searched. See state.ConversationStore.
+func (s *ConversationStore) Search(ctx context.Context, scope state.ConversationScope, query state.HistorySearchQuery) (state.SearchResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return state.SearchResult{}, err
 	}
 
 	s.mu.RLock()
@@ -99,12 +101,17 @@ func (s *ConversationStore) Search(ctx context.Context, scope state.Conversation
 
 	bucket := s.streams[scopeKey(scope)]
 	if bucket == nil || len(bucket.messages) == 0 || bucket.searchIndex == nil {
-		return nil, nil
+		return state.SearchResult{}, nil
 	}
 
+	return state.SearchResult{Matches: bucket.search(query), Searched: len(bucket.messages)}, nil
+}
+
+// search returns the bucket's best matches for query. Callers hold s.mu.
+func (b *conversationBucket) search(query state.HistorySearchQuery) []state.HistorySearchMatch {
 	keywords := normalizeKeywords(query.Keywords)
 	if len(keywords) == 0 {
-		return nil, nil
+		return nil
 	}
 
 	matchMode := query.MatchMode
@@ -114,10 +121,10 @@ func (s *ConversationStore) Search(ctx context.Context, scope state.Conversation
 
 	candidates := make(map[int]*searchCandidate)
 	for _, keyword := range keywords {
-		matches := bucket.searchIndex.lookupKeyword(keyword)
+		matches := b.searchIndex.lookupKeyword(keyword)
 		if len(matches) == 0 {
 			if matchMode == state.HistorySearchMatchModeAll {
-				return nil, nil
+				return nil
 			}
 
 			continue
@@ -149,7 +156,7 @@ func (s *ConversationStore) Search(ctx context.Context, scope state.Conversation
 			continue
 		}
 
-		result := searchMatchFromCandidate(bucket.messages[candidate.position], keywords, candidate)
+		result := searchMatchFromCandidate(b.messages[candidate.position], keywords, candidate)
 		results = append(results, result)
 	}
 
@@ -168,12 +175,11 @@ func (s *ConversationStore) Search(ctx context.Context, scope state.Conversation
 		return cmp.Compare(right.Message.MessageID, left.Message.MessageID)
 	})
 
-	limit := query.Limit
-	if limit > 0 && len(results) > limit {
+	if limit := boundedLimit(query.Limit); len(results) > limit {
 		results = results[:limit]
 	}
 
-	return results, nil
+	return results
 }
 
 func searchMatchFromCandidate(msg state.Message, keywords []string, candidate *searchCandidate) state.HistorySearchMatch {
