@@ -1,10 +1,14 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
@@ -17,6 +21,15 @@ import (
 //	before.<field>   the stored value the page was rendered from
 //	beforeset.<field> "1" when a chat override existed (chat scope only)
 //	clear.<field>    checkbox: unset the global value / use the global value
+//
+// A list field is the exception to f.<field>: its checklist posts
+//
+//	fl.<field>             "1", so an all-unchecked list is still a post
+//	fl.<field>.on          the value of every checked row, in page order
+//	fl.<field>.pos.<value> the position select of every row (1..N)
+//
+// and listValue folds them into the comma-separated value. The review page
+// posts a list back as plain f.<field> (the folded value), which is read too.
 const (
 	inputPrefix     = "f."
 	origPrefix      = "orig."
@@ -24,9 +37,25 @@ const (
 	beforeSetPrefix = "beforeset."
 	clearPrefix     = "clear."
 
-	// inheritValue is the tri-state select's "no override" choice.
+	// inheritValue is the tri-state control's "no override" choice.
 	inheritValue = "inherit"
 )
+
+// A model field's picker posts f.<field> as a model name or one of two
+// reserved choices, and fo.<field> (always, even empty) as the name typed for
+// "Other...". The reserved values are never a model name: they cannot be
+// stored, and they only mean something when fo.<field> was posted too.
+const (
+	otherPrefix = "fo."
+	unsetChoice = "__unset__"
+	otherChoice = "__other__"
+)
+
+// isModelField reports whether a setting names a model, which gets a picker
+// when the backend lists models.
+func isModelField(spec adminconfig.FieldSpec) bool {
+	return spec.Kind == adminconfig.KindString && strings.HasSuffix(spec.Name, "_model")
+}
 
 // errMalformedForm marks a submission that lacks what the form renders.
 var errMalformedForm = errors.New("the form is incomplete")
@@ -79,6 +108,100 @@ func lastValue(values []string) string {
 	return values[len(values)-1]
 }
 
+// listPrefix starts the names a list field's checklist posts.
+const listPrefix = "fl."
+
+// listValue folds a posted checklist into the list's comma-separated value:
+// the checked options ordered by their position select, ties (and unreadable
+// positions, which sort last) in the order the options were posted, which is
+// the order of the rows on the page. posted is false when the form carries no
+// checklist for the field.
+func listValue(form url.Values, name string) (value string, posted bool) {
+	if _, ok := form[listPrefix+name]; !ok {
+		return "", false
+	}
+
+	type row struct {
+		option string
+		pos    int
+	}
+
+	var rows []row
+
+	seen := map[string]bool{}
+
+	for _, option := range form[listPrefix+name+".on"] {
+		if option = strings.TrimSpace(option); option == "" || seen[option] {
+			continue
+		}
+
+		seen[option] = true
+
+		pos := math.MaxInt
+		if n, err := strconv.Atoi(strings.TrimSpace(form.Get(listPrefix + name + ".pos." + option))); err == nil && n > 0 {
+			pos = n
+		}
+
+		rows = append(rows, row{option: option, pos: pos})
+	}
+
+	slices.SortStableFunc(rows, func(a, b row) int { return cmp.Compare(a.pos, b.pos) })
+
+	options := make([]string, len(rows))
+	for i, r := range rows {
+		options[i] = r.option
+	}
+
+	return strings.Join(options, ","), true
+}
+
+// postedInput is a field's posted control value and whether it was posted at
+// all: the folded checklist of a list field, else the last f.<field> value.
+func postedInput(form url.Values, f *fieldView) (string, bool) {
+	name := f.Spec.Name
+
+	if f.Spec.Kind == adminconfig.KindList {
+		if value, ok := listValue(form, name); ok {
+			return value, true
+		}
+	}
+
+	values, ok := form[inputPrefix+name]
+	if !ok {
+		return "", false
+	}
+
+	input := lastValue(values)
+	// The picker always posts fo.<field> next to f.<field>; the plain text
+	// input shown when no model list is available does not. Only a posted
+	// picker has reserved choices, so one typed into the text input stays a
+	// (refused) model name instead of silently clearing or prompting.
+	if _, picker := form[otherPrefix+name]; picker && isModelField(f.Spec) {
+		input = pickedModel(form, name, input)
+	}
+
+	return input, true
+}
+
+// pickedModel resolves what a model picker posted into the model name it
+// stands for: the unset choice is the empty value (which clears), "Other..."
+// is the name typed next to it. "Other..." with no name stays the otherChoice
+// marker, which validateChanges reports. Anything else is a model name as is.
+func pickedModel(form url.Values, name, posted string) string {
+	switch strings.TrimSpace(posted) {
+	case unsetChoice:
+		return ""
+	case otherChoice:
+		if typed := strings.TrimSpace(form.Get(otherPrefix + name)); typed != "" {
+			return typed
+		}
+
+		return otherChoice
+	default:
+		return posted
+	}
+}
+
 // postedBefore reads the stored value the form was rendered from.
 func postedBefore(r *http.Request, name string, global bool) (adminconfig.StoredValue, error) {
 	values, ok := r.PostForm[beforePrefix+name]
@@ -113,7 +236,7 @@ func parseChanges(r *http.Request, views []sectionView, global bool) ([]admincon
 
 	for _, f := range fieldsOf(views) {
 		name := f.Spec.Name
-		values, posted := r.PostForm[inputPrefix+name]
+		input, posted := postedInput(r.PostForm, f)
 		clearChecked := r.PostForm.Get(clearPrefix+name) != ""
 
 		if !posted && !clearChecked {
@@ -138,7 +261,7 @@ func parseChanges(r *http.Request, views []sectionView, global bool) ([]admincon
 			continue
 		}
 
-		raw := normalizeInput(f.Spec, lastValue(values))
+		raw := normalizeInput(f.Spec, input)
 
 		orig, hasOrig := r.PostForm[origPrefix+name]
 		if !hasOrig {
@@ -214,7 +337,7 @@ func overlaySubmitted(r *http.Request, views []sectionView) {
 
 	for _, f := range fieldsOf(views) {
 		name := f.Spec.Name
-		values, posted := r.PostForm[inputPrefix+name]
+		input, posted := postedInput(r.PostForm, f)
 		f.Clear = r.PostForm.Get(clearPrefix+name) != ""
 
 		if !posted && !f.Clear {
@@ -230,7 +353,18 @@ func overlaySubmitted(r *http.Request, views []sectionView) {
 		}
 
 		if posted {
-			f.Current = normalizeInput(f.Spec, lastValue(values))
+			f.Current = normalizeInput(f.Spec, input)
+
+			if f.Spec.Kind == adminconfig.KindBoolTriState && f.Current == "" {
+				// A tri-state clear has no control value of its own: the
+				// choice it stands for is inherit.
+				f.Current = inheritValue
+			}
+
+			if input == otherChoice && isModelField(f.Spec) {
+				// "Other..." without a name: keep the picker there.
+				f.Current, f.OtherPicked = "", true
+			}
 		}
 	}
 }
@@ -262,6 +396,14 @@ func validateChanges(views []sectionView, changes []adminconfig.SettingChange) m
 			continue
 		}
 
+		if isModelField(f.Spec) {
+			if reason := reservedModel(strings.TrimSpace(change.Value)); reason != "" {
+				failures[change.Field] = reason
+
+				continue
+			}
+		}
+
 		value, err := f.Spec.ParseAndValidate(change.Value)
 		if err != nil {
 			failures[change.Field] = strings.TrimPrefix(err.Error(), "field "+change.Field+": ")
@@ -275,6 +417,19 @@ func validateChanges(views []sectionView, changes []adminconfig.SettingChange) m
 	}
 
 	return failures
+}
+
+// reservedModel explains why a value is one of the picker's reserved choices,
+// which are never a model name, or is "" for any other value.
+func reservedModel(value string) string {
+	switch value {
+	case otherChoice:
+		return "Enter a model name."
+	case unsetChoice:
+		return "This name is reserved; enter another model name."
+	default:
+		return ""
+	}
 }
 
 // unavailableReason explains why a validated value newly uses an option this

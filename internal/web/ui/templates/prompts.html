@@ -9,7 +9,8 @@
   {{else}}
   <p>Where a chat has no text of its own it uses the global one. Open one to compare it with what the chat would otherwise use.</p>
   {{end}}
-  <table class="prompt-table">
+  <div class="scroll-x">
+  <table class="table prompt-table">
     <thead><tr><th scope="col">Prompt</th><th scope="col">Effective source</th></tr></thead>
     <tbody>
       {{range .Rows}}
@@ -20,6 +21,7 @@
       {{end}}
     </tbody>
   </table>
+  </div>
 </section>
 {{end}}
 {{end}}

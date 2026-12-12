@@ -7,7 +7,7 @@
 {{with .Scope}}{{template "stats_scope" .}}{{end}}
 {{range .Notices}}<p class="flash flash-warn" role="note">{{.}}</p>
 {{end}}
-{{if .Empty}}<section class="card"><p>{{.Empty}}</p></section>{{end}}
+{{if .Empty}}<div class="empty-state"><p>{{.Empty}}</p></div>{{end}}
 {{range .Figures}}{{template "stats_figure" .}}{{end}}
 {{with .Links}}<p class="stats-links">{{range .}}<a href="{{.Href}}">{{.Label}}</a> {{end}}</p>{{end}}
 {{end}}{{end}}

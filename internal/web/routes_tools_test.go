@@ -91,7 +91,13 @@ func TestToolViewsRenderFromARepresentativeAndAnEmptyCollector(t *testing.T) {
 				t.Errorf("GET %s uses inline style or script", v.path)
 			}
 
-			if withData && !strings.Contains(body, "Data as text") {
+			// A tool with no counted calls has nothing to paste: its figures are
+			// empty states, and none of them carries a Data as text block.
+			if withData && v.path == "/statistics/tools/never" {
+				if strings.Contains(body, "Data as text") || !strings.Contains(body, `class="empty-state"`) {
+					t.Errorf("GET %s: an unused tool shows data blocks instead of empty states", v.path)
+				}
+			} else if withData && !strings.Contains(body, "Data as text") {
 				t.Errorf("GET %s has no Data as text block", v.path)
 			}
 
@@ -180,8 +186,33 @@ var (
 	tagRe  = regexp.MustCompile(`<[^>]+>`)
 )
 
-// tableRows reads the body rows of the figure's HTML table as plain cells.
+// foldedMarker opens the <details> that holds the rows of tools never used.
+const foldedMarker = `<details class="folded">`
+
+// tableRows reads the body rows of the figure's main HTML table as plain
+// cells; the folded rows of never-used tools are read by foldedRows.
 func tableRows(t *testing.T, fig string) [][]string {
+	t.Helper()
+
+	main, _, _ := strings.Cut(fig, foldedMarker)
+
+	return bodyRows(t, main)
+}
+
+// foldedRows reads the rows of the collapsed never-used tools (nil when the
+// figure folds nothing).
+func foldedRows(t *testing.T, fig string) [][]string {
+	t.Helper()
+
+	_, folded, ok := strings.Cut(fig, foldedMarker)
+	if !ok {
+		return nil
+	}
+
+	return bodyRows(t, folded)
+}
+
+func bodyRows(t *testing.T, fig string) [][]string {
 	t.Helper()
 
 	start := strings.Index(fig, "<tbody>")
@@ -211,8 +242,12 @@ func TestToolTableTextBlockAndChartCarryTheSameNumbers(t *testing.T) {
 	fig := figureHTML(t, h.get("/statistics/tools", withCookies(session)).Body.String(), "tools")
 	rows := tableRows(t, fig)
 
-	if len(rows) != 6 { // search, fetch, idle, never, legacy, the unregistered-names row
+	if len(rows) != 5 { // search, fetch, idle, legacy, the unregistered-names row; "never" is folded
 		t.Fatalf("table rows = %d: %v", len(rows), rows)
+	}
+
+	if folded := foldedRows(t, fig); len(folded) != 1 || folded[0][0] != "never" || folded[0][1] != "never advertised" {
+		t.Errorf("folded rows = %v", folded)
 	}
 
 	pre := preBlock.FindStringSubmatch(fig)
@@ -264,15 +299,25 @@ func TestToolZeroDenominatorsAreDashesInTableAndText(t *testing.T) {
 
 	fig := figureHTML(t, h.get("/statistics/tools", withCookies(session)).Body.String(), "tools")
 
+	// The unused tool is folded away; its cells are in the text block, and
+	// Utilization, recovery and both latency percentiles there have nothing to divide.
+	pre := preBlock.FindStringSubmatch(fig)
+	if pre == nil {
+		t.Fatal("no Data as text")
+	}
+
 	var never []string
 
-	for _, r := range tableRows(t, fig) {
-		if r[0] == "never" {
-			never = r
+	for _, l := range strings.Split(html.UnescapeString(pre[1]), "\n") {
+		if f := strings.Fields(l); len(f) > 0 && f[0] == "never" {
+			never = f
 		}
 	}
 
-	// Utilization, recovery and both latency percentiles have nothing to divide.
+	if len(never) < 11 {
+		t.Fatalf("no complete line for never in the text block: %v", never)
+	}
+
 	for _, i := range []int{2, 7, 8, 9} {
 		if never[i] != "—" {
 			t.Errorf("never[%d] = %q, want —", i, never[i])
@@ -281,6 +326,26 @@ func TestToolZeroDenominatorsAreDashesInTableAndText(t *testing.T) {
 
 	if strings.Contains(fig, "0.0% (0/0)") || strings.Contains(fig, "NaN") {
 		t.Error("a rate over a zero denominator is not a dash")
+	}
+
+	// The same holds in the visible HTML table: the advertised but never
+	// called tool has no attempts to recover from or time.
+	var idle []string
+
+	for _, r := range tableRows(t, fig) {
+		if r[0] == "idle" {
+			idle = r
+		}
+	}
+
+	if len(idle) < 10 {
+		t.Fatalf("no complete idle row in the HTML table: %v", idle)
+	}
+
+	for _, i := range []int{7, 8, 9} { // Recovery, p50, p90
+		if idle[i] != "—" {
+			t.Errorf("idle[%d] = %q in the HTML table, want —", i, idle[i])
+		}
 	}
 }
 
@@ -291,7 +356,14 @@ func TestToolSortingIsServerSideAndNeedsNoScript(t *testing.T) {
 	order := func(query string) []string {
 		var names []string
 
-		for _, r := range tableRows(t, figureHTML(t, h.get("/statistics/tools"+query, withCookies(session)).Body.String(), "tools")) {
+		fig := figureHTML(t, h.get("/statistics/tools"+query, withCookies(session)).Body.String(), "tools")
+
+		for _, r := range tableRows(t, fig) {
+			names = append(names, r[0])
+		}
+
+		// The never-used tools follow, folded, in the same sort order.
+		for _, r := range foldedRows(t, fig) {
 			names = append(names, r[0])
 		}
 
@@ -308,11 +380,11 @@ func TestToolSortingIsServerSideAndNeedsNoScript(t *testing.T) {
 		t.Errorf("an unknown direction changes the order: %s vs %s", got, def)
 	}
 
-	if got := strings.Join(order("?sort=tool&dir=asc"), ","); got != "fetch,idle,legacy,never,search,(unregistered names)" {
-		t.Errorf("by name ascending = %s", got)
+	if got := strings.Join(order("?sort=tool&dir=asc"), ","); got != "fetch,idle,legacy,search,(unregistered names),never" {
+		t.Errorf("by name ascending = %s (used tools first, the folded one last)", got)
 	}
 
-	if got := order("?sort=tool&dir=desc"); got[0] != "search" || got[len(got)-1] != "(unregistered names)" {
+	if got := order("?sort=tool&dir=desc"); got[0] != "search" || got[len(got)-1] != "never" {
 		t.Errorf("by name descending = %v", got)
 	}
 
@@ -466,5 +538,39 @@ func TestToolTabIsLinkedFromTheOtherStatisticsViews(t *testing.T) {
 		if !strings.Contains(h.get(v.path, withCookies(session)).Body.String(), `<a href="/statistics/tools">Tools</a>`) {
 			t.Errorf("GET %s has no link to the tools view", v.path)
 		}
+	}
+}
+
+func TestToolsPageFoldsNeverUsedToolsBelowTheTable(t *testing.T) {
+	h, _ := newStatsHarness(t, nil, seedTools)
+	session := h.signIn()
+
+	body := h.get("/statistics/tools", withCookies(session)).Body.String()
+	fig := figureHTML(t, body, "tools")
+
+	if !strings.Contains(fig, `<table class="table stats-table table--sticky-first">`) {
+		t.Errorf("the tools table is not a sticky-first base table:\n%s", fig)
+	}
+
+	main, folded, ok := strings.Cut(fig, foldedMarker)
+	if !ok {
+		t.Fatalf("no folded <details> in the tools figure:\n%s", fig)
+	}
+
+	if strings.Contains(main, ">never<") || !strings.Contains(main, ">idle<") {
+		t.Errorf("the unused tool must leave the main table and the advertised-unused one stay:\n%s", main)
+	}
+
+	for _, want := range []string{
+		"<summary>1 tool never used in this selection</summary>", `href="/statistics/tools/never"`, "never advertised",
+	} {
+		if !strings.Contains(folded, want) {
+			t.Errorf("the folded part lacks %q:\n%s", want, folded)
+		}
+	}
+
+	// A figure that folds nothing prints no empty <details>.
+	if strings.Contains(figureHTML(t, h.get("/statistics/tools?view=models", withCookies(session)).Body.String(), "models"), foldedMarker) {
+		t.Error("the models table folds rows")
 	}
 }

@@ -96,7 +96,7 @@ func (s *Server) handleGlobalSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderGlobalSettings(w http.ResponseWriter, r *http.Request, sections []sectionView) {
-	s.attachModelSuggestions(r.Context(), sections)
+	s.attachModelChoices(r.Context(), sections)
 	s.page(w, r, "settings", settingsPageData{
 		CSRF:       csrfToken(r),
 		Intro:      "Changes are collected here and applied together after a review.",
@@ -351,6 +351,16 @@ func reviewItems(r *http.Request, sections []sectionView, changes []adminconfig.
 			Cleared: change.Clear,
 		}
 
+		if change.Clear {
+			// A clear carries no value of its own, but "Edit again" must show
+			// the control as the admin left it: the inherit choice of a
+			// tri-state, the value next to a ticked clear. Without it the
+			// control would come back empty and the change would vanish.
+			if input, posted := postedInput(r.PostForm, f); posted {
+				item.Value = input
+			}
+		}
+
 		item.Old = oldDisplay(*f, change.Before)
 		item.New = newDisplay(*f, change)
 		items = append(items, item)
@@ -409,10 +419,10 @@ func (s *Server) reviewNotes(ctx context.Context, changes []adminconfig.SettingC
 	return notes
 }
 
-// attachModelSuggestions fills the datalists of the model fields from the
-// backends. A backend that fails (or is not configured) costs the field its
-// suggestions only; free text still works.
-func (s *Server) attachModelSuggestions(ctx context.Context, sections []sectionView) {
+// attachModelChoices turns the model fields into pickers over the models the
+// backends list. A backend that fails (or no lister at all) costs the field
+// its picker only: it stays a text input that says the list is unavailable.
+func (s *Server) attachModelChoices(ctx context.Context, sections []sectionView) {
 	if s.deps.Models == nil {
 		return
 	}
@@ -420,7 +430,7 @@ func (s *Server) attachModelSuggestions(ctx context.Context, sections []sectionV
 	var targets []*fieldView
 
 	for _, f := range fieldsOf(sections) {
-		if f.Spec.Kind == adminconfig.KindString && strings.HasSuffix(f.Spec.Name, "_model") {
+		if isModelField(f.Spec) {
 			targets = append(targets, f)
 		}
 	}
@@ -442,14 +452,12 @@ func (s *Server) attachModelSuggestions(ctx context.Context, sections []sectionV
 
 			models, err := s.deps.Models.ListModels(ctx, f.Spec.Name)
 			if err != nil {
-				s.logger.Debug("web model suggestions unavailable", "field", f.Spec.Name, "error", err)
+				s.logger.Debug("web model list unavailable", "field", f.Spec.Name, "error", err)
 
 				return
 			}
 
-			for _, model := range models {
-				f.Suggestions = append(f.Suggestions, suggestion{Value: model})
-			}
+			f.Picker, f.Models = true, models
 		}()
 	}
 

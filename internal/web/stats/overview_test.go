@@ -69,3 +69,23 @@ func TestOverviewEmptySnapshotShowsDashes(t *testing.T) {
 		}
 	}
 }
+
+func TestOverviewWithNothingCountedHasOnlyEmptyFigures(t *testing.T) {
+	p := Overview(statistics.GeneralSnapshot{RunningSince: fixtureNow, PeriodStartedAt: fixtureNow}, fixtureNow)
+
+	if len(p.Figures) == 0 {
+		t.Fatal("no figures")
+	}
+
+	for _, f := range p.Figures {
+		if !f.Empty || f.Text != "" {
+			t.Errorf("figure %s: Empty = %v, text %q; want an empty figure without text", f.ID, f.Empty, f.Text)
+		}
+	}
+
+	// One counter is enough for the counters table to show.
+	g := statistics.GeneralSnapshot{RunningSince: fixtureNow, PeriodStartedAt: fixtureNow, LlmTimeouts: 1}
+	if f := figureByID(t, Overview(g, fixtureNow), "counters"); f.Empty || f.Text == "" {
+		t.Errorf("a counted table is empty: %+v", f)
+	}
+}

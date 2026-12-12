@@ -375,6 +375,75 @@ func TestChatEditAgainKeepsTheChanges(t *testing.T) {
 	}
 }
 
+// Choosing "inherit" on a tri-state is a clear. "Edit again" from its review
+// must show the inherit choice again, not an empty group (which posted nothing
+// and made the change vanish).
+func TestChatEditAgainKeepsTheInheritChoiceOfATriState(t *testing.T) {
+	t.Parallel()
+
+	env := newChatEnv(t)
+	env.setChat(groupChatID, "auto_summary_enabled", "true")
+
+	review := reviewChat(t, env, func(f url.Values) { f.Set("f.auto_summary_enabled", inheritValue) })
+	if review.Code != http.StatusOK || !strings.Contains(review.Body.String(), "global value (") {
+		t.Fatalf("review = %d, want the review of a use-global change", review.Code)
+	}
+
+	edit := env.postForm(groupSettings+"/edit", reviewForm(t, review.Body.String()))
+	if edit.Code != http.StatusOK {
+		t.Fatalf("edit again = %d", edit.Code)
+	}
+
+	auto := fieldBlock(t, edit.Body.String(), "auto_summary_enabled")
+	if !strings.Contains(auto, `value="inherit" checked`) {
+		t.Fatalf("the inherit choice is not selected again: %q", auto)
+	}
+
+	// Resubmitting the form without touching it still reviews the change.
+	again := env.postForm(groupSettings+"/review", browserForm(t, edit.Body.String()))
+	if again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "global value (") {
+		t.Fatalf("second review = %d, the change vanished", again.Code)
+	}
+
+	save := env.postForm(groupSettings+"/save", reviewForm(t, again.Body.String()))
+	if save.Code != http.StatusSeeOther {
+		t.Fatalf("save = %d", save.Code)
+	}
+
+	if got := env.groupChat().AutoSummaryEnabled; got != nil {
+		t.Errorf("the override is still %v after saving the inherit choice", *got)
+	}
+}
+
+// "Use the global value" ticked on a field keeps the field's value on "Edit
+// again": unticking it then is no change, not an emptied field.
+func TestChatEditAgainAfterAClearKeepsTheControlValue(t *testing.T) {
+	t.Parallel()
+
+	env := newChatEnv(t)
+	env.setChat(groupChatID, "language", "French")
+
+	review := reviewChat(t, env, func(f url.Values) { f.Set("clear.language", "1") })
+
+	edit := env.postForm(groupSettings+"/edit", reviewForm(t, review.Body.String()))
+	body := edit.Body.String()
+
+	if edit.Code != http.StatusOK || !strings.Contains(body, `name="f.language" value="French"`) {
+		t.Fatalf("edit again = %d, the control value was blanked", edit.Code)
+	}
+
+	if !strings.Contains(body, `name="clear.language" value="1" checked`) {
+		t.Fatalf("the use-global tick was not kept")
+	}
+
+	form := browserForm(t, body)
+	form.Del("clear.language")
+
+	if rec := env.postForm(groupSettings+"/review", form); rec.Code != http.StatusSeeOther {
+		t.Errorf("unticking the clear gave %d, want no change (a redirect), not a different change", rec.Code)
+	}
+}
+
 func TestChatSettingsMalformedFormIsRefused(t *testing.T) {
 	t.Parallel()
 

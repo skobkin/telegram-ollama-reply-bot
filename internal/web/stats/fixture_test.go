@@ -103,7 +103,8 @@ func emptySnapshot() statistics.InteractionSnapshot {
 	return c.InteractionSnapshot(statistics.GlobalScope(), statistics.InteractionFilters{})
 }
 
-// rowOf returns the table row whose first cell is label.
+// rowOf returns the table row whose first cell is label; it looks in the
+// folded rows too, which the page collapses but the table still holds.
 func rowOf(t *testing.T, tb *Table, label string) []string {
 	t.Helper()
 
@@ -111,13 +112,13 @@ func rowOf(t *testing.T, tb *Table, label string) []string {
 		t.Fatalf("no table to look up %q in", label)
 	}
 
-	for _, r := range tb.Rows {
+	for _, r := range append(append([][]string(nil), tb.Rows...), tb.Folded...) {
 		if r[0] == label {
 			return r
 		}
 	}
 
-	t.Fatalf("no row %q in %v", label, tb.Rows)
+	t.Fatalf("no row %q in %v (folded %v)", label, tb.Rows, tb.Folded)
 
 	return nil
 }

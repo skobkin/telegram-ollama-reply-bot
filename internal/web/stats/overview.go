@@ -53,7 +53,10 @@ func Overview(g statistics.GeneralSnapshot, now time.Time) Page {
 		Note: "The cost is in the backend's own unit, as reported with each usage.",
 	}
 
-	p.Figures = append(p.Figures, Figure{ID: "counters", Title: "Other counters", Table: &counters}.Seal())
+	// Nothing counted at all: the page says so instead of listing zeros.
+	untouched := g.Mentions == 0 && g.SummarizeRequests == 0 && g.ChatHistoryResets == 0 && g.LlmTimeouts == 0 && g.TotalCost == 0
+
+	p.Figures = append(p.Figures, Figure{ID: "counters", Title: "Other counters", Table: &counters, Empty: untouched}.Seal())
 
 	return p
 }

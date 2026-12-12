@@ -607,8 +607,8 @@ func TestStatsScoresMarkersAreInTheTextBlockToo(t *testing.T) {
 	}
 }
 
-func TestStatsCompareTruncatesLongLabelsWithATooltip(t *testing.T) {
-	long := strings.Repeat("m", 60)
+func TestStatsCompareWrapsAndTruncatesLongLabelsWithATooltip(t *testing.T) {
+	long := strings.Repeat("m", 100)
 	h, _ := newStatsHarness(t, nil, func(c *statistics.Collector) {
 		keys := statistics.InteractionKeys{ChatID: -1, Profile: "talk_low", DecisionModel: long}
 		epoch := c.BeginSubmission(-1)
@@ -618,9 +618,11 @@ func TestStatsCompareTruncatesLongLabelsWithATooltip(t *testing.T) {
 
 	body := h.get("/statistics/compare?by=model", withCookies(session)).Body.String()
 
-	short := strings.Repeat("m", 29) + "…"
-	if !strings.Contains(body, `text-anchor="end">`+short+`<title>`+long+`</title></text>`) {
-		t.Errorf("label not truncated with a full-label tooltip:\n%s", figureHTML(t, body, "compare"))
+	// The label wraps onto two <tspan> lines and is cut with an ellipsis
+	// only at the end of the second; the tooltip keeps all of it.
+	first, second := strings.Repeat("m", 40), strings.Repeat("m", 39)+"…"
+	if !strings.Contains(body, `">`+first+`</tspan><tspan x="`) || !strings.Contains(body, `">`+second+`</tspan><title>`+long+`</title></text>`) {
+		t.Errorf("label not wrapped and truncated with a full-label tooltip:\n%s", figureHTML(t, body, "compare"))
 	}
 
 	// The table and the text block keep the full label.
@@ -648,5 +650,143 @@ func TestStatsResetLogDoesNotNameTheActingAdmin(t *testing.T) {
 
 	if strings.Contains(out, "admin=") || strings.Contains(out, "1001") {
 		t.Errorf("reset log = %q names the acting admin", out)
+	}
+}
+
+func TestStatsTablesAreStickyFirstBaseTables(t *testing.T) {
+	h, _ := newStatsHarness(t, nil, func(c *statistics.Collector) {
+		seedStats(c)
+		seedTools(c)
+	})
+	session := h.signIn()
+
+	for _, path := range []string{"/statistics/compare", "/statistics/compare?by=chat", "/statistics/tools"} {
+		body := h.get(path, withCookies(session)).Body.String()
+
+		if !strings.Contains(body, `<div class="scroll-x"><table class="table stats-table table--sticky-first`) {
+			t.Errorf("GET %s: no sticky-first table inside .scroll-x", path)
+		}
+
+		if strings.Contains(body, "<table class=\"stats-table") {
+			t.Errorf("GET %s: a table without the base .table class", path)
+		}
+	}
+}
+
+func TestStatsFilterBarIsSlimAndSubmitsItself(t *testing.T) {
+	h, _ := newStatsHarness(t, nil, seedStats)
+	session := h.signIn()
+
+	body := h.get("/statistics/participation?profile=talk_low", withCookies(session)).Body.String()
+
+	start := strings.Index(body, `<form class="filter-bar"`)
+	if start < 0 {
+		t.Fatalf("no filter bar in the page")
+	}
+
+	form := body[start : start+strings.Index(body[start:], "</form>")]
+
+	for _, want := range []string{
+		`method="get"`, ` data-autosubmit>`,
+		`<select name="chat">`, `<select name="profile">`, `<select name="model">`,
+		`<button type="submit" class="button-primary" data-nojs-only>Apply</button>`,
+		`Clear selection`, `<p class="subtext">Showing: `, `Observation period since`,
+	} {
+		if !strings.Contains(form, want) {
+			t.Errorf("the filter bar lacks %q:\n%s", want, form)
+		}
+	}
+
+	// The bar is not a card, and its note sits under the controls.
+	if strings.Contains(form, `class="card`) || strings.Contains(body, "scopebar") {
+		t.Error("the filter bar is still a card")
+	}
+
+	if strings.Index(form, `<p class="subtext">`) < strings.Index(form, "Apply") {
+		t.Error("the observation-period line is not under the controls")
+	}
+
+	// The head reads: tabs, the question, its intro, sub-tabs, filter bar.
+	var last int
+
+	for _, marker := range []string{`class="stats-tabs"`, "<h1>", `class="filter-bar"`} {
+		i := strings.Index(body, marker)
+		if i < last {
+			t.Errorf("%s is out of order in the page head", marker)
+		}
+
+		last = i
+	}
+}
+
+func TestStatsEmptyFiguresRenderOnlyTheEmptyState(t *testing.T) {
+	h, _ := newStatsHarness(t, nil, nil)
+	session := h.signIn()
+
+	body := h.get("/statistics", withCookies(session)).Body.String()
+
+	for _, id := range []string{"requests", "usage", "counters"} {
+		fig := figureHTML(t, body, id)
+
+		if !strings.Contains(fig, `<div class="empty-state"><p>Nothing counted yet in this selection.</p></div>`) {
+			t.Errorf("figure %s has no empty state:\n%s", id, fig)
+		}
+
+		for _, bad := range []string{"<svg", "<table", "<details", "Data as text", "<pre"} {
+			if strings.Contains(fig, bad) {
+				t.Errorf("empty figure %s still renders %q:\n%s", id, bad, fig)
+			}
+		}
+
+		if !strings.Contains(fig, "<h2>") {
+			t.Errorf("empty figure %s lost its question", id)
+		}
+	}
+
+	// A figure with counts keeps its chart, table and text.
+	data, _ := newStatsHarness(t, nil, seedStats)
+
+	counted := figureHTML(t, data.get("/statistics", withCookies(data.signIn())).Body.String(), "requests")
+	if strings.Contains(counted, "empty-state") || !strings.Contains(counted, "<svg") || !strings.Contains(counted, "Data as text") {
+		t.Errorf("a figure with counts:\n%s", counted)
+	}
+}
+
+func TestStatsChartEquivalentTablesAreFoldedAndOthersStayVisible(t *testing.T) {
+	h, _ := newStatsHarness(t, nil, seedStats)
+	session := h.signIn()
+
+	const fold = `<details class="datatext"><summary>Table</summary>`
+
+	// A rate figure's table repeats its bars: collapsed, next to Data as text.
+	funnel := figureHTML(t, h.get("/statistics/participation", withCookies(session)).Body.String(), "funnel")
+
+	i := strings.Index(funnel, fold)
+	if i < 0 || strings.Index(funnel, "<table") < i || strings.Index(funnel, "<svg") > i {
+		t.Errorf("the funnel table is not folded under its chart:\n%s", funnel)
+	}
+
+	if !strings.Contains(funnel, "<summary>Data as text") || strings.Index(funnel, "<summary>Data as text") < i {
+		t.Error("Data as text does not follow the folded table")
+	}
+
+	// Tables that carry more than their chart stay visible.
+	tools, _ := newStatsHarness(t, nil, seedTools)
+	toolSession := tools.signIn()
+
+	for _, c := range []struct {
+		h        *harness
+		cookies  reqOpt
+		path, id string
+	}{
+		{h, withCookies(session), "/statistics/compare", "compare"},
+		{h, withCookies(session), "/statistics/latency", "decision"},
+		{tools, withCookies(toolSession), "/statistics/tools", "tools"},
+		{tools, withCookies(toolSession), "/statistics/tools?view=models", "models"},
+	} {
+		fig := figureHTML(t, c.h.get(c.path, c.cookies).Body.String(), c.id)
+		if strings.Contains(fig, fold) || !strings.Contains(fig, "<table") {
+			t.Errorf("figure %s on %s folds its table or lost it:\n%s", c.id, c.path, fig)
+		}
 	}
 }

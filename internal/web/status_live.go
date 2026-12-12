@@ -16,8 +16,15 @@ const statusTimeFormat = "2006-01-02 15:04:05 UTC"
 // same figures as the history and alerts blocks of /stats. It is computed per
 // request and holds counters, states and error kinds only.
 type statusLive struct {
-	// History is nil when the provider gave no history block.
-	History []statusRow
+	// HasHistory is false when the provider gave no history block.
+	HasHistory bool
+	// HistoryBackend and HistoryState (available, unavailable, incompatible)
+	// are the structured state behind the summary tile; HistoryPaused is set
+	// while the update gate is closed.
+	HistoryBackend string
+	HistoryState   string
+	HistoryPaused  bool
+	History        []statusRow
 	// HasAlerts is false when the provider gave no alerts block.
 	HasAlerts  bool
 	Alerts     []statusRow
@@ -42,6 +49,10 @@ func (s *Server) buildStatusLive(ctx context.Context) *statusLive {
 	live := s.deps.LiveStatus(ctx)
 	view := &statusLive{}
 	if live.History != nil {
+		view.HasHistory = true
+		view.HistoryBackend = live.History.Backend
+		view.HistoryState = live.History.Availability.State
+		view.HistoryPaused = live.History.Gate != nil && !live.History.Gate.ClosedSince.IsZero()
 		view.History = statusHistoryRows(*live.History)
 	}
 	if live.Alerts != nil {

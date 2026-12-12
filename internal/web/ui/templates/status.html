@@ -1,117 +1,122 @@
+{{define "status-tile-body"}}<span class="tile-label">{{.Label}}</span>
+  {{with .Value}}<span class="tile-value">{{.}}</span>{{end}}
+  {{with .PillText}}<span class="pill pill--{{$.PillState}}">{{.}}</span>{{end}}
+  {{with .Sub}}<span class="tile-sub muted">{{.}}</span>{{end}}{{end}}
+
+{{define "status-fact"}}<dt>{{.Label}}</dt><dd>{{if .Href}}<a class="edit-link" href="{{.Href}}">{{.Value}}<span class="edit-mark" aria-hidden="true"> ✎</span><span class="visually-hidden"> (change {{.Label}})</span></a>{{else}}{{.Value}}{{end}}</dd>{{end}}
+
 {{define "content"}}
 <h1>Status</h1>
 
-<section class="card status" aria-labelledby="status-build">
-  <h2 id="status-build">Build</h2>
-  <dl class="facts">
-    <dt>Application</dt><dd>{{.Data.AppName}}</dd>
-    <dt>Version</dt><dd>{{.Data.Version}}</dd>
-    {{with .Data.Uptime}}<dt>Uptime</dt><dd>{{.}}</dd>{{end}}
-  </dl>
-</section>
-
-{{with .Data.Live}}
-{{with .History}}
-<section class="card status" aria-labelledby="status-history">
-  <h2 id="status-history">History storage</h2>
-  <dl class="facts">
-    {{range .}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
-  </dl>
-</section>
-{{end}}
-{{if .HasAlerts}}
-<section class="card status" aria-labelledby="status-alerts">
-  <h2 id="status-alerts">Admin alerts</h2>
-  {{if .OpenAlerts}}
-  <table>
-    <thead><tr><th scope="col">Open alert</th><th scope="col">Since</th><th scope="col">Administrators notified</th><th scope="col">State</th></tr></thead>
-    <tbody>
-      {{range .OpenAlerts}}
-      <tr><th scope="row"><code>{{.Key}}</code></th><td>{{.Since}}</td><td>{{.Notified}}</td><td>{{.State}}</td></tr>
-      {{end}}
-    </tbody>
-  </table>
-  {{else}}
-  <p>No open alerts.</p>
+<ul class="tiles" aria-label="Summary">
+  {{range .Data.Tiles}}
+  <li>{{if .Href}}<a class="tile tile--link" href="{{.Href}}"{{with .Title}} title="{{.}}"{{end}}>{{template "status-tile-body" .}}</a>{{else}}<div class="tile"{{with .Title}} title="{{.}}"{{end}}>{{template "status-tile-body" .}}</div>{{end}}</li>
   {{end}}
-  <dl class="facts">
-    {{range .Alerts}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
-  </dl>
-</section>
-{{end}}
-{{end}}
+</ul>
 
 {{if .Data.SettingsUnreadable}}
 <p class="flash flash-error" role="alert">Settings could not be read. The sections that depend on them are left out; try again in a moment.</p>
 {{end}}
 
-{{if .Data.HasSettings}}
-<section class="card status" aria-labelledby="status-warnings">
-  {{if .Data.Warnings}}
-  <h2 id="status-warnings">Global settings warnings</h2>
+{{if .Data.WarningCount}}
+<section class="status-banner" id="status-warnings" aria-labelledby="status-warnings-title">
+  <h2 id="status-warnings-title">Warnings</h2>
   <ul class="status-warnings">
     {{range .Data.Warnings}}<li>{{.}}</li>{{end}}
-  </ul>
-  {{else}}
-  <h2 id="status-warnings">Warnings</h2>
-  <p>No global settings warnings.</p>
-  {{end}}
-</section>
-
-<section class="card status" aria-labelledby="status-models">
-  <h2 id="status-models">Models</h2>
-  <dl class="facts">
-    {{range .Data.Models}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
-  </dl>
-</section>
-
-<section class="card status" aria-labelledby="status-images">
-  <h2 id="status-images">Images</h2>
-  <dl class="facts">
-    <dt>Recognizer</dt><dd>{{.Data.Images.Recognizer}}</dd>
-  </dl>
-  {{with .Data.Images.Shortfall}}<p class="status-warnings-line">{{.}} <a href="/global/settings#f-processing_timeout">Raise the processing timeout</a>.</p>{{end}}
-</section>
-
-<section class="card status" aria-labelledby="status-search">
-  <h2 id="status-search">Web search</h2>
-  {{if .Data.Search.NoProvider}}
-  <p>No search provider is configured in this deployment, so web search is unavailable.</p>
-  {{else}}
-  <dl class="facts">
-    <dt>Web search</dt><dd>{{.Data.Search.Enabled}}</dd>
-  </dl>
-  <table>
-    <thead><tr><th scope="col">Search providers</th><th scope="col">Selected</th><th scope="col">Availability</th></tr></thead>
-    <tbody>
-      {{range .Data.Search.Providers}}
-      <tr>
-        <th scope="row">{{.Label}}</th>
-        <td>{{if .Position}}#{{.Position}}{{else}}no{{end}}</td>
-        <td>{{if .Unavailable}}Unavailable: {{.Unavailable}}{{else}}Available{{end}}</td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  {{end}}
-</section>
-
-<section class="card status" aria-labelledby="status-access">
-  <h2 id="status-access">Access</h2>
-  <dl class="facts">
-    <dt>Access policy</dt><dd>{{.Data.AccessPolicy}}</dd>
-    <dt>Allowlist</dt><dd>{{.Data.AllowlistCount}}</dd>
-  </dl>
-</section>
-{{end}}
-
-{{if .Data.UnreadEnv}}
-<section class="card status" aria-labelledby="status-env">
-  <h2 id="status-env">Unread environment variables</h2>
-  <p>These variables are set but the bot does not read them any more.</p>
-  <ul>
-    {{range .Data.UnreadEnv}}<li><code>{{.}}</code></li>{{end}}
+    {{with .Data.Images.Shortfall}}<li>{{.}} <a href="/global/settings#f-processing_timeout">Raise the processing timeout</a>.</li>{{end}}
   </ul>
 </section>
 {{end}}
+
+<div class="card-grid">
+  {{if .Data.HasSettings}}
+  <section class="card status" id="status-models" aria-labelledby="status-models-title">
+    <h2 id="status-models-title">Models</h2>
+    <dl class="facts">
+      {{range .Data.Models}}{{template "status-fact" .}}{{end}}
+    </dl>
+  </section>
+
+  <section class="card status" id="status-images" aria-labelledby="status-images-title">
+    <h2 id="status-images-title">Images</h2>
+    <dl class="facts">
+      <dt>Recognizer</dt><dd>{{.Data.Images.Recognizer}}</dd>
+      {{range .Data.ImageModels}}{{template "status-fact" .}}{{end}}
+    </dl>
+  </section>
+  {{end}}
+
+  {{with .Data.Live}}
+  {{if .HasAlerts}}
+  <section class="card status{{if .OpenAlerts}} card--wide{{end}}" id="status-alerts" aria-labelledby="status-alerts-title">
+    <h2 id="status-alerts-title">Admin alerts</h2>
+    {{if .OpenAlerts}}
+    <div class="scroll-x">
+      <table class="table">
+        <thead><tr><th scope="col">Open alert</th><th scope="col">Since</th><th scope="col">Administrators notified</th><th scope="col">State</th></tr></thead>
+        <tbody>
+          {{range .OpenAlerts}}
+          <tr><th scope="row"><code>{{.Key}}</code></th><td>{{.Since}}</td><td>{{.Notified}}</td><td>{{.State}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p>No open alerts.</p>
+    {{end}}
+    <dl class="facts{{if .OpenAlerts}} facts--cols{{end}}">
+      {{range .Alerts}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+    </dl>
+  </section>
+  {{end}}
+  {{end}}
+
+  {{if .Data.HasSettings}}
+  <section class="card status card--wide" id="status-search" aria-labelledby="status-search-title">
+    <h2 id="status-search-title">Web search</h2>
+    {{if .Data.Search.NoProvider}}
+    <p>No search provider is configured in this deployment, so web search is unavailable.</p>
+    {{else}}
+    <dl class="facts">
+      <dt>Web search</dt><dd><a class="edit-link" href="/global/settings#f-web_search_enabled">{{.Data.Search.Enabled}}<span class="edit-mark" aria-hidden="true"> ✎</span><span class="visually-hidden"> (change Web search)</span></a></dd>
+    </dl>
+    <div class="scroll-x">
+      <table class="table">
+        <thead><tr><th scope="col">Search providers</th><th scope="col">Order</th><th scope="col">Availability</th></tr></thead>
+        <tbody>
+          {{range .Data.Search.Providers}}
+          <tr>
+            <th scope="row">{{.Label}}</th>
+            <td class="num">{{if .Position}}{{.Position}}{{else}}—<span class="visually-hidden">not selected</span>{{end}}</td>
+            <td>{{if .Unavailable}}<span class="pill {{if .Position}}pill--warn{{else}}pill--off{{end}}">Unavailable</span> <span class="muted">— {{.Unavailable}}</span>{{else}}<span class="pill pill--ok">Available</span>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{with .Data.Live}}
+  {{with .History}}
+  <section class="card status card--wide" id="status-history" aria-labelledby="status-history-title">
+    <h2 id="status-history-title">History storage</h2>
+    <dl class="facts facts--cols">
+      {{range .}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+    </dl>
+  </section>
+  {{end}}
+  {{end}}
+
+  {{if .Data.UnreadEnv}}
+  <section class="card status card--wide" id="status-env" aria-labelledby="status-env-title">
+    <h2 id="status-env-title">Unread environment variables</h2>
+    <p>These variables are set but the bot does not read them any more.</p>
+    <ul>
+      {{range .Data.UnreadEnv}}<li><code>{{.}}</code></li>{{end}}
+    </ul>
+  </section>
+  {{end}}
+</div>
 {{end}}

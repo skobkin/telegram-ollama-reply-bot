@@ -16,17 +16,67 @@ type Figure struct {
 	// small multiples.
 	Hists []Hist
 	Grid  bool
-	// Table is the figure's visible table, if it has one.
+	// Table is the figure's table, if it has one.
 	Table *Table
+	// TableInDetails says the table only repeats the numbers the chart
+	// shows, so the page folds it into a collapsed "Table" next to Data as
+	// text instead of printing it under the chart. A figure whose table
+	// carries more than its chart (more columns, rows the chart leaves out)
+	// keeps it visible.
+	TableInDetails bool
+	// Empty marks a figure with nothing counted: the page prints one empty
+	// state line instead of its charts, table and Data as text. Seal sets it
+	// for a figure whose charts are all empty and whose table adds nothing
+	// to them; a constructor may also set it for a table-only figure.
+	Empty bool
 	// Caveats are notes printed next to the numbers they affect.
 	Caveats []string
 	// Text is the Data-as-text block: Table and every histogram table.
 	Text string
 }
 
-// Seal fills Text from the figure's table and histograms. Every constructor
-// seals its figure; a page that assembles a Figure by hand must too.
+// chartsEmpty reports whether the figure draws charts and none of them has
+// data. A table that is not chart-equivalent (more columns than the chart)
+// is information the charts do not hold, so such a figure is not empty; the
+// percentile table of a histogram figure only restates the histogram.
+func (f Figure) chartsEmpty() bool {
+	if f.Bars == nil && f.Stacked == nil && len(f.Hists) == 0 {
+		return false
+	}
+
+	if f.Table != nil && !f.TableInDetails && len(f.Hists) == 0 {
+		return false
+	}
+
+	if f.Bars != nil && !f.Bars.Empty {
+		return false
+	}
+
+	if f.Stacked != nil {
+		return false // a stacked figure's table (turns, rows) always adds to the chart
+	}
+
+	for _, h := range f.Hists {
+		if !h.Empty {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Seal fills Text from the figure's table and histograms, and sets Empty. A
+// figure with nothing counted has no Data as text: there is nothing to
+// paste. Every constructor seals its figure; a page that assembles a Figure
+// by hand must too.
 func (f Figure) Seal() Figure {
+	f.Empty = f.Empty || f.chartsEmpty()
+	if f.Empty {
+		f.Text = ""
+
+		return f
+	}
+
 	var tables []Table
 
 	if f.Table != nil {
@@ -66,12 +116,17 @@ type RateRow struct {
 
 // RateFigure builds the common figure of the statistics pages: a bar chart
 // and a table over the same rows, each rate printed as "42.0% (21/50)" and
-// "—" for a zero denominator. Task pages (tools) reuse it for any list of
+// "—" for a zero denominator. The figure is empty only when every available
+// row has a zero count and a zero denominator: "0.0% (0/4)" is a result.
+// Task pages (tools) reuse it for any list of
 // counts with denominators.
 func RateFigure(id, title, note string, rows []RateRow) Figure {
 	table := Table{Head: []string{"Item", "Count", "Of", "Rate"}}
 
 	var bars []BarInput
+
+	// The table repeats the chart unless a row is left out of the chart.
+	inDetails := true
 
 	for _, r := range rows {
 		count, rate, of := num(r.Count), dash, r.Of
@@ -90,6 +145,8 @@ func RateFigure(id, title, note string, rows []RateRow) Figure {
 		table.Rows = append(table.Rows, []string{r.Label, count, of, rate})
 
 		if r.Unavailable {
+			inDetails = false
+
 			continue
 		}
 
@@ -98,12 +155,17 @@ func RateFigure(id, title, note string, rows []RateRow) Figure {
 			detail = ""
 		}
 
-		bars = append(bars, BarInput{Label: r.Label, Count: r.Count, Detail: detail, Class: r.Class})
+		var den uint64
+		if r.Of != "" {
+			den = r.Den
+		}
+
+		bars = append(bars, BarInput{Label: r.Label, Count: r.Count, Den: den, Detail: detail, Class: r.Class})
 	}
 
 	b := NewBars(bars)
 
-	return Figure{ID: id, Title: title, Note: note, Bars: &b, Table: &table}.Seal()
+	return Figure{ID: id, Title: title, Note: note, Bars: &b, Table: &table, TableInDetails: inDetails}.Seal()
 }
 
 // Tab is one entry of the statistics sub-navigation.

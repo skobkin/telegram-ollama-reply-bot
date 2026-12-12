@@ -1,6 +1,8 @@
 package stats
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,6 +51,22 @@ func TestNewBarsAllZeroIsEmpty(t *testing.T) {
 		if r.W != 0 {
 			t.Errorf("zero row has width %v", r.W)
 		}
+	}
+}
+
+// A rate over a nonzero denominator is a result even when its count is zero.
+func TestNewBarsZeroCountWithADenominatorIsNotEmpty(t *testing.T) {
+	b := NewBars([]BarInput{{Label: "Failed", Count: 0, Den: 4, Detail: "0.0% (0/4)"}})
+	if b.Empty {
+		t.Error("a 0/4 row was flagged empty")
+	}
+
+	if len(b.Rows) != 1 || b.Rows[0].W != 0 || b.Rows[0].Detail != "0.0% (0/4)" {
+		t.Errorf("row = %+v", b.Rows)
+	}
+
+	if !NewBars([]BarInput{{Label: "A"}, {Label: "B", Den: 0}}).Empty {
+		t.Error("rows without count and denominator must stay empty")
 	}
 }
 
@@ -231,26 +249,167 @@ func TestNewLatencyHistClosedHistogramDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestShortLabel(t *testing.T) {
-	if got := shortLabel("Chat -1001234"); got != "Chat -1001234" {
-		t.Errorf("short label changed: %q", got)
+func lineTexts(lines []LabelLine) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, l.Text)
 	}
 
-	long := strings.Repeat("é", 80)
-	got := shortLabel(long)
+	return out
+}
 
-	if r := []rune(got); len(r) != maxLabelRunes || r[len(r)-1] != '…' {
-		t.Errorf("shortLabel = %q (%d runes)", got, len(r))
+func TestLabelColumnFitsTheLongestLabelUpToACap(t *testing.T) {
+	const model = "gemma-4-12b-it-qat-rp · proactive"
+
+	// A 33-character label fits the column on one line, untruncated.
+	b := NewBars([]BarInput{{Label: model, Count: 3}, {Label: "short", Count: 1}})
+	if got := lineTexts(b.Rows[0].Lines); len(got) != 1 || got[0] != model {
+		t.Fatalf("lines = %q, want the whole label on one line", got)
 	}
 
-	b := NewBars([]BarInput{{Label: long, Count: 1}})
-	if b.Rows[0].Label != long || b.Rows[0].Short != got {
-		t.Errorf("bar row keeps the full label for the tooltip: %+v", b.Rows[0])
+	if b.Rows[0].Label != model {
+		t.Errorf("the full label is the tooltip: %q", b.Rows[0].Label)
 	}
 
-	s := NewStackedBars([]StackedInput{{Label: long, Segments: []SegmentInput{{Label: "A", Count: 1}}}})
-	if s.Rows[0].Label != long || s.Rows[0].Short != got {
-		t.Errorf("stacked row keeps the full label for the tooltip: %+v", s.Rows[0])
+	if b.Rows[0].BarX <= 220 || b.Rows[0].BarX > labelColMax {
+		t.Errorf("label column = %v, want it widened past the old 220 and within the cap %d", b.Rows[0].BarX, labelColMax)
+	}
+
+	if b.Rows[1].BarX != b.Rows[0].BarX || b.Rows[0].LabelX != b.Rows[0].BarX-labelMargin {
+		t.Errorf("rows share one label column: %+v %+v", b.Rows[0], b.Rows[1])
+	}
+
+	// Short labels get the minimum column.
+	if narrow := NewBars([]BarInput{{Label: "a", Count: 1}}); narrow.Rows[0].BarX != labelColMin {
+		t.Errorf("minimum column = %v", narrow.Rows[0].BarX)
+	}
+}
+
+func TestLongLabelsWrapOntoTwoLinesThenTruncate(t *testing.T) {
+	wrapping := "gemma-4-12b-it-qat-rp-with-a-very-long-name · proactive decision turns"
+	b := NewBars([]BarInput{{Label: wrapping, Count: 1}, {Label: "x", Count: 1}})
+
+	lines := lineTexts(b.Rows[0].Lines)
+	if len(lines) != 2 || strings.Contains(strings.Join(lines, ""), "…") {
+		t.Fatalf("lines = %q, want two lines without truncation", lines)
+	}
+
+	if lines[0]+" "+lines[1] != wrapping && lines[0]+lines[1] != wrapping {
+		t.Errorf("wrapped lines lose text: %q", lines)
+	}
+
+	if b.Rows[0].BarX != labelColMax || b.Rows[0].Lines[1].Y <= b.Rows[0].Lines[0].Y {
+		t.Errorf("a wrapped label uses the capped column and two baselines: %+v", b.Rows[0])
+	}
+
+	if b.Rows[1].Y <= b.Rows[0].Y+barsRowHeight {
+		t.Errorf("a two-line row is taller: rows at %v and %v", b.Rows[0].Y, b.Rows[1].Y)
+	}
+
+	if want := 2*barsRowHeight + wrapRowExtra + barsPad; b.Height != want {
+		t.Errorf("height = %d, want %d", b.Height, want)
+	}
+
+	huge := strings.Repeat("é", 200)
+	h := NewBars([]BarInput{{Label: huge, Count: 1}})
+
+	hl := h.Rows[0].Lines
+	if len(hl) != 2 || !strings.HasSuffix(hl[1].Text, "…") || h.Rows[0].Label != huge {
+		t.Errorf("an over-long label is cut on its second line and keeps the full tooltip: %q", lineTexts(hl))
+	}
+
+	if n := len([]rune(hl[0].Text)); n > (labelColMax-2*labelMargin)/labelCharWidth {
+		t.Errorf("first line has %d runes, over the column", n)
+	}
+
+	s := NewStackedBars([]StackedInput{{Label: wrapping, Segments: []SegmentInput{{Label: "A", Count: 1}}}})
+	if len(s.Rows[0].Lines) != 2 || s.Rows[0].Label != wrapping || s.Rows[0].BarX != labelColMax {
+		t.Errorf("stacked rows wrap too: %+v", s.Rows[0])
+	}
+}
+
+func TestWrapLabelBreaksAtSeparators(t *testing.T) {
+	if got := wrapLabel("alpha beta gamma", 12); got[0] != "alpha beta" || got[1] != "gamma" {
+		t.Errorf("space break: %q", got)
+	}
+
+	if got := wrapLabel("alpha-beta-gamma-delta", 12); got[0] != "alpha-beta-" || got[1] != "gamma-delta" {
+		t.Errorf("hyphen break: %q", got)
+	}
+
+	if got := wrapLabel("abcdefghijklmnopqrst", 12); got[0] != "abcdefghijkl" || got[1] != "mnopqrst" {
+		t.Errorf("hard break: %q", got)
+	}
+}
+
+func TestHistogramYTicks(t *testing.T) {
+	cases := []struct {
+		max   uint64
+		ticks []string
+		top   uint64
+	}{
+		{1, []string{"0", "1"}, 1},
+		{3, []string{"0", "1", "2", "3"}, 3},
+		{7, []string{"0", "5", "10"}, 10},
+		{13, []string{"0", "5", "10", "15"}, 15},
+		{100, []string{"0", "50", "100"}, 100},
+		{120, []string{"0", "50", "100", "150"}, 150},
+		{8421, []string{"0", "5000", "10000"}, 10000},
+	}
+
+	for _, c := range cases {
+		h := NewLatencyHist("t", statistics.HistogramSnapshot{Edges: []float64{10}, Counts: []uint64{c.max, 0}})
+
+		var got []string
+		for _, tk := range h.Ticks {
+			got = append(got, tk.Label)
+		}
+
+		if !slices.Equal(got, c.ticks) || h.AxisMax != c.top {
+			t.Errorf("max %d: ticks %q top %d, want %q top %d", c.max, got, h.AxisMax, c.ticks, c.top)
+		}
+
+		first, last := h.Ticks[0], h.Ticks[len(h.Ticks)-1]
+		if first.Y != h.BaseY || first.Grid || last.Y != h.PlotY || !last.Grid {
+			t.Errorf("max %d: zero tick %+v / top tick %+v, plot %v..%v", c.max, first, last, h.PlotY, h.BaseY)
+		}
+
+		// The tallest bar reaches the top tick: bars use the axis maximum.
+		if bin := h.Bins[0]; bin.Y != h.PlotY && c.max == c.top {
+			t.Errorf("max %d: tallest bar top %v, want %v", c.max, bin.Y, h.PlotY)
+		}
+	}
+
+	empty := NewLatencyHist("t", statistics.HistogramSnapshot{Edges: []float64{10}, Counts: []uint64{0, 0}})
+	if len(empty.Ticks) != 0 || empty.AxisMax != 0 {
+		t.Errorf("an empty histogram has no ticks: %+v", empty.Ticks)
+	}
+}
+
+// Counts near the uint64 limit must neither wrap nor loop: the axis either
+// reaches a round top without overflow or is left out.
+func TestYTicksSurviveHugeCounts(t *testing.T) {
+	t.Parallel()
+
+	if step := niceStep(math.MaxUint64, histTickIntervals); step == 0 {
+		t.Fatal("niceStep(MaxUint64) = 0")
+	}
+
+	ticks, top := yTicks(1e19, 100, 50)
+	if top != 1e19 || len(ticks) != 3 || ticks[2].Label != "10000000000000000000" {
+		t.Errorf("1e19: ticks %+v, top %d; want 0, 5e18, 1e19", ticks, top)
+	}
+
+	for _, max := range []uint64{math.MaxUint64, math.MaxUint64 - 1, 15_000_000_000_000_000_000} {
+		ticks, top := yTicks(max, 100, 50)
+		if len(ticks) != 0 || top != max {
+			t.Errorf("max %d: %d ticks, top %d; want no ticks and the count as the scale", max, len(ticks), top)
+		}
+	}
+
+	h := NewLatencyHist("t", statistics.HistogramSnapshot{Edges: []float64{10}, Counts: []uint64{math.MaxUint64, 1}})
+	if len(h.Ticks) != 0 || h.Bins[0].H != histPlotH {
+		t.Errorf("huge histogram: ticks %d, tallest bar %v, want none and %v", len(h.Ticks), h.Bins[0].H, histPlotH)
 	}
 }
 
@@ -294,7 +453,10 @@ func TestMarkerRowsSkipDroppedMarkers(t *testing.T) {
 }
 
 func TestFigureTextCarriesTheMarkers(t *testing.T) {
-	h := NewScoreHist("Base score", scoreHist(make([]uint64, 20)...), []MarkerInput{
+	counts := make([]uint64, 20)
+	counts[3] = 5
+
+	h := NewScoreHist("Base score", scoreHist(counts...), []MarkerInput{
 		{Label: "React from 0.35", Value: 0.35, Class: "m1"},
 		{Label: "Reply from 0.45", Value: 0.45, Class: "m2"},
 	})
@@ -307,8 +469,69 @@ func TestFigureTextCarriesTheMarkers(t *testing.T) {
 	}
 
 	// A histogram without markers adds no marker section.
-	plain := Figure{ID: "p", Hists: []Hist{NewScoreHist("Relevance", scoreHist(make([]uint64, 20)...), nil)}}.Seal()
+	plain := Figure{ID: "p", Hists: []Hist{NewScoreHist("Relevance", scoreHist(counts...), nil)}}.Seal()
 	if strings.Contains(plain.Text, "markers") {
 		t.Errorf("unexpected marker section:\n%s", plain.Text)
+	}
+}
+
+func TestSealMarksFiguresWithoutDataEmptyAndDropsTheirText(t *testing.T) {
+	empty := NewScoreHist("Base score", scoreHist(make([]uint64, 20)...), []MarkerInput{{Label: "React from 0.35", Value: 0.35, Class: "m1"}})
+
+	if f := (Figure{ID: "h", Hists: []Hist{empty}}).Seal(); !f.Empty || f.Text != "" {
+		t.Errorf("an empty histogram figure = %+v", f)
+	}
+
+	zero := RateFigure("r", "Rates", "", []RateRow{{Label: "A", Count: 0, Of: "all", Den: 0}, {Label: "B", Count: 0, Of: "all", Den: 0}})
+	if !zero.Empty || zero.Text != "" || !zero.TableInDetails {
+		t.Errorf("a rate figure of zeros = %+v", zero)
+	}
+
+	counted := RateFigure("r", "Rates", "", []RateRow{{Label: "A", Count: 2, Of: "all", Den: 4}, {Label: "B", Count: 0, Of: "all", Den: 4}})
+	if counted.Empty || counted.Text == "" || !counted.TableInDetails {
+		t.Errorf("a rate figure with counts = %+v", counted)
+	}
+
+	// A single 0/4 row is a result: the figure is not empty and shows 0.0% (0/4).
+	failures := RateFigure("r", "Failures", "", []RateRow{{Label: "Failed", Count: 0, Of: "executed", Den: 4}})
+	if failures.Empty || failures.Bars.Empty || failures.Text == "" || !strings.Contains(failures.Text, "0.0% (0/4)") || failures.Bars.Rows[0].Detail != "0.0% (0/4)" {
+		t.Errorf("a 0/4 rate figure = %+v", failures)
+	}
+
+	// A row the chart leaves out makes the table carry more than the chart:
+	// it stays visible, and a figure whose only data is that row is not empty.
+	unavailable := RateFigure("r", "Rates", "", []RateRow{{Label: "A", Count: 0, Of: "all", Den: 4}, {Label: "B", Unavailable: true}})
+	if unavailable.Empty || unavailable.TableInDetails || unavailable.Text == "" {
+		t.Errorf("a rate figure with an unavailable row = %+v", unavailable)
+	}
+
+	// A stacked figure's table (turns, tools) carries more than the chart,
+	// so an all-empty chart does not make the figure empty.
+	table := Table{Head: []string{"Row", "Turns"}, Rows: [][]string{{"x", "4"}}}
+	st := Figure{ID: "s", Table: &table, Stacked: &StackedBars{Rows: []StackedRow{{Empty: true}}}}.Seal()
+
+	if st.Empty || st.TableInDetails || st.Text == "" {
+		t.Errorf("a stacked figure = %+v", st)
+	}
+
+	// A table-only figure is never empty by itself.
+	if f := (Figure{ID: "t", Table: &table}).Seal(); f.Empty {
+		t.Errorf("a table-only figure is empty: %+v", f)
+	}
+
+	// A constructor may declare a table-only figure empty.
+	if f := (Figure{ID: "t", Table: &table, Empty: true}).Seal(); !f.Empty || f.Text != "" {
+		t.Errorf("a declared-empty figure = %+v", f)
+	}
+}
+
+func TestTableFirstAndLastHead(t *testing.T) {
+	tb := Table{Head: []string{"Tool", "Turns", "Flags"}}
+	if tb.FirstHead() != "Tool" || tb.LastHead() != "Flags" {
+		t.Errorf("heads = %q %q", tb.FirstHead(), tb.LastHead())
+	}
+
+	if (Table{}).FirstHead() != "" || (Table{}).LastHead() != "" {
+		t.Error("an empty table has no heads")
 	}
 }

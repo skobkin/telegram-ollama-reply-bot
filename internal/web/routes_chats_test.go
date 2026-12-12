@@ -21,10 +21,13 @@ const (
 )
 
 // newChatEnv is a settings env with three known chats.
-func newChatEnv(t *testing.T) *settingsEnv {
+func newChatEnv(t *testing.T) *settingsEnv { return newChatEnvWith(t, nil) }
+
+// newChatEnvWith is newChatEnv with the server's dependencies adjusted.
+func newChatEnvWith(t *testing.T, mutate func(*Deps)) *settingsEnv {
 	t.Helper()
 
-	env := newSettingsEnv(t, nil)
+	env := newSettingsEnv(t, mutate)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	for i, entry := range []adminconfig.ChatCatalogEntry{

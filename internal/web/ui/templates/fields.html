@@ -10,21 +10,25 @@
 {{else}}
 <div class="field{{if .Error}} has-error{{end}}" id="{{.Anchor}}" data-field="{{.Spec.Name}}" data-control="{{.Control}}" data-orig="{{.Orig}}"{{if .ClearNoop}} data-clear-noop="1"{{end}}>
   <div class="field-head">
-    <label class="field-label" for="in-{{.Spec.Name}}">{{.Spec.Label}}</label>
+    {{if .Labelable}}<label class="field-label" for="in-{{.Spec.Name}}">{{.Spec.Label}}</label>{{else}}<span class="field-label" id="lbl-{{.Spec.Name}}">{{.Spec.Label}}</span>{{end}}
     {{if not .Global}}{{if .Overridden}}<span class="tag tag-override">Overridden</span>{{else}}<span class="tag">Inherited</span>{{end}}{{end}}
   </div>
   {{if eq .Control "bool"}}{{template "field-bool" .}}
+  {{else if eq .Control "tristate"}}{{template "field-tristate" .}}
   {{else if eq .Control "select"}}{{template "field-select" .}}
+  {{else if eq .Control "model"}}{{template "field-model" .}}
   {{else if eq .Control "list"}}{{template "field-list" .}}
   {{else if eq .Control "text"}}{{template "field-text" .}}
+  {{else if eq .Control "number"}}{{template "field-number" .}}
   {{else}}{{template "field-string" .}}{{end}}
-  {{if .Error}}<p class="field-error" id="err-{{.Spec.Name}}" role="alert">{{.Error}}</p>{{end}}
-  {{with .Spec.Help}}<p class="field-help">{{.}}</p>{{end}}
-  {{with .Hint}}<p class="field-hint">{{.}}</p>{{end}}
-  {{if and (not .Global) (not .Overridden)}}{{if .Inherited}}<p class="field-hint">Global value: {{.Inherited}}</p>{{end}}{{end}}
-  {{if .Clearable}}
+  {{/* The clear slot: right under the control, in both scopes. A model picker
+       has the choice itself. */}}
+  {{if and .Clearable (not .Picker)}}
   <label class="field-clear"><input type="checkbox" name="clear.{{.Spec.Name}}" value="1"{{if .Clear}} checked{{end}}> {{if .Global}}Clear (unset){{else}}Use the global value{{end}}</label>
   {{end}}
+  {{if .Error}}<p class="field-error" id="err-{{.Spec.Name}}" role="alert">{{.Error}}</p>{{end}}
+  {{with .Spec.Help}}<p class="field-help">{{.}}</p>{{end}}
+  {{with .Meta}}<p class="field-meta">{{range $i, $part := .}}{{if $i}} <span aria-hidden="true">·</span> {{end}}<span>{{$part}}</span>{{end}}</p>{{end}}
   <input type="hidden" name="orig.{{.Spec.Name}}" value="{{.Orig}}">
   <input type="hidden" name="before.{{.Spec.Name}}" value="{{.Before.Value}}">
   {{if not .Global}}<input type="hidden" name="beforeset.{{.Spec.Name}}" value="{{if .Before.Set}}1{{else}}0{{end}}">{{end}}
@@ -32,20 +36,62 @@
 {{end}}
 {{end}}
 
-{{define "field-datalist"}}{{if .Suggestions}}<datalist id="dl-{{.Spec.Name}}">{{range .Suggestions}}<option value="{{.Value}}"{{if .Label}} label="{{.Label}}"{{end}}></option>{{end}}</datalist>{{end}}{{end}}
-
 {{define "field-string"}}
-<input type="text" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off" spellcheck="false"{{if .Suggestions}} list="dl-{{.Spec.Name}}"{{end}}{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
-{{template "field-datalist" .}}
+<input type="text"{{with .Width}} class="input--{{.}}"{{end}} id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off" spellcheck="false"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+{{if .ModelFallback}}<p class="field-note">Model list unavailable</p>{{end}}
+{{template "field-presets" .}}
+{{end}}
+
+{{/* A duration or size is typed text ("1m", "2 MiB"); the preset chips below
+     it fill the input. Without the script the chips stay hidden and a plain
+     list of the presets is shown instead. */}}
+{{define "field-presets"}}
+{{$label := .Spec.Label}}
+{{with .Presets}}
+<div class="chips js-only" role="group" aria-label="Presets for {{$label}}">{{range .}}<button type="button" class="chip" data-preset="{{.Value}}" aria-pressed="{{if .Pressed}}true{{else}}false{{end}}">{{.Label}}</button>{{end}}</div>
+<p class="field-presets-text" data-nojs-only>Presets: {{range $i, $p := .}}{{if $i}} · {{end}}{{$p.Value}}{{if ne $p.Value $p.Label}} ({{$p.Label}}){{end}}{{end}}</p>
+{{end}}
+{{end}}
+
+{{/* A whole-number setting: a number input bounded by the catalogue range,
+     with its unit as a suffix. */}}
+{{define "field-number"}}
+<div class="control-row">
+  <input type="number" class="input--{{.Width}}" inputmode="numeric" step="1" min="{{.Spec.Min}}" max="{{.Spec.Max}}" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+  {{with .Spec.Unit}}<span class="unit">{{.}}</span>{{end}}
+</div>
+{{template "field-presets" .}}
 {{end}}
 
 {{define "field-text"}}
-<textarea id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="5"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Current}}</textarea>
+<textarea{{with .Width}} class="input--{{.}}"{{end}} id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="5"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Current}}</textarea>
 {{end}}
 
 {{define "field-bool"}}
 <input type="hidden" name="f.{{.Spec.Name}}" value="false">
-<label class="switch"><input type="checkbox" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="true"{{if .Checked}} checked{{end}}> <span>On</span></label>
+<label class="switch"><input type="checkbox" class="switch-input" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="true"{{if .Checked}} checked{{end}}><span class="switch-state" aria-hidden="true"><span class="switch-on">On</span><span class="switch-off">Off</span></span></label>
+{{end}}
+
+{{/* A model setting with a model list: a picker over the listed models, the
+     unset choice first and "Other..." last. The name typed for "Other..." goes
+     in its own input, always present: the script hides it until "Other..." is
+     chosen, without the script it is shown with its explanation. */}}
+{{define "field-model"}}
+<select id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" data-model-picker{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+  {{range .ModelOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+<div class="model-other" data-model-other>
+  <label for="other-{{.Spec.Name}}">Other model name <span class="muted">(used when Other… is selected)</span></label>
+  <input type="text" id="other-{{.Spec.Name}}" name="fo.{{.Spec.Name}}" value="" autocomplete="off" spellcheck="false"{{if and .Error .OtherPicked}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+</div>
+{{end}}
+
+{{/* The chat tri-state: three radios styled as a segmented control. They post
+     the values the select used to: inherit, true, false. */}}
+{{define "field-tristate"}}
+<div class="segmented" id="in-{{.Spec.Name}}" role="radiogroup" aria-labelledby="lbl-{{.Spec.Name}}"{{if .Error}} aria-describedby="err-{{.Spec.Name}}"{{end}}>
+  {{range .Options}}<label class="segmented-option"><input type="radio" name="f.{{$.Spec.Name}}" value="{{.Value}}"{{if .Selected}} checked{{end}}{{if $.Error}} aria-invalid="true"{{end}}><span>{{.Label}}</span></label>{{end}}
+</div>
 {{end}}
 
 {{define "field-select"}}
@@ -54,18 +100,56 @@
 </select>
 {{end}}
 
+{{/* A list setting is an ordered checklist: the checked rows, ordered by their
+     position select, are the value (see listValue). The position selects are
+     the way to reorder without JavaScript; the script hides them and offers
+     move buttons instead. */}}
 {{define "field-list"}}
-<textarea id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="4" data-list{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Lines}}</textarea>
-<p class="field-hint">One entry per line; the order matters. Available:
-  {{range $i, $c := .Choices}}{{if $i}}, {{end}}<code>{{$c.Value}}</code>{{if $c.Reason}} (unavailable: {{$c.Reason}}){{end}}{{end}}.</p>
+{{$name := .Spec.Name}}{{$positions := .Positions}}
+<input type="hidden" name="fl.{{$name}}" value="1">
+<div class="checklist-group" id="in-{{$name}}" role="group" aria-labelledby="lbl-{{$name}}"{{if .Error}} aria-describedby="err-{{$name}}"{{end}}>
+<ol class="checklist" data-list>
+  {{range $i, $c := .Choices}}
+  <li class="checklist-row{{if $c.Reason}} is-unavailable{{end}}">
+    <label class="checklist-item"><input type="checkbox" name="fl.{{$name}}.on" value="{{$c.Value}}"{{if $c.Selected}} checked{{end}}{{if $c.Disabled}} disabled{{end}}{{if $.Error}} aria-invalid="true"{{end}}> <span class="checklist-name">{{$c.Label}}</span></label>
+    {{if $c.Reason}}<span class="checklist-reason">Unavailable: {{$c.Reason}}</span>{{end}}
+    <span class="checklist-pos" data-nojs-only><label for="pos-{{$name}}-{{$i}}">Position<span class="visually-hidden"> of {{$c.Label}}</span></label> <select id="pos-{{$name}}-{{$i}}" name="fl.{{$name}}.pos.{{$c.Value}}">{{range $p := $positions}}<option value="{{$p}}"{{if eq $p $c.Pos}} selected{{end}}>{{$p}}</option>{{end}}</select></span>
+  </li>
+  {{end}}
+</ol>
+</div>
+<p class="field-hint">Checked entries are used in this order.</p>
+{{end}}
+
+{{/* The section list of a settings form: a hub is a group label, its children
+     follow indented. The leading emoji of a title is decoration. */}}
+{{define "settings-toc-list"}}
+<ul class="toc-list">
+  {{range .}}
+  {{if .Hub}}<li class="toc-group">{{with .Icon}}<span class="toc-icon" aria-hidden="true">{{.}}</span> {{end}}{{.Label}}</li>
+  {{else}}<li class="toc-item{{if .Child}} toc-item--child{{end}}"><a href="#{{.Anchor}}">{{with .Icon}}<span class="toc-icon" aria-hidden="true">{{.}}</span> {{end}}{{.Label}}</a></li>
+  {{end}}
+  {{end}}
+</ul>
 {{end}}
 
 {{define "settings-form"}}
 {{with .Intro}}<p class="muted">{{.}}</p>{{end}}
 {{if .ErrorCount}}<p class="flash flash-error" role="alert">{{.ErrorCount}} setting(s) could not be accepted. Fix them below; nothing was saved.</p>{{end}}
-<nav class="anchors" aria-label="Sections">
-  <ul>{{range .Sections}}<li{{if .Child}} class="child"{{end}}><a href="#{{.Anchor}}">{{.Section.Title}}</a></li>{{end}}</ul>
+<div class="page--toc">
+<nav class="toc" aria-label="On this page" data-toc>
+  {{/* The same list twice, so the layout needs no script: a collapsed
+       disclosure of chips on narrow screens, a plain list in the side column
+       on wide ones (the stylesheet shows one of the two). */}}
+  <details class="toc-narrow">
+    <summary>Sections</summary>
+    {{template "settings-toc-list" .Sections}}
+  </details>
+  <div class="toc-wide">
+    {{template "settings-toc-list" .Sections}}
+  </div>
 </nav>
+<div class="page-body">
 <form method="post" action="{{.ReviewURL}}" class="settings-form" data-settings-form>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{range .Sections}}
@@ -79,11 +163,13 @@
   </section>
   {{end}}
   {{end}}
-  <div class="savebar" data-savebar>
+  <div class="savebar">
     <span class="savebar-count" data-count aria-live="polite">Edit a setting, then review the changes.</span>
     <button type="submit" class="button-primary">Review changes</button>
   </div>
 </form>
+</div>
+</div>
 {{end}}
 
 {{define "review-form"}}
@@ -91,7 +177,8 @@
 {{range .Notes}}<p class="flash flash-warn" role="note">{{.}}</p>{{end}}
 <form method="post" action="{{.SaveURL}}" class="review-form">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <table class="review">
+  <div class="scroll-x">
+  <table class="table review">
     <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
     <tbody>
     {{range .Items}}
@@ -109,6 +196,7 @@
     {{end}}
     </tbody>
   </table>
+  </div>
   <div class="savebar static">
     <button type="submit" class="button-primary">Save {{len .Items}} change(s)</button>
     <button type="submit" class="button-secondary" formaction="{{.EditURL}}">Edit again</button>

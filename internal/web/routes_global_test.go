@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -412,7 +413,9 @@ func TestListFieldKeepsTheSubmittedOrder(t *testing.T) {
 	env := newSettingsEnv(t, nil)
 
 	form := browserForm(t, env.settingsPage().Body.String())
-	form.Set("f.content_extractors", "domdistiller\r\nreadability\r\ntrafilatura")
+	form.Set("fl.content_extractors.pos.domdistiller", "1")
+	form.Set("fl.content_extractors.pos.readability", "2")
+	form.Set("fl.content_extractors.pos.trafilatura", "3")
 
 	review := env.postForm("/global/settings/review", form)
 	if review.Code != http.StatusOK {
@@ -426,6 +429,98 @@ func TestListFieldKeepsTheSubmittedOrder(t *testing.T) {
 
 	if got := adminconfig.GlobalFieldValue(env.global(), "content_extractors"); got != "domdistiller,readability,trafilatura" {
 		t.Errorf("content_extractors = %q", got)
+	}
+}
+
+// Review -> "Edit again" -> review -> save keeps a reordered and shortened
+// list: the review posts the folded value, the form renders the rows from it.
+func TestListFieldRoundTripsThroughReviewAndEditAgain(t *testing.T) {
+	t.Parallel()
+
+	env := newSettingsEnv(t, nil)
+
+	form := browserForm(t, env.settingsPage().Body.String())
+	form.Set("fl.content_extractors.pos.trafilatura", "1")
+	form.Set("fl.content_extractors.pos.domdistiller", "2")
+	form.Set("fl.content_extractors.pos.readability", "3")
+	form["fl.content_extractors.on"] = []string{"readability", "trafilatura", "domdistiller"}
+
+	review := env.postForm("/global/settings/review", form)
+	if review.Code != http.StatusOK {
+		t.Fatalf("review = %d, body %s", review.Code, review.Body.String())
+	}
+
+	edit := env.postForm("/global/settings/edit", reviewForm(t, review.Body.String()))
+	if edit.Code != http.StatusOK {
+		t.Fatalf("edit again = %d", edit.Code)
+	}
+
+	again := browserForm(t, edit.Body.String())
+	if got := again["fl.content_extractors.on"]; !reflect.DeepEqual(got, []string{"trafilatura", "domdistiller", "readability"}) {
+		t.Fatalf("rows after edit again = %v, want the submitted order", got)
+	}
+
+	review = env.postForm("/global/settings/review", again)
+	if review.Code != http.StatusOK {
+		t.Fatalf("second review = %d, body %s", review.Code, review.Body.String())
+	}
+
+	if save := env.postForm("/global/settings/save", reviewForm(t, review.Body.String())); save.Code != http.StatusSeeOther {
+		t.Fatalf("save = %d", save.Code)
+	}
+
+	if got := adminconfig.GlobalFieldValue(env.global(), "content_extractors"); got != "trafilatura,domdistiller,readability" {
+		t.Errorf("content_extractors = %q", got)
+	}
+}
+
+// A rejected save shows the selection and order that were posted, not the
+// stored ones.
+func TestListFieldRerendersTheSubmittedSelectionAfterAnError(t *testing.T) {
+	t.Parallel()
+
+	env := newSettingsEnv(t, nil)
+
+	form := browserForm(t, env.settingsPage().Body.String())
+	form.Set("fl.content_extractors.pos.domdistiller", "1")
+	form.Set("fl.content_extractors.pos.readability", "2")
+	form.Set("fl.content_extractors.pos.trafilatura", "3")
+	form["fl.content_extractors.on"] = []string{"readability", "domdistiller"}
+	form.Set("f.log_level", "bogus")
+
+	for _, path := range []string{"/review", "/save"} {
+		rec := env.postForm("/global/settings"+path, form)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", path, rec.Code)
+		}
+
+		got := browserForm(t, rec.Body.String())["fl.content_extractors.on"]
+		if !reflect.DeepEqual(got, []string{"domdistiller", "readability"}) {
+			t.Errorf("%s: checked rows = %v, want domdistiller, readability", path, got)
+		}
+	}
+}
+
+// Emptying a list that needs entries is refused with a message, nothing saved.
+func TestListFieldRefusesAnEmptiedRequiredList(t *testing.T) {
+	t.Parallel()
+
+	env := newSettingsEnv(t, nil)
+
+	form := browserForm(t, env.settingsPage().Body.String())
+	delete(form, "fl.content_extractors.on")
+
+	rec := env.postForm("/global/settings/review", form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("review = %d", rec.Code)
+	}
+
+	if text, found := elementByID(t, rec.Body.String(), "err-content_extractors"); !found || text == "" {
+		t.Errorf("no error under the extractors")
+	}
+
+	if got := browserForm(t, rec.Body.String())["fl.content_extractors.on"]; len(got) != 0 {
+		t.Errorf("rows still checked: %v", got)
 	}
 }
 
@@ -613,18 +708,37 @@ func TestModelFieldsOfferTheBackendsModels(t *testing.T) {
 	}
 
 	body := rec.Body.String()
+	chat := fieldBlock(t, body, "chat_model")
 
 	for _, want := range []string{
-		`<datalist id="dl-chat_model"><option value="llama-3"></option><option value="qwen-2"></option></datalist>`,
-		`name="f.chat_model" value="" autocomplete="off" spellcheck="false" list="dl-chat_model"`,
-		`id="dl-systemone_model"`,
+		`<select id="in-chat_model" name="f.chat_model" data-model-picker>`,
+		`<option value="__unset__" selected>(not set)</option><option value="llama-3">llama-3</option><option value="qwen-2">qwen-2</option><option value="__other__">Other…</option>`,
+		`name="fo.chat_model"`,
+		"(used when Other… is selected)",
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("page lacks %q", want)
+		if !strings.Contains(chat, want) {
+			t.Errorf("the picker lacks %q:\n%s", want, chat)
 		}
 	}
 
-	if strings.Contains(body, `id="dl-summarize_model"`) || !strings.Contains(body, `name="f.summarize_model"`) {
+	// The picker is the unset choice: no separate clear checkbox, no datalist.
+	if strings.Contains(chat, `name="clear.chat_model"`) || strings.Contains(body, "<datalist") {
+		t.Errorf("a picker keeps the clear checkbox or a datalist")
+	}
+
+	if !strings.Contains(body, `id="in-systemone_model" name="f.systemone_model" data-model-picker`) {
+		t.Errorf("systemone_model has no picker")
+	}
+
+	// A failed listing leaves the text input, the clear checkbox and a note.
+	summarize := fieldBlock(t, body, "summarize_model")
+	for _, want := range []string{`<input type="text" id="in-summarize_model" name="f.summarize_model"`, `name="clear.summarize_model"`, "Model list unavailable"} {
+		if !strings.Contains(summarize, want) {
+			t.Errorf("the fallback lacks %q", want)
+		}
+	}
+
+	if strings.Contains(summarize, "data-model-picker") || strings.Contains(summarize, `name="fo.summarize_model"`) {
 		t.Errorf("a failed listing must leave the plain input")
 	}
 
@@ -653,8 +767,15 @@ func TestSettingsPageIsPlainWithoutAModelLister(t *testing.T) {
 
 	env := newSettingsEnv(t, nil)
 
-	if strings.Contains(env.settingsPage().Body.String(), "<datalist id=\"dl-chat_model\"") {
-		t.Errorf("suggestions without a lister")
+	chat := fieldBlock(t, env.settingsPage().Body.String(), "chat_model")
+	for _, want := range []string{`<input type="text" id="in-chat_model"`, `name="clear.chat_model"`, "Model list unavailable"} {
+		if !strings.Contains(chat, want) {
+			t.Errorf("without a lister the field lacks %q", want)
+		}
+	}
+
+	if strings.Contains(chat, "data-model-picker") {
+		t.Errorf("a picker without a lister")
 	}
 }
 

@@ -434,8 +434,9 @@ func TestPageRendersLayoutWithNavigationAndCSRF(t *testing.T) {
 
 	for _, want := range []string{
 		`href="/status" aria-current="page"`,
-		`href="/global/settings"`, `href="/global/prompts"`,
-		`href="/chats"`, `href="/chats/overrides"`,
+		// A section links to its first child; the secondary row is only
+		// rendered for the active section (see nav_test.go).
+		`href="/global/settings"`, `href="/chats"`,
 		`href="/access"`, `href="/statistics"`,
 		`action="/auth/logout"`, `name="csrf" value="`,
 		`<title>Status · Bot admin</title>`,

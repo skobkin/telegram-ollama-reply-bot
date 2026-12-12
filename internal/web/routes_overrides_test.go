@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -61,6 +62,45 @@ func TestOverridesShowOnlyDeviations(t *testing.T) {
 
 	if n := countOf(body, `prompts/summarize"`); n != 1 {
 		t.Errorf("summarize cells = %d, want 1", n)
+	}
+}
+
+// The overview is a card like the other pages, scrolls sideways inside it and
+// keeps the chat name in view; its table is the shared base table.
+func TestOverridesTableIsACardWithStickyRowLabels(t *testing.T) {
+	t.Parallel()
+
+	env := newChatEnv(t)
+	env.setChat(groupChatID, "language", "French")
+
+	body := env.getPage("/chats/overrides").Body.String()
+
+	card := regexp.MustCompile(`(?s)<section class="card">\s*<div class="scroll-x">\s*<table class="table table--sticky-first overrides">.*?</table>\s*</div>\s*</section>`)
+	if !card.MatchString(body) {
+		t.Errorf("the overrides table is not a sticky-first table in a scrolling card:\n%s", body)
+	}
+
+	if !strings.Contains(body, `<th scope="row"><a href="/chats/`) || !strings.Contains(body, `<th scope="col">Chat</th>`) {
+		t.Error("the table lost its row and column header scopes")
+	}
+}
+
+// The list pages use the base table inside a scroll wrapper too.
+func TestChatAndAccessTablesScrollInsteadOfOverflowing(t *testing.T) {
+	t.Parallel()
+
+	env := newChatEnv(t)
+
+	if err := env.service.SetAllowlist(context.Background(), groupChatID, true, testAdminID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"/chats", "/access"} {
+		body := env.getPage(path).Body.String()
+
+		if !regexp.MustCompile(`(?s)<div class="scroll-x">\s*<table class="table chat-table">`).MatchString(body) {
+			t.Errorf("%s: the table is not wrapped in .scroll-x", path)
+		}
 	}
 }
 

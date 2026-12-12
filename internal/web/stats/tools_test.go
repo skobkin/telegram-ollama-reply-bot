@@ -19,6 +19,16 @@ func toolRowNames(tb *Table) []string {
 	return out
 }
 
+// toolFoldedNames are the labels of the rows folded below the table.
+func toolFoldedNames(tb *Table) []string {
+	var out []string
+	for _, r := range tb.Folded {
+		out = append(out, r[0])
+	}
+
+	return out
+}
+
 func toolsTable(t *testing.T, p Page) *Table {
 	t.Helper()
 
@@ -140,8 +150,8 @@ func TestToolsSortingIsServerSideWithAWhitelist(t *testing.T) {
 	}
 
 	names := strings.Split(order(ToolQuery{Sort: "tool", Dir: "asc"}), ",")
-	// Named tools alphabetically, the tag rows last.
-	if strings.Join(names, ",") != "fetch,idle,legacy,never,search,(unregistered names)" {
+	// Named tools alphabetically, the tag rows last; "never" is folded below the table.
+	if strings.Join(names, ",") != "fetch,idle,legacy,search,(unregistered names)" {
 		t.Errorf("by name asc = %v", names)
 	}
 
@@ -158,14 +168,15 @@ func TestToolsSortingIsServerSideWithAWhitelist(t *testing.T) {
 		}
 	}
 
-	// Both tools with a rate come first, the two without one last.
+	// Both tools with a rate come first; the tag row has none and sorts last
+	// ("never" has none either, but it is folded away from this table).
 	got := strings.Split(order(ToolQuery{Sort: "utilization", Dir: "desc"}), ",")
 	if first := got[0] + "," + got[1]; first != "search,fetch" && first != "fetch,search" {
 		t.Errorf("utilization desc = %v", got)
 	}
 
-	if rest := got[len(got)-2:]; strings.Join(rest, ",") != "never,(unregistered names)" && strings.Join(rest, ",") != "(unregistered names),never" {
-		t.Errorf("rows without a rate = %v", rest)
+	if last := got[len(got)-1]; last != "(unregistered names)" {
+		t.Errorf("row without a rate = %q, want it last: %v", last, got)
 	}
 
 	// Ties keep the default order, so the table never shuffles between
@@ -183,6 +194,114 @@ func TestToolsSortingIsServerSideWithAWhitelist(t *testing.T) {
 
 	if got := order(ToolQuery{Sort: "failed", Dir: "asc"}); got != strings.Join(wantTies, ",") {
 		t.Errorf("failed asc = %s, want ties in input order: %s", got, strings.Join(wantTies, ","))
+	}
+}
+
+// A tool that was neither advertised nor called is folded below the table;
+// one that was advertised but never called stays in it (that is the finding).
+func TestToolsFoldsNeverUsedToolsButKeepsAdvertisedUnused(t *testing.T) {
+	p := Tools(toolSnap(t), nil, ToolQuery{})
+	tb := toolsTable(t, p)
+
+	if got := strings.Join(toolRowNames(tb), ","); got != "search,fetch,(unregistered names),idle,legacy" {
+		t.Errorf("used rows = %s", got)
+	}
+
+	if got := strings.Join(toolFoldedNames(tb), ","); got != "never" {
+		t.Errorf("folded rows = %s", got)
+	}
+
+	if tb.FoldedTitle != "1 tool never used in this selection" {
+		t.Errorf("summary = %q", tb.FoldedTitle)
+	}
+
+	items := tb.FoldedItems()
+	if len(items) != 1 || items[0].Label != "never" || items[0].Note != "never advertised" || items[0].Href != "/statistics/tools/never" {
+		t.Errorf("folded items = %+v", items)
+	}
+
+	// Under a chat selection the wording of the flag and the link follow it.
+	scoped := Tools(toolCollector(t).ToolSnapshot(statistics.ChatScope(-200)), nil, ToolQuery{Chat: -200, ChatSet: true})
+
+	stb := toolsTable(t, scoped)
+	if got := strings.Join(toolFoldedNames(stb), ","); got != "never,fetch,idle" && got != "fetch,idle,never" && got != "idle,fetch,never" {
+		t.Errorf("scoped folded rows = %s", got)
+	}
+
+	if stb.FoldedTitle != "3 tools never used in this selection" {
+		t.Errorf("scoped summary = %q", stb.FoldedTitle)
+	}
+
+	for _, it := range stb.FoldedItems() {
+		if it.Note != "never advertised in this selection" || !strings.HasSuffix(it.Href, "?chat=-200") {
+			t.Errorf("scoped folded item = %+v", it)
+		}
+	}
+}
+
+func TestToolsFoldedRowsAreSortedWithinTheirOwnPart(t *testing.T) {
+	// Every tool of this catalog is unused except one: the folded part has
+	// several rows to order.
+	c := statistics.NewCollector(statistics.Config{Now: func() time.Time { return fixtureNow }})
+	c.SetToolCatalog([]string{"zeta", "alpha", "mid", "used"})
+	c.RecordToolTurn(statistics.ToolTurnObservation{
+		Epoch: c.ToolEpoch(), ChatID: -100, Mode: statistics.ToolModeExplicit, GenerationModel: "m",
+		Advertised: []string{"used"}, Calls: []statistics.ToolCallObservation{toolOK("used", time.Millisecond)},
+	})
+
+	snap := c.ToolSnapshot(statistics.GlobalScope())
+
+	for dir, want := range map[string]string{"asc": "alpha,mid,zeta", "desc": "zeta,mid,alpha"} {
+		tb := toolsTable(t, Tools(snap, nil, ToolQuery{Sort: "tool", Dir: dir}))
+
+		if got := strings.Join(toolRowNames(tb), ","); got != "used" {
+			t.Errorf("%s: used rows = %s", dir, got)
+		}
+
+		if got := strings.Join(toolFoldedNames(tb), ","); got != want {
+			t.Errorf("%s: folded rows = %s, want %s", dir, got, want)
+		}
+	}
+
+	// The default order (no sort) keeps the snapshot's own order inside the part.
+	def := toolsTable(t, Tools(snap, nil, ToolQuery{}))
+	if len(def.Folded) != 3 || def.FoldedTitle != "3 tools never used in this selection" {
+		t.Errorf("default folded = %v / %q", def.Folded, def.FoldedTitle)
+	}
+}
+
+func TestToolsDataAsTextListsEveryToolIncludingTheFoldedOnes(t *testing.T) {
+	fig := figureByID(t, Tools(toolSnap(t), nil, ToolQuery{}), "tools")
+
+	lines := map[string]bool{}
+	for _, l := range strings.Split(fig.Text, "\n") {
+		lines[strings.Join(strings.Fields(l), " ")] = true
+	}
+
+	all := append(append([][]string(nil), fig.Table.Rows...), fig.Table.Folded...)
+	if len(all) != 6 || len(fig.Table.Folded) != 1 {
+		t.Fatalf("rows %d, folded %d", len(all), len(fig.Table.Folded))
+	}
+
+	for _, r := range all {
+		if line := strings.Join(strings.Fields(strings.Join(r, " ")), " "); !lines[line] {
+			t.Errorf("row %v is not a line of the text block:\n%s", r, fig.Text)
+		}
+	}
+
+	if !strings.Contains(fig.Text, "never") {
+		t.Errorf("the folded tool is missing from the text block:\n%s", fig.Text)
+	}
+}
+
+func TestTableDenseFromLongTables(t *testing.T) {
+	short := Table{Rows: make([][]string, denseRows)}
+	if short.Dense() {
+		t.Error("a table of denseRows rows is not dense")
+	}
+
+	if !(Table{Rows: make([][]string, denseRows-3), Folded: make([][]string, 4)}).Dense() {
+		t.Error("folded rows count towards the length")
 	}
 }
 

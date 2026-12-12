@@ -13,6 +13,8 @@ import (
 type statusRow struct {
 	Label string
 	Value string
+	// Href, when set, links the value to where it is changed.
+	Href string
 }
 
 // statusProvider is one web search provider: whether the admin selected it,
@@ -32,8 +34,30 @@ type statusSearch struct {
 	// NoProvider is set when the deployment has no search provider at all
 	// (no API key in the environment), so the settings are hidden.
 	NoProvider bool
-	Enabled    string
-	Providers  []statusProvider
+	// Enabled is the worded state ("On"/"Off"); IsEnabled the same as a flag.
+	Enabled   string
+	IsEnabled bool
+	Providers []statusProvider
+}
+
+// selected counts the providers the admin put in the order; usable counts the
+// ones the deployment can use; working counts the ones that are both.
+func (s statusSearch) selected() (selected, usable, working int) {
+	for _, p := range s.Providers {
+		if p.Position > 0 {
+			selected++
+		}
+
+		if p.Unavailable == "" {
+			usable++
+
+			if p.Position > 0 {
+				working++
+			}
+		}
+	}
+
+	return selected, usable, working
 }
 
 // statusImages is the image recognition and generation state.
@@ -61,26 +85,47 @@ type statusView struct {
 	HasSettings bool
 	// SettingsUnreadable is set when reading the settings failed.
 	SettingsUnreadable bool
-	Models             []statusRow
-	Images             statusImages
-	Search             statusSearch
+	// Models are the text model settings; ImageModels the image recognition
+	// and generation model settings (shown in the Images card).
+	Models      []statusRow
+	ImageModels []statusRow
+	Images      statusImages
+	Search      statusSearch
 	// Warnings are the shared global-settings warning sentences.
 	Warnings []string
 
 	AccessPolicy   string
 	AllowlistCount string
+	AllowlistSize  int
 
 	// UnreadEnv lists names only.
 	UnreadEnv []string
+
+	// Tiles is the summary strip, in order; a tile is present only when its
+	// data exists.
+	Tiles []statusTile
 
 	// Live is the history and alerts block; nil when no provider is wired.
 	Live *statusLive
 }
 
-// statusModelFields are the model settings the page shows, in order.
-var statusModelFields = []string{
-	"chat_model", "summarize_model", "image_recognition_model", "image_generation_model", "systemone_model",
+// WarningCount is the number of entries of the warning banner: the global
+// settings warnings plus the image generation deadline shortfall.
+func (v statusView) WarningCount() int {
+	n := len(v.Warnings)
+	if v.Images.Shortfall != "" {
+		n++
+	}
+
+	return n
 }
+
+// The model settings the page shows, in order: the text models in the Models
+// card, the image models in the Images card. Each is in exactly one card.
+var (
+	statusTextModelFields  = []string{"chat_model", "summarize_model", "systemone_model"}
+	statusImageModelFields = []string{"image_recognition_model", "image_generation_model"}
+)
 
 // buildStatusView reads the current state for the status page.
 func (s *Server) buildStatusView(ctx context.Context) statusView {
@@ -96,6 +141,8 @@ func (s *Server) buildStatusView(ctx context.Context) statusView {
 	}
 
 	if s.deps.Admin == nil {
+		view.Tiles = view.buildTiles()
+
 		return view
 	}
 
@@ -105,6 +152,7 @@ func (s *Server) buildStatusView(ctx context.Context) statusView {
 		// never shown.
 		s.logger.Error("web status page could not read settings", "error", err)
 		view.SettingsUnreadable = true
+		view.Tiles = view.buildTiles()
 
 		return view
 	}
@@ -112,12 +160,15 @@ func (s *Server) buildStatusView(ctx context.Context) statusView {
 	deployment := s.deps.Deployment
 
 	view.HasSettings = true
-	view.Models = statusModels(settings, deployment)
+	view.Models = statusModels(settings, deployment, statusTextModelFields)
+	view.ImageModels = statusModels(settings, deployment, statusImageModelFields)
 	view.Images = statusImagesState(settings, deployment)
 	view.Search = statusSearchState(settings, deployment)
 	view.Warnings = adminconfig.GlobalWarnings(settings, deployment)
 	view.AccessPolicy = accessPolicyLabel(summary.Policy)
 	view.AllowlistCount = pluralChats(summary.AllowlistCount)
+	view.AllowlistSize = summary.AllowlistCount
+	view.Tiles = view.buildTiles()
 
 	return view
 }
@@ -170,15 +221,15 @@ func statusImagesState(settings adminconfig.GlobalSettings, deployment adminconf
 	return images
 }
 
-func statusModels(settings adminconfig.GlobalSettings, deployment adminconfig.Deployment) []statusRow {
+func statusModels(settings adminconfig.GlobalSettings, deployment adminconfig.Deployment, fields []string) []statusRow {
 	specs := make(map[string]adminconfig.FieldSpec)
 	for _, spec := range adminconfig.GlobalFieldSpecs() {
 		specs[spec.Name] = spec
 	}
 
-	rows := make([]statusRow, 0, len(statusModelFields))
+	rows := make([]statusRow, 0, len(fields))
 
-	for _, field := range statusModelFields {
+	for _, field := range fields {
 		if deployment.FieldHidden(field, true, settings) {
 			continue
 		}
@@ -187,6 +238,7 @@ func statusModels(settings adminconfig.GlobalSettings, deployment adminconfig.De
 		rows = append(rows, statusRow{
 			Label: spec.Label,
 			Value: adminconfig.DisplayValue(spec, adminconfig.GlobalFieldValue(settings, field)),
+			Href:  "/global/settings#" + fieldAnchor(field),
 		})
 	}
 
@@ -207,7 +259,8 @@ func statusSearchState(settings adminconfig.GlobalSettings, deployment adminconf
 	}
 
 	state := statusSearch{
-		Enabled: adminconfig.DisplayValue(enabledSpec, adminconfig.GlobalFieldValue(settings, "web_search_enabled")),
+		Enabled:   adminconfig.DisplayValue(enabledSpec, adminconfig.GlobalFieldValue(settings, "web_search_enabled")),
+		IsEnabled: settings.WebSearchEnabled,
 	}
 
 	selected := settings.RuntimeOrDefault().SearchProviders

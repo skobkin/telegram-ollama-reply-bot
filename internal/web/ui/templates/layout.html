@@ -10,26 +10,28 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/status">Bot admin</a>
-  {{if .Admin}}
-  <nav aria-label="Main">
-    <ul class="nav">
-      {{range .NavItems}}
-      <li{{if .Children}} class="group"{{end}}>
-        {{if .Href}}<a href="{{.Href}}"{{if eq .Key $.Nav}} aria-current="page"{{end}}>{{.Label}}</a>{{else}}<span class="group-label">{{.Label}}</span>{{end}}
-        {{if .Children}}
-        <ul class="subnav">
-          {{range .Children}}<li><a href="{{.Href}}"{{if eq .Key $.Nav}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}
-        </ul>
+  <div class="top-bar">
+    <a class="brand" href="/status">Bot admin</a>
+    {{if .Admin}}
+    <nav aria-label="Main">
+      <ul class="nav">
+        {{range .NavItems}}{{$current := $.NavCurrent .}}<li><a href="{{.Href}}"{{if $current}} aria-current="{{$current}}"{{end}}>{{.Label}}</a></li>
         {{end}}
-      </li>
+      </ul>
+    </nav>
+    <form class="signout" method="post" action="/auth/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="button-secondary">Sign out</button>
+    </form>
+    {{end}}
+  </div>
+  {{if and .Admin .SubNav}}
+  <nav class="subnav-bar" aria-label="Section">
+    <ul class="subnav">
+      {{range .SubNav}}<li><a href="{{.Href}}"{{if eq .Key $.Nav}} aria-current="page"{{end}}>{{.Label}}</a></li>
       {{end}}
     </ul>
   </nav>
-  <form class="signout" method="post" action="/auth/logout">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button type="submit" class="button-secondary">Sign out</button>
-  </form>
   {{end}}
 </header>
 <main>

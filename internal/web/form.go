@@ -3,6 +3,7 @@ package web
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 )
@@ -39,15 +40,28 @@ type fieldView struct {
 	Clear bool
 	// Error is the validation message shown next to the control.
 	Error string
-	// Suggestions feed the control's datalist.
-	Suggestions []suggestion
+	// Picker is set on a model field whose backend listed its models: the
+	// control is a select over Models instead of a text input.
+	Picker bool
+	// Models are the model names the backend listed, for the picker.
+	Models []string
+	// OtherPicked marks a re-rendered picker left on "Other..." with no name.
+	OtherPicked bool
 	// Ref, when set, replaces the control by a link to the control of the
 	// same setting listed earlier on the page.
 	Ref, RefSection string
 }
 
-// suggestion is one datalist entry.
-type suggestion struct{ Value, Label string }
+// presetView is one preset chip of a number, duration or size control.
+type presetView struct {
+	// Value is what the chip puts into the input, spelled the way the input
+	// shows its own value ("2 MiB").
+	Value string
+	// Label is the chip text.
+	Label string
+	// Pressed marks the chip matching the control's current value.
+	Pressed bool
+}
 
 // sectionView is one block of the form. A sub-hub is a heading without
 // fields; its children follow it.
@@ -64,6 +78,40 @@ func (s sectionView) Anchor() string { return "s-" + s.Section.Code }
 
 // Child reports whether the section sits under a sub-hub heading.
 func (s sectionView) Child() bool { return s.Section.Parent != "" }
+
+// Icon is the emoji the section title starts with, or "" when it has none.
+// The titles are shared with the Telegram menu, so the web view splits the
+// emoji off for display instead of changing them.
+func (s sectionView) Icon() string {
+	icon, _ := splitTitle(s.Section.Title)
+
+	return icon
+}
+
+// Label is the section title without its leading emoji.
+func (s sectionView) Label() string {
+	_, label := splitTitle(s.Section.Title)
+
+	return label
+}
+
+// splitTitle separates a leading emoji, the first space-delimited word of a
+// title that has no letter or digit in it, from the rest. A title that does
+// not start that way comes back whole.
+func splitTitle(title string) (icon, label string) {
+	head, rest, found := strings.Cut(title, " ")
+	if !found || head == "" || strings.TrimSpace(rest) == "" {
+		return "", title
+	}
+
+	for _, r := range head {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsPunct(r) {
+			return "", title
+		}
+	}
+
+	return head, strings.TrimSpace(rest)
+}
 
 // buildSections lays the settings catalogue out as a form: leaf sections in
 // catalogue order, fields hidden in this deployment skipped, sub-hubs
@@ -186,14 +234,6 @@ func completeField(fv fieldView, spec adminconfig.FieldSpec, global bool, d admi
 	fv.Current = controlValue(fv)
 	fv.Orig = fv.Current
 
-	switch spec.Kind {
-	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
-		for _, preset := range spec.Presets {
-			fv.Suggestions = append(fv.Suggestions, suggestion{Value: preset, Label: spec.FormatValue(preset)})
-		}
-	default:
-	}
-
 	return fv
 }
 
@@ -202,6 +242,10 @@ func controlValue(fv fieldView) string {
 	switch {
 	case fv.Spec.Kind == adminconfig.KindBoolTriState && !fv.Overridden:
 		return inheritValue
+	case isModelField(fv.Spec) && !fv.Global && !fv.Overridden:
+		// A chat model control starts on "use the global value", so choosing
+		// the global model explicitly still creates an override.
+		return ""
 	case fv.Spec.Kind == adminconfig.KindEnum && fv.Value == "" && adminconfig.IsProfileField(fv.Spec.Name):
 		// An empty profile means non-interactive everywhere.
 		return string(adminconfig.ProfileNonInteractive)
@@ -258,7 +302,9 @@ func (f fieldView) Control() string {
 	switch f.Spec.Kind {
 	case adminconfig.KindBool:
 		return "bool"
-	case adminconfig.KindBoolTriState, adminconfig.KindEnum:
+	case adminconfig.KindBoolTriState:
+		return "tristate"
+	case adminconfig.KindEnum:
 		return "select"
 	case adminconfig.KindList:
 		return "list"
@@ -267,13 +313,85 @@ func (f fieldView) Control() string {
 			return "text"
 		}
 
+		if f.Picker {
+			return "model"
+		}
+
 		return "string"
-	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
+	case adminconfig.KindInt:
+		return "number"
+	case adminconfig.KindDuration, adminconfig.KindByteSize:
 		return "string"
 	default:
 		return "string"
 	}
 }
+
+// wideStringLen is the MaxLen above which a text control gets the full
+// column: a long value (a user agent, instructions) must not be cut off.
+const wideStringLen = 256
+
+// Width names the size class of the control: "short" for a number, duration
+// or size (a few characters), "wide" for a text that may be long, "" for the
+// default width.
+func (f fieldView) Width() string {
+	switch f.Spec.Kind {
+	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
+		return "short"
+	case adminconfig.KindString:
+		if f.Spec.MaxLen > wideStringLen {
+			return "wide"
+		}
+	default:
+	}
+
+	return ""
+}
+
+// Presets are the preset chips of a number, duration or size control, in the
+// order of the catalogue; the one equal to the current value is pressed.
+func (f fieldView) Presets() []presetView {
+	switch f.Spec.Kind {
+	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
+	default:
+		return nil
+	}
+
+	current := canonical(f.Spec, f.Current)
+	views := make([]presetView, 0, len(f.Spec.Presets))
+
+	for _, preset := range f.Spec.Presets {
+		label := f.Spec.FormatValue(preset)
+		if f.Spec.Kind == adminconfig.KindInt {
+			// The unit is the control's suffix, not part of every chip.
+			label = preset
+		}
+
+		views = append(views, presetView{
+			Value:   readableInput(f.Spec, preset),
+			Label:   label,
+			Pressed: canonical(f.Spec, preset) == current,
+		})
+	}
+
+	return views
+}
+
+// Labelable reports whether the field's control is one element its label can
+// point at; a group of inputs (a checklist, the tri-state segments) is named
+// by aria-labelledby instead.
+func (f fieldView) Labelable() bool {
+	switch f.Control() {
+	case "list", "tristate":
+		return false
+	default:
+		return true
+	}
+}
+
+// ModelFallback reports whether a model field shows a plain text input
+// because the model list is unavailable.
+func (f fieldView) ModelFallback() bool { return isModelField(f.Spec) && !f.Picker }
 
 // Anchor is the element ID of the field's block.
 func (f fieldView) Anchor() string { return fieldAnchor(f.Spec.Name) }
@@ -294,9 +412,20 @@ func (f fieldView) Hint() string {
 	return ""
 }
 
-// Lines is a list field's entries, one per line, for the textarea.
-func (f fieldView) Lines() string {
-	return strings.Join(splitEntries(f.Current), "\n")
+// Meta is the compact line under the control: the constraints (or default)
+// and, in a chat, the global value the field inherits.
+func (f fieldView) Meta() []string {
+	var parts []string
+
+	if hint := f.Hint(); hint != "" {
+		parts = append(parts, hint)
+	}
+
+	if !f.Global && !f.Overridden && f.Inherited != "" {
+		parts = append(parts, "Global value: "+f.Inherited)
+	}
+
+	return parts
 }
 
 // optionView is one choice of a select or one entry of a list field's
@@ -304,6 +433,53 @@ func (f fieldView) Lines() string {
 type optionView struct {
 	Value, Label, Reason string
 	Selected, Disabled   bool
+	// Pos is a list row's 1-based place on the page, the initial value of
+	// its position select.
+	Pos int
+}
+
+// ModelOptions are the choices of a model picker: the unset choice, the
+// backend's models, the current value when the backend does not list it, and
+// "Other...", which takes a name typed next to the picker.
+func (f fieldView) ModelOptions() []optionView {
+	unset := "(not set)"
+
+	if !f.Global {
+		unset = "Use the global value"
+
+		switch f.Inherited {
+		case "":
+		case adminconfig.UnsetValue:
+			unset += " (not set)"
+		default:
+			unset += " (" + f.Inherited + ")"
+		}
+	}
+
+	// A reserved value can still be stored by other means (the Telegram menu);
+	// it is never offered as a model, and the form shows it as "not set".
+	current := f.Current
+	if reservedModel(strings.TrimSpace(current)) != "" {
+		current = ""
+	}
+
+	options := []optionView{{Value: unsetChoice, Label: unset, Selected: current == "" && !f.OtherPicked}}
+	listed := make([]string, 0, len(f.Models))
+
+	for _, model := range f.Models {
+		if model == "" || slices.Contains(listed, model) {
+			continue
+		}
+
+		listed = append(listed, model)
+		options = append(options, optionView{Value: model, Label: model, Selected: model == current})
+	}
+
+	if current != "" && !slices.Contains(listed, current) {
+		options = append(options, optionView{Value: current, Label: current + " (not in the backend's list)", Selected: true})
+	}
+
+	return append(options, optionView{Value: otherChoice, Label: "Other…", Selected: f.OtherPicked})
 }
 
 // Options are the choices of a select control. An option this deployment
@@ -352,22 +528,50 @@ func (f fieldView) Options() []optionView {
 	return options
 }
 
-// Choices are the entries a list field accepts, with the reason one is
-// unavailable.
+// Choices are the rows of a list field's checklist: the selected entries in
+// their current order, then the other entries the catalogue offers. An entry
+// outside the catalogue is kept as a selected row labelled with its value, so
+// a stored value is never dropped silently. An option this deployment cannot
+// use carries the reason, and is disabled unless it is selected (it then
+// stays submittable as it is).
 func (f fieldView) Choices() []optionView {
-	current := splitEntries(f.Current)
 	choices := make([]optionView, 0, len(f.Spec.Enum))
 
-	for _, option := range f.Spec.Enum {
-		view := optionView{Value: option.Value, Label: option.Label, Selected: slices.Contains(current, option.Value)}
-		if reason, unavailable := f.Disabled[option.Value]; unavailable {
-			view.Reason, view.Disabled = reason, true
+	add := func(value string, selected bool) {
+		view := optionView{Value: value, Label: f.Spec.EnumLabel(value), Selected: selected, Pos: len(choices) + 1}
+		if reason, unavailable := f.Disabled[value]; unavailable {
+			view.Reason = reason
+			view.Disabled = !selected
 		}
 
 		choices = append(choices, view)
 	}
 
+	current := splitEntries(f.Current)
+
+	for i, entry := range current {
+		if !slices.Contains(current[:i], entry) {
+			add(entry, true)
+		}
+	}
+
+	for _, option := range f.Spec.Enum {
+		if !slices.Contains(current, option.Value) {
+			add(option.Value, false)
+		}
+	}
+
 	return choices
+}
+
+// Positions are the values of a list row's position select: 1..N for N rows.
+func (f fieldView) Positions() []int {
+	positions := make([]int, len(f.Choices()))
+	for i := range positions {
+		positions[i] = i + 1
+	}
+
+	return positions
 }
 
 // splitEntries splits a list value on commas and line breaks.
@@ -383,8 +587,9 @@ func splitEntries(raw string) []string {
 	return entries
 }
 
-// normalizeInput brings a submitted value to the form the services read:
-// list fields arrive one entry per line.
+// normalizeInput brings a submitted value to the form the services read: a
+// list field's entries (separated by commas or line breaks) are joined with
+// commas.
 func normalizeInput(spec adminconfig.FieldSpec, raw string) string {
 	if spec.Kind == adminconfig.KindList {
 		return strings.Join(splitEntries(raw), ",")

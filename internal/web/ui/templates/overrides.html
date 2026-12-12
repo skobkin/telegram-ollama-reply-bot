@@ -4,8 +4,9 @@
 <h1>Overrides</h1>
 <p class="muted">Where a chat deviates from the global settings and prompts. A cell appears only where the chat has its own value; it links to the setting or prompt. {{.Deviating}} of {{.Chats}} known chat(s) deviate.</p>
 {{if .Rows}}
-<div class="table-scroll">
-<table class="overrides">
+<section class="card">
+<div class="scroll-x">
+<table class="table table--sticky-first overrides">
   <thead>
     <tr>
       <th scope="col">Chat</th>
@@ -24,6 +25,7 @@
   </tbody>
 </table>
 </div>
+</section>
 {{else}}
 <section class="card"><p>No chat deviates from the global settings and prompts.</p></section>
 {{end}}

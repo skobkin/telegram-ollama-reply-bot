@@ -86,7 +86,7 @@ func (s *Server) handleChatSettings(w http.ResponseWriter, r *http.Request, chat
 }
 
 func (s *Server) renderChatSettings(w http.ResponseWriter, r *http.Request, info chatInfo, sections []sectionView) {
-	s.attachModelSuggestions(r.Context(), sections)
+	s.attachModelChoices(r.Context(), sections)
 	s.page(w, r, "chat_settings", chatSettingsPage{
 		Name:        info.Name,
 		ChatHref:    chatHref(info.ID, ""),

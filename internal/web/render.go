@@ -22,8 +22,12 @@ const (
 // they are parsed into every page's set and are not pages themselves.
 var partialFiles = []string{"fields.html"}
 
-// NavItem is one entry of the navigation bar; an entry with Children is a
-// group heading (with or without a page of its own).
+// NavItem is one entry of the navigation. A top-level entry with Children is
+// a section: its primary link goes to its first child, and the children form
+// the secondary row while the section is active. Such an entry must not set
+// its own Href: buildNav fills it in from the first child, and activeNav
+// matches only the entries without children, so an Href of its own would
+// never mark the section active.
 type NavItem struct {
 	Key      string
 	Label    string
@@ -31,41 +35,89 @@ type NavItem struct {
 	Children []NavItem
 }
 
-// navItems is the navigation, in display order. A page's active entry is the
-// one with the longest Href that is a path prefix of the request.
-var navItems = []NavItem{
-	{Key: "status", Label: "Status", Href: "/status"},
-	{Key: "global", Label: "Global", Children: []NavItem{
-		{Key: "global-settings", Label: "Settings", Href: "/global/settings"},
-		{Key: "global-prompts", Label: "Prompts", Href: "/global/prompts"},
-	}},
-	{Key: "chats", Label: "Chats", Children: []NavItem{
-		{Key: "chats-list", Label: "List", Href: "/chats"},
-		{Key: "chats-overrides", Label: "Overrides", Href: "/chats/overrides"},
-	}},
-	{Key: "access", Label: "Access", Href: "/access"},
-	{Key: "statistics", Label: "Statistics", Href: "/statistics"},
+// navItems returns the navigation of this server, in display order. It is
+// built per server so that an entry whose dependency is not configured can be
+// left out; every entry is present for now.
+func (s *Server) navItems() []NavItem {
+	return buildNav([]NavItem{
+		{Key: "status", Label: "Status", Href: "/status"},
+		{Key: "settings", Label: "Settings", Children: []NavItem{
+			{Key: "global-settings", Label: "Global settings", Href: "/global/settings"},
+			{Key: "global-prompts", Label: "Prompts", Href: "/global/prompts"},
+		}},
+		{Key: "chats", Label: "Chats", Children: []NavItem{
+			{Key: "chats-list", Label: "List", Href: "/chats"},
+			{Key: "chats-overrides", Label: "Overrides", Href: "/chats/overrides"},
+		}},
+		{Key: "access", Label: "Access", Href: "/access"},
+		{Key: "statistics", Label: "Statistics", Href: "/statistics"},
+	})
 }
 
-// activeNav returns the key and label of the navigation entry that owns path.
-func activeNav(path string) (key, label string) {
-	best := -1
+// buildNav gives every section without a page of its own the Href of its
+// first child, so the primary row can link it.
+func buildNav(items []NavItem) []NavItem {
+	out := slices.Clone(items)
 
-	var visit func(items []NavItem)
-
-	visit = func(items []NavItem) {
-		for _, it := range items {
-			if it.Href != "" && (path == it.Href || strings.HasPrefix(path, it.Href+"/")) && len(it.Href) > best {
-				best, key, label = len(it.Href), it.Key, it.Label
-			}
-
-			visit(it.Children)
+	for i := range out {
+		if out[i].Href == "" && len(out[i].Children) > 0 {
+			out[i].Href = out[i].Children[0].Href
 		}
 	}
 
-	visit(navItems)
+	return out
+}
 
-	return key, label
+// activeNav returns the key and label of the navigation entry that owns path
+// (the one with the longest Href that is a path prefix of it) and the key of
+// the top-level section that holds it: the entry's parent, or the entry
+// itself. A section's own Href is only its first child's link, so only
+// entries without children are matched.
+func activeNav(items []NavItem, path string) (key, label, group string) {
+	best := -1
+
+	for _, top := range items {
+		candidates := top.Children
+		if len(candidates) == 0 {
+			candidates = []NavItem{top}
+		}
+
+		for _, it := range candidates {
+			if it.Href != "" && (path == it.Href || strings.HasPrefix(path, it.Href+"/")) && len(it.Href) > best {
+				best, key, label, group = len(it.Href), it.Key, it.Label, top.Key
+			}
+		}
+	}
+
+	return key, label, group
+}
+
+// subNav returns the secondary row of the section group: its children, empty
+// for a section without any.
+func subNav(items []NavItem, group string) []NavItem {
+	for _, it := range items {
+		if it.Key == group {
+			return it.Children
+		}
+	}
+
+	return nil
+}
+
+// NavCurrent is the aria-current value of an entry of the primary row: empty
+// when the page belongs to another section, "page" when the entry's own link
+// leads to this page, and "true" for a section whose child page (other than the
+// one its link goes to) is the current one: the section is current, the page
+// is not its link's target.
+func (p PageData) NavCurrent(item NavItem) string {
+	switch {
+	case item.Key != p.NavGroup:
+		return ""
+	case len(item.Children) > 0 && p.Nav != item.Children[0].Key:
+		return "true"
+	default:
+		return "page"
+	}
 }
 
 // PageData is what every template receives, inside layout.html.
@@ -73,9 +125,14 @@ type PageData struct {
 	// Title is the page title; it defaults to the label of the active
 	// navigation entry. A page template may define "title" to replace it.
 	Title string
-	// Nav is the key of the active navigation entry.
+	// Nav is the key of the active navigation entry; NavGroup is the key of
+	// the top-level section that holds it (the entry itself when it is one).
 	Nav      string
+	NavGroup string
+	// NavItems is the primary row; SubNav the secondary row, the children of
+	// the active section (empty for a section without any).
 	NavItems []NavItem
+	SubNav   []NavItem
 	// CSRF is the signed-in session's token, for the hidden "csrf" field of
 	// every POST form. Empty before sign-in.
 	CSRF  string
@@ -185,8 +242,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, name string, data 
 
 // pageStatus is page with another status, for refusals and failed forms.
 func (s *Server) pageStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
-	pd := PageData{NavItems: navItems, Data: data}
-	pd.Nav, pd.Title = activeNav(r.URL.Path)
+	items := s.navItems()
+	pd := PageData{NavItems: items, Data: data}
+	pd.Nav, pd.Title, pd.NavGroup = activeNav(items, r.URL.Path)
+	pd.SubNav = subNav(items, pd.NavGroup)
 
 	if sess, ok := sessionOf(r); ok {
 		pd.Admin = sess.UserID

@@ -150,7 +150,7 @@ func browserForm(t *testing.T, body string) url.Values {
 		switch n.Data {
 		case "input":
 			switch attr(n, "type") {
-			case "checkbox":
+			case "checkbox", "radio":
 				if hasAttr(n, "checked") {
 					values.Add(name, attr(n, "value"))
 				}

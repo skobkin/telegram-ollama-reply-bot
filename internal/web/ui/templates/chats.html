@@ -17,7 +17,8 @@
 </form>
 <section class="card">
   {{if .Rows}}
-  <table class="chat-table">
+  <div class="scroll-x">
+  <table class="table chat-table">
     <thead><tr><th scope="col">Chat</th><th scope="col">Type</th><th scope="col">ID</th><th scope="col">Access</th></tr></thead>
     <tbody>
       {{range .Rows}}
@@ -30,6 +31,7 @@
       {{end}}
     </tbody>
   </table>
+  </div>
   <p class="muted pager">{{.Total}} chat(s){{if gt .Pages 1}}, page {{.Page}} of {{.Pages}}{{end}}.
     {{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">&larr; Previous</a>{{end}}
     {{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next &rarr;</a>{{end}}</p>

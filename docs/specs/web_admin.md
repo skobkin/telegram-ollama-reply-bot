@@ -78,7 +78,7 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | POST | `/auth/logout` | Ends the session, clears the cookie, redirects to `/auth/login`. |
 | GET | `/` | Redirects to `/status`. |
 | GET | `/status` | Status page (section 8). |
-| GET | `/global/settings` | Every section on one page, with anchor navigation. |
+| GET | `/global/settings` | Every section on one page, with a side table of contents (`nav` labelled "On this page"; a collapsed "Sections" disclosure of chips on narrow screens). |
 | POST | `/global/settings/review` | Validates the submitted form and shows the review (old to new). Nothing is written. |
 | POST | `/global/settings/edit` | Back from the review to the form with the changes in it. |
 | POST | `/global/settings/save` | Applies the reviewed changes as one batch. A stale field gives 409 and the review again. |
@@ -113,9 +113,14 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | POST | `/statistics/reset/{dataset}` | Runs the reset (global within the dataset, as in the Telegram menu) and reports whether it was saved. |
 | any | everything else | A signed-in admin gets the not-found page; anyone else is redirected to sign-in, so paths cannot be probed anonymously. |
 
-`{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation follows the
-scope: Status, Global (Settings, Prompts), Chats (List, Overrides), Access, Statistics. Prompts and the overrides
-overview are views inside Global and Chats, not top-level pages.
+`{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation has two levels. The
+primary row lists the sections: Status, Settings, Chats, Access, Statistics. A section with children links to its first
+child, and while it is active a secondary row under the primary one lists its pages: Settings (Global settings,
+Prompts), Chats (List, Overrides). Each row marks exactly one entry with `aria-current="page"`; a path belongs to the
+entry with the longest matching path prefix, so `/chats/5/settings` is under Chats, List and `/statistics/tools/x` under
+Statistics. A section with children has no `Href` of its own (it takes its first child's) and is never matched by path
+itself. The navigation is built per server, so a later entry whose dependency is not configured can be left out.
+Prompts and the overrides overview are views inside Settings and Chats, not top-level pages.
 
 ## 4. Sign-in
 
@@ -271,23 +276,67 @@ screen texts do not change because of the web UI.
 
 ### Status
 
-Build and uptime; the global-settings warnings the Telegram dashboard shows (no generation model, debug logging, an
-interactive profile without a decision model); selected models; the image recognizer state and the shortfall of the
-processing timeout against image generation; web search state and the provider order with availability; the access
-policy and the allowlist size; unread ENV variables by name only. Counters and states only. If the settings cannot be
-read the page says so and leaves out the blocks that need them.
+A dense page of counters and states, in three layers.
 
-The live history and alerts blocks follow the build block: the same figures as the `history` and `alerts` blocks of
-`/stats` (`history_service_integration.md` §8), from the same provider, computed on each request as labelled facts
-and a table of open alerts. Read errors show only their kind. The page does not go through the update gate, so it
-keeps answering while the bot is paused.
+1. **Summary strip**: small tiles, each with a label, a big value and/or a state pill and a muted line; they wrap on
+   narrow screens and link to their detail card or settings page. Version (application name as the muted line and
+   tooltip), Uptime (only when the start time is known), Warnings (pill "none" or "N warnings", linking to the
+   banner; the image-timeout shortfall counts as a warning), History (pill ok, paused or unavailable/incompatible,
+   the backend as the muted line; a closed update gate shows "paused", which wins over the backend state as the text:
+   if the history is also unavailable or incompatible the pill is an error and the state joins the muted line), Alerts
+   (pill "N open": ok at 0, warn when every open alert is resolving, error otherwise), Access (policy and allowlist
+   size, linking to `/access`) and Web search (pill On/Off, "N selected, M available" providers, linking to the
+   provider setting; "On" is green only when at least one selected provider is available, a warning otherwise). A tile appears only when its data exists: History and Alerts need the live block (and its
+   history or alerts part), Warnings, Access and Web search need the settings. If the settings cannot be read the page
+   says so under the strip and leaves those tiles and the cards that need them out.
+2. **Warning banner**: only when there is something to say, a full-width list under the strip of the global-settings
+   warnings the Telegram dashboard shows (no generation model, debug logging, an interactive profile without a
+   decision model) and the shortfall of the processing timeout against image generation, with a link to the setting.
+   There is no Warnings card when there are none.
+3. **Card grid**: small cards share rows. Models (generation, summarize and System One decision models) and Images
+   (the recognizer state and the image recognition and generation models); each model appears in exactly one card and
+   its value links to the setting on the global settings page. Wide cards take a whole row: Web search (the on/off
+   state and a provider table with the position in the selected order or a dash, and an availability pill with the
+   reason in muted text), History storage (facts in at most two columns), Admin alerts (wide while alerts are open,
+   a compact "No open alerts" card with the counters otherwise) and the unread ENV variables (names only). All fact
+   lists share one label column width so values line up across cards.
+
+Counters and states only: no chat, user or message data; read errors show only their kind. The history and alerts
+figures are the same as the `history` and `alerts` blocks of `/stats` (`history_service_integration.md` §8), from the
+same provider, computed on each request; the tiles read structured state (availability state, backend, gate, open
+alerts), not the worded facts. The page does not go through the update gate, so it keeps answering while the bot is
+paused.
 
 ### Global and chat settings: review and save
 
-- One page per scope with every section. Each field shows its control by kind (text, number with unit, duration, byte
-  size, select, switch, ordered list), help text, the constraints line and the default. Options that cannot be used in
-  this deployment are disabled with the reason. In a chat each field is marked inherited (with the global value) or
-  overridden.
+- One page per scope with every section, and a table of contents beside it: a sticky side list on wide screens, a
+  collapsed "Sections" disclosure of chips on narrow ones (the same two lists in the markup, one shown by the
+  stylesheet). A group of sections is a label with its children indented; the link of the section being read is marked
+  `aria-current="true"` by the script (a short last section is marked when the page is scrolled to the bottom, and the
+  section named by the URL fragment wins there). The links work without the script.
+- Each field shows its control by kind, help text, and one compact line under it: the constraints (range, or the
+  default) and, in a chat, the global value. A whole-number setting is a number input bounded by the catalogue range
+  with its unit as a suffix; a duration or byte size is typed text (`1m`, `2 MiB`). Number, duration and size controls
+  have preset chips beneath them. A chip fills the input and the chip equal to the value is pressed; without the script the chips are replaced by a plain
+  "Presets:" line. Options that cannot be used in this deployment are disabled with the reason. In a chat each field is
+  marked inherited (with the global value) or overridden. A clearable field has its Clear slot directly under the
+  control, in the same place in both scopes: "Clear (unset)" globally, "Use the global value" in a chat. A model
+  picker carries that choice itself and has no such slot.
+- A list setting is an ordered checklist: one row per option (a checkbox, the label, the unavailable reason, and a
+  position select as the way to reorder without the script). The checked rows, sorted by position (ties in page order),
+  are the value; a stored entry outside the catalogue stays as a checked row. The checklist posts `fl.<field>`
+  (marker), `fl.<field>.on` and `fl.<field>.pos.<option>`; the review page posts the folded value back as the plain
+  `f.<field>`, which is read too.
+- A model field (a text setting named `*_model`) is a picker when the backend listed its models: `(not set)` (global) or
+  `Use the global value (<global>)` (chat), the listed models, the current value when the backend does not list it, and
+  `Other…`. The picker replaces the clear checkbox. It posts `f.<field>` as a model name or the reserved `__unset__`
+  (a clear) or `__other__` (the name is then read from `fo.<field>`; empty is the validation error "Enter a model
+  name."). The "Other model name" input is always in the page: the script shows it only while `Other…` is chosen,
+  without the script it is shown with its explanation. A reserved value is never stored, whatever its source. When the
+  list is unavailable (the backend failed or no lister is configured) the field is a text input with the note "Model
+  list unavailable" and the clear checkbox. A boolean is an on/off switch (a checkbox showing the state as On or Off;
+  the hidden `false` still precedes it); a chat's three-state boolean is a segmented control of three radios posting
+  `inherit`, `true` and `false`.
 - The form posts the value each field was rendered from. Review (`POST .../review`) takes only the changed fields,
   validates all of them (`ParseAndValidate`) and shows old to new; a validation failure returns the form with the
   messages and the submitted values. Nothing is written until save.
@@ -303,8 +352,13 @@ keeps answering while the bot is paused.
   current values, the stale fields marked and listed; the other changes are kept.
 - The existing confirmations carry over. The review of a global interactive profile as the default says how many chats
   inherit it. An access policy change has its own confirmation page.
-- The script is an enhancement only: an unsaved-changes bar and count, highlight of changed fields, a warning before
-  leaving with unsaved changes, and list reordering. Without it the forms work as they are.
+- The review table is wrapped in a horizontal scroller, so a wide value never breaks the page.
+- The script is an enhancement only, and every part of it is optional: the unsaved-changes bar with its count,
+  highlight of changed fields, a warning before leaving with unsaved changes, move buttons for checklist rows (they
+  replace the position selects, and the rows keep the page order the server reads), preset chips, showing the "Other
+  model name" input only for `Other…`, the table-of-contents highlight, and auto-submit of a filter form when one of its
+  selects changes (the form's Apply button, marked for no-script use, is hidden then). Without it the forms work as they
+  are.
 
 ### Prompts
 
@@ -356,10 +410,25 @@ Rules for every view:
   disclose.
 - Charts are bars, stacked bars and histograms drawn by the templates as inline SVG, styled by the page's stylesheet.
   There is no chart library. Colors follow `prefers-color-scheme`.
-- Every chart and table has a collapsed **Data as text** block with the same numbers as plain aligned text, for pasting
-  into a note or to an agent. The rows of a table and the lines of its text block come from the same cells.
-- A scope bar on top of the interaction views: all chats or one group, profile, decision model, and the observation
-  period start (UTC) with the number of resets.
+- Every non-empty chart and table has a collapsed **Data as text** block with the same numbers as plain aligned text,
+  for pasting into a note or to an agent. The rows of a table and the lines of its text block come from the same cells.
+- A figure with nothing counted (every count zero, and for a rate every denominator zero) shows its question and one
+  line, "Nothing counted yet in this selection.", in a quiet empty-state box instead of an empty chart, a table of zeros
+  and a text block; it has no Data as text, as there is nothing to paste. A rate over a nonzero denominator is a result
+  even at a count of zero (`0.0% (0/4)`): its figure is drawn. The page of a selection without any observation says so
+  once and shows no figures.
+- A table that only repeats the numbers of its chart (the rate figures) is collapsed into a **Table** block next to
+  Data as text. A table that carries more than its chart (more columns, such as Compare and Tools, the percentiles of
+  a latency histogram, or rows the chart leaves out) stays visible. Tables are the shared table style inside a
+  horizontal scroller; its row label column stays at the left while the table scrolls sideways (as in the overrides
+  overview), and column headers wrap instead of being cut.
+- Long chart labels get a wider label column, up to a cap, then wrap onto a second line, and are cut with an ellipsis
+  only after that; the full label is the tooltip. A histogram's y axis has three or four round ticks with light grid
+  lines.
+- A slim filter bar on top of the interaction views (not a card): all chats or one group, profile, decision model, each
+  select with its label above it and "Clear selection" when a selection is narrowed; the observation period start (UTC)
+  and the number of resets are muted text under it. With JavaScript a change of a select applies the selection;
+  without it, the Apply button does.
 - A reset applies to one dataset (general, interaction, tools) and is global within it, whatever the page's selection
   is, exactly as in the Telegram menu. The reset page says so, and reports whether the reset was saved durably.
 - A selection is taken as one snapshot, so a page and its numbers are one consistent copy. Unknown or malformed query
@@ -372,7 +441,7 @@ Rules for every view:
 | Scores | Where do the thresholds sit against what the model scores? | The base score histogram per profile with that profile's threshold markers, and the component scores as small multiples. Thresholds of different profiles are never marked on one histogram. The markers are the profile's current values; historical thresholds are not reconstructible, and the page says so. |
 | Latency | How long does a decision take? | Decision phase, model request and executed turn latency as histograms with p50, p90 and p99 approximated from the fixed-bin histograms. |
 | Compare | Which profile, decision model or chat behaves differently? | The key rates of Participation in one table, one row per profile, model or chat (`by`). Private chats are told apart by an ordinal, never by ID. |
-| Tools | Which tools earn their place in the context? | One table of every registered tool: advertised turns, utilization, attempts, succeeded, failed, rejected, recovery, p50, p90 and flags (never advertised, advertised but unused, no longer registered; under a chat selection the first two read "in this selection", because they describe that chat only); a stacked bar of attempts; a by-model view; a detail page with error classes, error codes and the latency histogram. |
+| Tools | Which tools earn their place in the context? | One table of the registered tools that were advertised or called, with the ones never advertised and never called folded into a `<details>` below it ("N tools never used in this selection"; both parts sorted alike, and Data as text lists every tool): advertised turns, utilization, attempts, succeeded, failed, rejected, recovery, p50, p90 and flags (never advertised, advertised but unused, no longer registered; under a chat selection the first two read "in this selection", because they describe that chat only); a stacked bar of attempts; a by-model view; a detail page with error classes, error codes and the latency histogram. |
 
 Notes:
 

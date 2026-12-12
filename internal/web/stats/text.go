@@ -56,6 +56,67 @@ type Table struct {
 	// in the HTML table only: the text block carries the cells.
 	Sorts    []SortLink
 	RowLinks []string
+	// Folded are rows with nothing to show (a tool that was never used): the
+	// page lists them collapsed under the table, under the summary
+	// FoldedTitle, as a name, its link and its last cell. They have the same
+	// columns as Rows, and the text block prints them after Rows, so no
+	// row is lost from it. FoldedLinks is parallel to Folded.
+	Folded      [][]string
+	FoldedLinks []string
+	FoldedTitle string
+}
+
+// denseRows is the length from which a table gets the tighter row padding.
+const denseRows = 12
+
+// Dense reports whether the table is long enough for compact rows.
+func (t Table) Dense() bool { return len(t.Rows)+len(t.Folded) > denseRows }
+
+// FirstHead and LastHead are the first and the last column header: the names
+// of the two columns a folded row shows (its label and its last cell).
+func (t Table) FirstHead() string {
+	if len(t.Head) == 0 {
+		return ""
+	}
+
+	return t.Head[0]
+}
+
+// LastHead is the header of the last column (see FirstHead).
+func (t Table) LastHead() string {
+	if len(t.Head) == 0 {
+		return ""
+	}
+
+	return t.Head[len(t.Head)-1]
+}
+
+// FoldedItem is one collapsed row: its label, the link of the label ("" for
+// none) and the row's last cell.
+type FoldedItem struct{ Label, Href, Note string }
+
+// FoldedItems returns the collapsed rows as the page lists them.
+func (t Table) FoldedItems() []FoldedItem {
+	items := make([]FoldedItem, 0, len(t.Folded))
+
+	for i, r := range t.Folded {
+		if len(r) == 0 {
+			continue
+		}
+
+		item := FoldedItem{Label: r[0]}
+		if len(r) > 1 {
+			item.Note = r[len(r)-1]
+		}
+
+		if i < len(t.FoldedLinks) {
+			item.Href = t.FoldedLinks[i]
+		}
+
+		items = append(items, item)
+	}
+
+	return items
 }
 
 // SortLink is the sorting state of one column header: Href is empty for a
@@ -85,8 +146,10 @@ func (t Table) LinkAt(i int) string {
 // to an agent: the caption, a header line and one line per row, the label
 // column left-aligned and the others right-aligned.
 func (t Table) Text() string {
+	rows := append(append([][]string(nil), t.Rows...), t.Folded...)
+
 	cols := len(t.Head)
-	for _, r := range t.Rows {
+	for _, r := range rows {
 		cols = max(cols, len(r))
 	}
 
@@ -100,7 +163,7 @@ func (t Table) Text() string {
 
 	measure(t.Head)
 
-	for _, r := range t.Rows {
+	for _, r := range rows {
 		measure(r)
 	}
 
@@ -139,7 +202,7 @@ func (t Table) Text() string {
 
 	line(t.Head)
 
-	for _, r := range t.Rows {
+	for _, r := range rows {
 		line(r)
 	}
 

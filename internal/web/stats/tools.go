@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"strconv"
 	"strings"
 
 	"telegram-ollama-reply-bot/internal/statistics"
@@ -161,19 +162,31 @@ func toolsFigure(snap statistics.ToolSnapshot, q ToolQuery) Figure {
 
 	for _, r := range rows {
 		cells := append([]string{toolRowLabel(r)}, toolStatCells(r.ToolStats)...)
-		table.Rows = append(table.Rows, append(cells, toolFlags(r, q.ChatSet)))
+		cells = append(cells, toolFlags(r, q.ChatSet))
 
 		link := ""
 		if r.Tool != nil {
 			link = q.detailHref(*r.Tool)
 		}
 
+		if toolNeverUsed(r) {
+			table.Folded = append(table.Folded, cells)
+			table.FoldedLinks = append(table.FoldedLinks, link)
+
+			continue
+		}
+
+		table.Rows = append(table.Rows, cells)
 		table.RowLinks = append(table.RowLinks, link)
+	}
+
+	if n := len(table.Folded); n > 0 {
+		table.FoldedTitle = strconv.Itoa(n) + " " + pluralTools(n) + " never used in this selection"
 	}
 
 	fig := Figure{
 		ID: "tools", Title: "Tools",
-		Note:  "Every registered tool is listed, also when it was never used. The bar splits a tool's attempts, scaled to its own total; the table has the numbers.",
+		Note:  "Every registered tool is listed; the ones never advertised and never called in this selection are folded below the table. The bar splits a tool's attempts, scaled to its own total; the table has the numbers.",
 		Table: &table,
 	}
 
@@ -204,6 +217,21 @@ func toolsFigure(snap statistics.ToolSnapshot, q ToolQuery) Figure {
 	}
 
 	return fig.Seal()
+}
+
+// toolNeverUsed marks a row without any advertised turn and any attempt: it
+// has nothing to compare, so the page folds it away. A tool that was
+// advertised but never called stays in the table: that is the finding.
+func toolNeverUsed(r statistics.ToolRowView) bool {
+	return r.Counters.AdvertisedTurns == 0 && r.Counters.Attempts == 0
+}
+
+func pluralTools(n int) string {
+	if n == 1 {
+		return "tool"
+	}
+
+	return "tools"
 }
 
 func attemptsText(n uint64) string {
