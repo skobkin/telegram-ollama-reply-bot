@@ -17,7 +17,7 @@ The database is migrated automatically (schema v19). No configuration change is 
 
 ### History daemon outages (#150)
 
-Only for `STATE__BACKEND=remote`. No configuration change is needed.
+Only for `STATE__BACKEND=remote`. No bot variable changes are needed; the deployment changes are listed below.
 
 - **Behavior change**: the bot no longer exits when `historyd` cannot be reached at startup. It starts paused and
   resumes once the daemon answers. A daemon that rejects the bot (token or protocol) still makes it exit.
@@ -28,6 +28,13 @@ Only for `STATE__BACKEND=remote`. No configuration change is needed.
 - **Action needed**: outages are sent as direct messages to `BOT__ADMIN_IDS`. Each administrator must have opened a
   private chat with the bot and pressed Start, or Telegram refuses the message. Without administrators the alerts go
   only to the logs and Sentry.
+- Deployment, sizing and update guidance for the daemon is in
+  [`docs/external_history.md`](docs/external_history.md).
+- **Action needed**: set `stop_grace_period` for the bot in remote mode to at least 30 s with the default timeout (see
+  the rule in the guide's [Shutdown](docs/external_history.md#shutdown) section). The shutdown drain is not bounded by
+  `BOT__PROCESSING_TIMEOUT`, and Docker's default of 10 s can cut it short.
+- **Action needed**: give the daemon its own image tag. With a tag shared with the bot, an update recreates the daemon
+  as well and resets the history ([Updating](docs/external_history.md#updating)).
 
 ### Runtime settings move to the admin menu (#139)
 

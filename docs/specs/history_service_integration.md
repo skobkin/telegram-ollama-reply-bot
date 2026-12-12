@@ -116,9 +116,9 @@ recording path uses it. It is never read, so it is not a second store.
 - After the shutdown signal, a pause (an edge away from `available`) is quieted, as the daemon may
   be stopping together with the bot: the app logs it at INFO instead of ERROR, with no Sentry
   message and no alert raise; the monitor's own WARN stays. A recovery still resolves an open alert.
-  A daemon restart seen during the drain is still reported (WARN, Sentry message `historyd
-  restarted`, `epoch_changed` alert), on purpose: once the bot restarts, nothing else would report
-  that the history was reset.
+  A daemon restart seen during the drain is still reported (WARN, Sentry message
+  `historyd restarted: conversation history was reset`, `epoch_changed` alert), on purpose: once
+  the bot restarts, nothing else would report that the history was reset.
 
 It serves static reminders, which are delivered on time; bot messages sent as the daemon went away;
 and incoming messages already being handled, which are recorded but not answered. Remembered search

@@ -51,7 +51,7 @@ The daemon reads only `HISTORYD__*`, `STATE__*` and `LOG__*`.
 
 No published port, no data volume (the image declares `VOLUME /data`; `historyd` does not use it),
 read-only filesystem, no swap, and a network only the bot can reach. The operator guide is
-`docs/external_history.md`.
+[`docs/external_history.md`](../external_history.md).
 
 ## Appendix: Limits and error details
 

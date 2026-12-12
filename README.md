@@ -26,6 +26,7 @@
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
 - Optional web admin UI (off by default): settings review and save, prompts with a diff, chats, access, status and statistics views in the browser, with Telegram sign-in
+- Optional `historyd` daemon that keeps conversation history and image descriptions in RAM across bot restarts and updates (see [External history daemon](docs/external_history.md))
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 
 ## Configuration
@@ -49,12 +50,12 @@ under its prefixes that it does not read.
 | `LLM__IMAGE_RECOGNITION__MINIMAX_VLM__TIMEOUT`      | Per-request timeout for MiniMax VLM calls. Accepts Go duration strings.                                            | No       | `60s`                    |
 | `LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__BASE_URL`   | Optional dedicated OpenAI-compatible endpoint for image recognition. Empty reuses the conversational backend.      | No       | empty                    |
 | `LLM__IMAGE_RECOGNITION__OPENAI_COMPAT__API_TOKEN`  | Token for the dedicated image endpoint. Only valid together with its `BASE_URL`.                                  | No       | empty                    |
-| `STATE__MAX_BYTES`                                  | Soft total in-memory state budget in bytes                                                                        | No       | `268435456`              |
-| `STATE__HISTORY_MAX_BYTES`                          | Soft history bucket budget in bytes                                                                               | No       | `167772160`              |
-| `STATE__HISTORY_STREAMS_MAX`                        | Maximum number of active conversation scopes kept in RAM                                                          | No       | `1024`                   |
-| `STATE__IMAGE_CACHE_MAX_BYTES`                      | Maximum image-description cache size in bytes                                                                     | No       | `67108864`               |
-| `STATE__IMAGE_CACHE_TTL`                            | TTL for cached image descriptions. Accepts Go duration strings (e.g. `1h`, `24h`).                                | No       | `24h`                    |
-| `STATE__BACKEND`                                    | Where history and the image cache live: `memory` or `remote` (the `historyd` daemon). With `remote` the bot pauses while the daemon cannot be reached and sends outage alerts to `BOT__ADMIN_IDS`; at startup it starts paused only when the daemon cannot be reached, and exits on a rejection or any other non-transient `Hello` error. | No | `memory` |
+| `STATE__MAX_BYTES`                                  | Soft total in-memory state budget in bytes. Ignored with `STATE__BACKEND=remote` (set it on the daemon). | No       | `268435456`              |
+| `STATE__HISTORY_MAX_BYTES`                          | Soft history bucket budget in bytes. Ignored with `STATE__BACKEND=remote` (set it on the daemon). | No       | `167772160`              |
+| `STATE__HISTORY_STREAMS_MAX`                        | Maximum number of active conversation scopes kept in RAM. Ignored with `STATE__BACKEND=remote` (set it on the daemon). | No       | `1024`                   |
+| `STATE__IMAGE_CACHE_MAX_BYTES`                      | Maximum image-description cache size in bytes. Ignored with `STATE__BACKEND=remote` (set it on the daemon). | No       | `67108864`               |
+| `STATE__IMAGE_CACHE_TTL`                            | TTL for cached image descriptions. Accepts Go duration strings (e.g. `1h`, `24h`). Ignored with `STATE__BACKEND=remote` (set it on the daemon). | No       | `24h`                    |
+| `STATE__BACKEND`                                    | Where history and the image cache live: `memory` or `remote` (the [`historyd` daemon](docs/external_history.md)). With `remote` the bot pauses while the daemon cannot be reached and sends outage alerts to `BOT__ADMIN_IDS`; at startup it starts paused only when the daemon cannot be reached, and exits on a rejection or any other non-transient `Hello` error. | No | `memory` |
 | `STATE__REMOTE__URL`                                | Daemon base URL (`http` or `https`, no credentials in it)                                                         | With `remote` | -                   |
 | `STATE__REMOTE__AUTH_TOKEN`                         | Bearer token, equal to the daemon's `HISTORYD__AUTH_TOKEN`                                                        | With `remote` | -                   |
 | `STATE__REMOTE__TIMEOUT`                            | Time budget of one daemon operation, retries included. Accepts Go duration strings.                               | No       | `5s`                     |
@@ -753,7 +754,7 @@ go build -o /tmp/telegram-ollama-reply-bot ./cmd/bot
 ```
 
 The binary requires a subcommand: `bot` runs the Telegram bot, `historyd` the optional history daemon (see
-[`docs/specs/volatile_history_service.md`](docs/specs/volatile_history_service.md)). Started without one (or with an
+[`docs/external_history.md`](docs/external_history.md)). Started without one (or with an
 unknown one) it prints usage and exits with code 2; `help` prints the usage and exits 0. `go run ./cmd/bot bot` works
 the same way.
 
@@ -813,6 +814,15 @@ The conversational LLM uses only the OpenAI-compatible API. For Ollama deploymen
 After the first start, open the admin menu from a DM (`/admin`) and select the generation model in 🌍 Global settings
 ▸ 🤖 Models. The summarize and image recognition models use it until you select different ones.
 
+### Optional history daemon
+
+By default the bot keeps conversation history and the image-description cache in its own memory, so a bot restart or
+update clears them. `historyd` is an optional second container that holds them in RAM instead (nothing is written to
+disk), so they survive bot restarts and updates; the bot reaches it with `STATE__BACKEND=remote`. It needs its own
+container with its own pinned image tag, and a daemon restart still clears the history. The
+[External history daemon](docs/external_history.md) guide covers configuration, deployment, sizing, outages, updates
+and shutdown.
+
 ### Image recognition back-ends
 
 Image recognition is extracted behind its own recognizer layer and supports two back-ends, selected in the admin
@@ -858,3 +868,5 @@ and its reply chain only.
 An example Compose-based deployment is maintained in the existing stack repository:
 
 https://git.skobk.in/skobkin/docker-stacks/src/branch/master/telegram-llm-bot
+
+The remote history backend needs a second service for `historyd`; the [External history daemon](docs/external_history.md#deployment) guide shows the relevant Compose keys.
