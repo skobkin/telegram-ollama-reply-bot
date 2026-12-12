@@ -690,10 +690,12 @@ To enable it:
 1. Set `HTTP__LISTEN_ADDR` (for example `:8080`), `WEB__ENABLED=true` and `WEB__PUBLIC_URL`, the `https://` origin the
    admin's browser opens (for example `https://bot.example.com`; no path, the UI is served at the root of its own
    host name).
-2. Set up the Telegram login for the bot: in @BotFather, open the bot's Login Widget settings and add two Allowed URLs:
-   the site origin (`WEB__PUBLIC_URL`) and `<public URL>/auth/callback`, for example `https://bot.example.com` and
-   `https://bot.example.com/auth/callback`. Copy the Client Secret from the same Login Widget settings into
-   `WEB__OIDC__CLIENT_SECRET`. The client ID is the bot's own numeric ID; the bot reads it from Telegram itself.
+2. Set up the Telegram login for the bot: in @BotFather, open the bot's Login Widget settings and add
+   `<public URL>/auth/callback` to Redirect URIs, for example `https://bot.example.com/auth/callback`; it must match
+   exactly. Trusted Origins can stay empty: the bot exchanges the sign-in code from the server, not from the browser.
+   Keep the signing algorithm at its default, `RS256`; the bot refuses ID tokens signed with any other algorithm.
+   Copy the Client Secret from the same Login Widget settings into `WEB__OIDC__CLIENT_SECRET`. The client ID is the
+   bot's own numeric ID; the bot reads it from Telegram itself.
 3. Restart the bot and open `WEB__PUBLIC_URL`. Sign in with Telegram; an account that is not in `BOT__ADMIN_IDS` is
    refused.
 

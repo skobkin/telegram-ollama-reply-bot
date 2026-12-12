@@ -217,9 +217,9 @@ No database change is needed. Nothing changes until you set one of the new varia
   `X-Forwarded-For`). With `WEB__ENABLED=true` the bot refuses to start unless `HTTP__LISTEN_ADDR`, `WEB__PUBLIC_URL`
   and the client secret are all set. The secret is scrubbed from logs and error reports.
 - **To enable the web UI**: set the three required variables above together with `HTTP__LISTEN_ADDR`, then, in
-  @BotFather, open the bot's Login Widget settings and add two Allowed URLs: your `WEB__PUBLIC_URL` origin and
-  `<WEB__PUBLIC_URL>/auth/callback`. The Client Secret shown in the same Login Widget settings is the value of
-  `WEB__OIDC__CLIENT_SECRET`. Put a reverse proxy in front for TLS; the UI must be served at the root of its own host
+  @BotFather, open the bot's Login Widget settings, add `<WEB__PUBLIC_URL>/auth/callback` to Redirect URIs (Trusted
+  Origins is not needed) and keep the signing algorithm at its default, `RS256`. The Client Secret shown in the same
+  Login Widget settings is the value of `WEB__OIDC__CLIENT_SECRET`. Put a reverse proxy in front for TLS; the UI must be served at the root of its own host
   name, and both the admin's browser and the bot must reach `oauth.telegram.org`. No forward-auth exception is needed.
   The README ("Web admin UI") has the details.
 - **Not yet verified against Telegram**: the sign-in flow was built from Telegram's documented OpenID Connect protocol

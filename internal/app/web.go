@@ -10,8 +10,8 @@ import (
 	"telegram-ollama-reply-bot/internal/web/auth/telegramoidc"
 )
 
-// webCallbackPath is the path BotFather's Allowed URLs must include, under the
-// public URL.
+// webCallbackPath is the path, under the public URL, that must be registered
+// in BotFather's Redirect URIs.
 const webCallbackPath = "/auth/callback"
 
 // newWebHandler builds the web admin UI with Telegram OIDC sign-in. botID is

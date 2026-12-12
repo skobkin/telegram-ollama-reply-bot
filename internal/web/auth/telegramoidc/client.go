@@ -53,7 +53,7 @@ type Config struct {
 	BotID int64
 	// ClientSecret is the Client Secret from BotFather's Login Widget section.
 	ClientSecret string
-	// RedirectURL is the callback registered as an Allowed URL.
+	// RedirectURL is the callback registered in BotFather's Redirect URIs.
 	RedirectURL string
 	// HTTPClient performs token and JWKS requests. The default honours the
 	// standard proxy environment variables and has a 15 s timeout.
