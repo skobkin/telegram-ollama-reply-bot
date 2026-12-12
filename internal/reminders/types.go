@@ -19,6 +19,39 @@ const (
 	ScheduleTypeMonthly       ScheduleType = "monthly"
 )
 
+// State is the lifecycle state of a scheduled item. The scheduler loads every
+// live state, but only StateActive items are delivered (see schedulable).
+type State string
+
+const (
+	// StateActive items are delivered when due.
+	StateActive State = "active"
+	// StatePaused items are kept, never delivered and never advanced, until an
+	// admin resumes them.
+	StatePaused State = "paused"
+	// StateDone items were removed or completed and never come back.
+	StateDone State = "done"
+)
+
+// Live reports whether the state keeps the item in the scheduler's working set
+// (and in the default admin list): everything except StateDone.
+func (s State) Live() bool {
+	return s == StateActive || s == StatePaused
+}
+
+// Valid reports whether s is a state the store accepts.
+func (s State) Valid() bool {
+	return s.Live() || s == StateDone
+}
+
+// schedulable is the single predicate deciding whether the scheduler may wait
+// for or deliver an item. nextWait, processDue and deliverDue all use it, so an
+// overdue paused item can neither make nextWait return zero (a busy loop) nor
+// be delivered.
+func schedulable(r Reminder) bool {
+	return r.State == StateActive
+}
+
 type WeekdayMask uint8
 
 type Schedule struct {
@@ -38,7 +71,7 @@ type Reminder struct {
 	Schedule        Schedule
 	NextDueAt       time.Time
 	LastDeliveredAt time.Time
-	Active          bool
+	State           State
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
@@ -69,16 +102,45 @@ type UpdateRequest struct {
 	TimeOfDay     string   `json:"time_of_day"`
 }
 
+// ListFilter selects reminders for ListReminders. A zero ChatID matches every
+// chat. Empty States selects the live states (active and paused), so removed
+// and completed items are listed only when StateDone is asked for.
+type ListFilter struct {
+	ChatID int64
+	States []State
+}
+
+// StatesOrLive returns the filter's states, or the live states when none are
+// set.
+func (f ListFilter) StatesOrLive() []State {
+	if len(f.States) == 0 {
+		return []State{StateActive, StatePaused}
+	}
+
+	return f.States
+}
+
 type Store interface {
 	CreateReminder(ctx context.Context, reminder Reminder) error
-	ListActiveReminders(ctx context.Context, chatID int64) ([]Reminder, error)
+	// ListReminders returns the matching reminders ordered by next due time and
+	// ID. The scheduler loads its working set with an empty filter.
+	ListReminders(ctx context.Context, filter ListFilter) ([]Reminder, error)
 	GetReminder(ctx context.Context, reminderID string) (Reminder, bool, error)
-	LoadActiveReminders(ctx context.Context) ([]Reminder, error)
-	UpdateReminderDelivery(ctx context.Context, reminderID string, deliveredAt time.Time, nextDueAt time.Time, active bool) error
+	// UpdateReminderDelivery records a handled occurrence: the delivery time,
+	// the next due time and the state after it (StateActive for a recurring
+	// reminder, StateDone for a completed one-shot).
+	UpdateReminderDelivery(ctx context.Context, reminderID string, deliveredAt time.Time, nextDueAt time.Time, state State) error
+	// CancelReminder marks a reminder done, whatever its state.
 	CancelReminder(ctx context.Context, reminderID string) error
+	// SetReminderState moves a live reminder to state (active or paused) and
+	// sets its next due time, keeping the is_active downgrade mirror in step
+	// (1 only for StateActive). It reports ErrReminderNotFound when the
+	// reminder is missing or already done, and never revives a done one.
+	SetReminderState(ctx context.Context, reminderID string, state State, nextDueAt time.Time) error
 	// UpdateReminder replaces the text, schedule, next due time and update time
-	// of an active reminder and reports ErrReminderNotFound when no active
-	// reminder has the ID. Creator, chat, topic and delivery history are kept.
+	// of a live (active or paused) reminder, keeping its state, and reports
+	// ErrReminderNotFound when no live reminder has the ID. Creator, chat,
+	// topic and delivery history are kept.
 	UpdateReminder(ctx context.Context, reminder Reminder) error
 	// UpdateReminderLastDelivered records a delivery without touching the
 	// schedule or the active state, for a reminder changed during its delivery.

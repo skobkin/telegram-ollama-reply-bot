@@ -770,6 +770,10 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: var(--sp-3) 0 0; }
 .overrides td.cell-set { background: var(--changed-bg); white-space: nowrap; }
 .overrides td.cell-empty { color: var(--muted); }
+/* Schedule: the list cell keeps a one-line text and wraps it; the detail text
+   keeps the item's line breaks. */
+.schedule-text-cell { min-width: 12rem; overflow-wrap: anywhere; }
+.schedule-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ===== 16. Table variants ===== */
 /*

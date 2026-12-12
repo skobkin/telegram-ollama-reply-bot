@@ -25,10 +25,10 @@ func (s *scheduleStoreStub) CreateReminder(_ context.Context, reminder reminders
 	return nil
 }
 
-func (s *scheduleStoreStub) ListActiveReminders(_ context.Context, chatID int64) ([]reminders.Reminder, error) {
+func (s *scheduleStoreStub) ListReminders(_ context.Context, filter reminders.ListFilter) ([]reminders.Reminder, error) {
 	result := make([]reminders.Reminder, 0, len(s.items))
 	for _, reminder := range s.items {
-		if reminder.Active && reminder.Scope.ChatID == chatID {
+		if reminder.State.Live() && (filter.ChatID == 0 || reminder.Scope.ChatID == filter.ChatID) {
 			result = append(result, reminder)
 		}
 	}
@@ -42,17 +42,13 @@ func (s *scheduleStoreStub) GetReminder(_ context.Context, id string) (reminders
 	return reminder, ok, nil
 }
 
-func (s *scheduleStoreStub) LoadActiveReminders(context.Context) ([]reminders.Reminder, error) {
-	return nil, nil
-}
-
-func (s *scheduleStoreStub) UpdateReminderDelivery(context.Context, string, time.Time, time.Time, bool) error {
+func (s *scheduleStoreStub) UpdateReminderDelivery(context.Context, string, time.Time, time.Time, reminders.State) error {
 	return nil
 }
 
 func (s *scheduleStoreStub) CancelReminder(_ context.Context, id string) error {
 	reminder := s.items[id]
-	reminder.Active = false
+	reminder.State = reminders.StateDone
 	s.items[id] = reminder
 
 	return nil
@@ -60,7 +56,7 @@ func (s *scheduleStoreStub) CancelReminder(_ context.Context, id string) error {
 
 func (s *scheduleStoreStub) UpdateReminder(_ context.Context, reminder reminders.Reminder) error {
 	stored, ok := s.items[reminder.ID]
-	if !ok || !stored.Active {
+	if !ok || !stored.State.Live() {
 		return reminders.ErrReminderNotFound
 	}
 	stored.Text = reminder.Text
@@ -72,6 +68,18 @@ func (s *scheduleStoreStub) UpdateReminder(_ context.Context, reminder reminders
 	return nil
 }
 
+func (s *scheduleStoreStub) SetReminderState(_ context.Context, id string, state reminders.State, nextDueAt time.Time) error {
+	reminder, ok := s.items[id]
+	if !ok || !reminder.State.Live() {
+		return reminders.ErrReminderNotFound
+	}
+	reminder.State = state
+	reminder.NextDueAt = nextDueAt
+	s.items[id] = reminder
+
+	return nil
+}
+
 func (s *scheduleStoreStub) UpdateReminderLastDelivered(context.Context, string, time.Time) error {
 	return nil
 }
@@ -79,7 +87,7 @@ func (s *scheduleStoreStub) UpdateReminderLastDelivered(context.Context, string,
 // scheduleRuntime holds one active reminder of user 7 in chat 1.
 func scheduleRuntime() (*Runtime, *scheduleStoreStub) {
 	store := &scheduleStoreStub{items: map[string]reminders.Reminder{
-		"rem_1": {ID: "rem_1", Scope: state.ConversationScope{ChatID: 1}, CreatorUserID: 7, Active: true},
+		"rem_1": {ID: "rem_1", Scope: state.ConversationScope{ChatID: 1}, CreatorUserID: 7, State: reminders.StateActive},
 	}}
 	service := reminders.NewService(store, nil, []int64{scheduleAdminID}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -108,7 +116,7 @@ func TestRemoveScheduleItemRefusedOnProactiveTurn(t *testing.T) {
 		if !errors.As(err, &toolErr) || toolErr.Code != "explicit_request_required" {
 			t.Fatalf("requester %d: error = %v, want explicit_request_required", requester, err)
 		}
-		if !store.items["rem_1"].Active {
+		if store.items["rem_1"].State != reminders.StateActive {
 			t.Fatalf("requester %d: reminder was cancelled on a proactive turn", requester)
 		}
 	}
@@ -122,14 +130,14 @@ func TestRemoveScheduleItemUsesRequestChat(t *testing.T) {
 	if !errors.Is(err, reminders.ErrReminderNotFound) {
 		t.Fatalf("error = %v, want ErrReminderNotFound", err)
 	}
-	if !store.items["rem_1"].Active {
+	if store.items["rem_1"].State != reminders.StateActive {
 		t.Fatal("reminder of another chat was cancelled")
 	}
 
 	if _, err := runtime.removeScheduleItem(context.Background(), scheduleCall(1, 7), removeRem1); err != nil {
 		t.Fatalf("creator removal error = %v", err)
 	}
-	if store.items["rem_1"].Active {
+	if store.items["rem_1"].State == reminders.StateActive {
 		t.Fatal("expected the reminder to be cancelled")
 	}
 }

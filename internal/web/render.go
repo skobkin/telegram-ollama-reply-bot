@@ -36,9 +36,17 @@ type NavItem struct {
 }
 
 // navItems returns the navigation of this server, in display order. It is
-// built per server so that an entry whose dependency is not configured can be
-// left out; every entry is present for now.
+// built per server so that an entry whose dependency is not configured (the
+// schedule pages) is left out.
 func (s *Server) navItems() []NavItem {
+	chats := []NavItem{
+		{Key: "chats-list", Label: "List", Href: "/chats"},
+		{Key: "chats-overrides", Label: "Overrides", Href: "/chats/overrides"},
+	}
+	if s.deps.Schedule != nil {
+		chats = append(chats, NavItem{Key: "chats-schedule", Label: "Schedule", Href: "/schedule"})
+	}
+
 	return buildNav([]NavItem{
 		{Key: "status", Label: "Status", Href: "/status"},
 		{Key: "settings", Label: "Settings", Children: []NavItem{
@@ -46,10 +54,7 @@ func (s *Server) navItems() []NavItem {
 			{Key: "global-prompts", Label: "Prompts", Href: "/global/prompts"},
 			{Key: "global-backup", Label: "Backup", Href: "/global/backup"},
 		}},
-		{Key: "chats", Label: "Chats", Children: []NavItem{
-			{Key: "chats-list", Label: "List", Href: "/chats"},
-			{Key: "chats-overrides", Label: "Overrides", Href: "/chats/overrides"},
-		}},
+		{Key: "chats", Label: "Chats", Children: chats},
 		{Key: "access", Label: "Access", Href: "/access"},
 		{Key: "statistics", Label: "Statistics", Href: "/statistics"},
 	})

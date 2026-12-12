@@ -830,9 +830,11 @@ func Run(ctx context.Context) (runErr error) {
 			// The same persister the Telegram menu uses acknowledges statistics resets.
 			StatsPersistence: statsPersister,
 			Models:           newWebModelLister(chatDiscovery, visionDiscovery, systemOneDiscovery, imageGenDiscovery),
-			BuildInfo:        web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
-			StartedAt:        startedAt,
-			UnreadEnv:        config.UnreadEnvVars(os.Environ()),
+			// The same service the model's schedule tools use; the schedule pages manage every chat's items.
+			Schedule:  reminderService,
+			BuildInfo: web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
+			StartedAt: startedAt,
+			UnreadEnv: config.UnreadEnvVars(os.Environ()),
 			// The same live block as /stats and the Telegram statistics screen.
 			LiveStatus: liveStatus,
 			Logger:     logManager.Logger("web"),

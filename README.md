@@ -313,6 +313,10 @@ Reminder behavior in the first implementation slice:
 - changing a schedule takes the full new schedule, including `schedule_type`; an update is a single write, so a
   rejected or failed change leaves the reminder as it was, and the topic stays as stored
 - an update or removal that lands while the reminder is being delivered is not overwritten by that delivery
+- a reminder has a state: `active`, `paused` or `done` (removed or completed). A paused reminder is kept across
+  restarts but never delivered or advanced; resuming moves a recurring one to its next future occurrence (missed
+  occurrences are not delivered) and delivers an overdue one-shot at once. `list_chat_schedule` reports the state, and a
+  paused reminder can still be updated (it stays paused) or removed
 - messages sent anonymously or on behalf of a channel identify no user, so they can neither create, update nor remove
   reminders
 

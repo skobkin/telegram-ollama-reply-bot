@@ -173,9 +173,19 @@ func (s *Service) lockWrite(ctx context.Context) error {
 func (s *Service) unlockWrite() { <-s.writeSem }
 
 func (s *Service) Run(ctx context.Context) error {
-	loaded, err := s.store.LoadActiveReminders(ctx)
+	// Paused items are loaded too: they stay in the working set so that a
+	// resume after a restart finds them; schedulable keeps them out of the
+	// wait and the delivery. The write lock covers the load and the fill, so a
+	// Pause or AdminRemove at boot cannot be overwritten by the stale copy.
+	if err := s.lockWrite(ctx); err != nil {
+		// Only a cancelled context fails the lock: shutdown, like the loop below.
+		return nil //nolint:nilerr // shutdown before the first load is a clean stop
+	}
+	loaded, err := s.store.ListReminders(ctx, ListFilter{})
 	if err != nil {
-		return fmt.Errorf("load active reminders: %w", err)
+		s.unlockWrite()
+
+		return fmt.Errorf("load reminders: %w", err)
 	}
 
 	s.mu.Lock()
@@ -183,6 +193,7 @@ func (s *Service) Run(ctx context.Context) error {
 		s.reminders[reminder.ID] = reminder
 	}
 	s.mu.Unlock()
+	s.unlockWrite()
 	s.signalWake()
 
 	for {
@@ -216,8 +227,14 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
+// ListChatReminders returns the live (active and paused) reminders of one chat
+// ordered by due time; State tells them apart.
 func (s *Service) ListChatReminders(ctx context.Context, chatID int64) ([]Reminder, error) {
-	result, err := s.store.ListActiveReminders(ctx, chatID)
+	if chatID == 0 {
+		// A zero ChatID would mean "every chat" to the store.
+		return nil, nil
+	}
+	result, err := s.store.ListReminders(ctx, ListFilter{ChatID: chatID})
 	if err != nil {
 		return nil, err
 	}
@@ -280,20 +297,20 @@ func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationSc
 	s.mu.Unlock()
 	s.signalWake()
 
-	reminder.Active = false
+	reminder.State = StateDone
 
 	return reminder, nil
 }
 
-// manageableReminder loads an active reminder of the request's chat that the
-// requester may change. A reminder of another chat is reported as not found.
+// manageableReminder loads a live (active or paused) reminder of the request's
+// chat that the requester may change. A reminder of another chat is reported as not found.
 // The caller holds writeMu.
 func (s *Service) manageableReminder(ctx context.Context, scope state.ConversationScope, requesterUserID int64, reminderID string) (Reminder, error) {
 	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
 	if err != nil {
 		return Reminder{}, err
 	}
-	if !ok || !reminder.Active || reminder.Scope.ChatID != scope.ChatID {
+	if !ok || !reminder.State.Live() || reminder.Scope.ChatID != scope.ChatID {
 		return Reminder{}, ErrReminderNotFound
 	}
 	if !s.CanManage(reminder, requesterUserID) {
@@ -390,7 +407,7 @@ func (s *Service) nextWait() time.Duration {
 	now := s.now()
 	wait := time.Duration(-1)
 	for _, reminder := range s.reminders {
-		if !reminder.Active {
+		if !schedulable(reminder) {
 			continue
 		}
 		delta := reminder.NextDueAt.Sub(now)
@@ -419,7 +436,7 @@ func (s *Service) processDue(ctx context.Context) {
 	s.mu.Lock()
 	due := make([]Reminder, 0)
 	for _, reminder := range s.reminders {
-		if !reminder.Active || reminder.NextDueAt.After(now) {
+		if !schedulable(reminder) || reminder.NextDueAt.After(now) {
 			continue
 		}
 		if s.nextAttempt[reminder.ID].After(now) {
@@ -462,7 +479,7 @@ func (s *Service) deliverDue(ctx context.Context, reminderID string) error {
 	reminder, ok := s.reminders[reminderID]
 	backoff := s.nextAttempt[reminderID]
 	s.mu.Unlock()
-	if !ok || !reminder.Active || reminder.NextDueAt.After(now) || backoff.After(now) {
+	if !ok || !schedulable(reminder) || reminder.NextDueAt.After(now) || backoff.After(now) {
 		return nil
 	}
 
@@ -568,11 +585,15 @@ func (s *Service) recordDelivery(ctx context.Context, reminder Reminder, deliver
 	}
 	// Rows are never deleted, so a missing one is not a change to protect;
 	// the plain write below matches nothing then.
-	if found && (!stored.Active || changedSince(stored, reminder)) {
+	if found && (!schedulable(stored) || changedSince(stored, reminder)) {
 		return s.recordDeliveryOnly(ctx, reminder.ID, stored, deliveredAt)
 	}
 
-	if err := s.store.UpdateReminderDelivery(ctx, reminder.ID, deliveredAt, nextDue, active); err != nil {
+	nextState := StateDone
+	if active {
+		nextState = StateActive
+	}
+	if err := s.store.UpdateReminderDelivery(ctx, reminder.ID, deliveredAt, nextDue, nextState); err != nil {
 		return err
 	}
 
@@ -583,7 +604,7 @@ func (s *Service) recordDelivery(ctx context.Context, reminder Reminder, deliver
 	} else {
 		reminder.LastDeliveredAt = deliveredAt
 		reminder.NextDueAt = nextDue
-		reminder.Active = true
+		reminder.State = StateActive
 		reminder.UpdatedAt = deliveredAt
 		s.reminders[reminder.ID] = reminder
 	}
@@ -602,7 +623,7 @@ func (s *Service) recordDeliveryOnly(ctx context.Context, reminderID string, sto
 
 	s.mu.Lock()
 	delete(s.nextAttempt, reminderID)
-	if stored.Active {
+	if stored.State.Live() {
 		stored.LastDeliveredAt = deliveredAt
 		s.reminders[reminderID] = stored
 	} else {
@@ -646,7 +667,7 @@ func (s *Service) deferRetry(reminderID string) {
 
 func computeDeliveryWindow(reminder Reminder, now time.Time) (time.Time, time.Time, bool, error) {
 	if reminder.NextDueAt.After(now) {
-		return time.Time{}, time.Time{}, reminder.Active, fmt.Errorf("reminder %s is not due yet", reminder.ID)
+		return time.Time{}, time.Time{}, schedulable(reminder), fmt.Errorf("reminder %s is not due yet", reminder.ID)
 	}
 
 	switch reminder.Schedule.Type {
@@ -721,7 +742,7 @@ func (s *Service) buildReminder(scope state.ConversationScope, creatorUserID int
 		Text:          req.Text,
 		Schedule:      schedule,
 		NextDueAt:     wholeSeconds(nextDueAt),
-		Active:        true,
+		State:         StateActive,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}, nil

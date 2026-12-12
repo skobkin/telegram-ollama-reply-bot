@@ -54,7 +54,7 @@ func dueReminder() Reminder {
 		Text:      "water plants",
 		Schedule:  Schedule{Type: ScheduleTypeOneShot},
 		NextDueAt: time.Date(2026, 4, 20, 9, 0, 0, 0, time.UTC),
-		Active:    true,
+		State:     StateActive,
 	}
 }
 
@@ -89,7 +89,7 @@ func TestDeliveredReminderIsRecordedInHistory(t *testing.T) {
 	if got.msg.Text != "Reminder: water plants" || got.msg.MessageID != 321 || !got.msg.CreatedAt.Equal(sentAt) {
 		t.Errorf("message = %+v", got.msg)
 	}
-	if store.items["rem_1"].Active {
+	if store.items["rem_1"].State == StateActive {
 		t.Error("a delivered one-shot reminder must complete")
 	}
 }
@@ -160,7 +160,7 @@ func TestDeliveryWithoutRecorderStillWorks(t *testing.T) {
 	if err := svc.deliverReminder(context.Background(), dueReminder()); err != nil {
 		t.Fatal(err)
 	}
-	if store.items["rem_1"].Active {
+	if store.items["rem_1"].State == StateActive {
 		t.Fatal("delivery must complete without a recorder")
 	}
 }

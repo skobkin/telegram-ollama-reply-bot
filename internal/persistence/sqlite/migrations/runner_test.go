@@ -376,6 +376,12 @@ CREATE TABLE prompt_templates (
   updated_by INTEGER NOT NULL,
   PRIMARY KEY (scope_type, scope_id, feature)
 );
+CREATE TABLE reminders (
+  id TEXT PRIMARY KEY,
+  chat_id INTEGER NOT NULL,
+  is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+  next_due_at TEXT NOT NULL
+);
 PRAGMA user_version = 4;
 `); err != nil {
 		t.Fatalf("prepare old schema: %v", err)

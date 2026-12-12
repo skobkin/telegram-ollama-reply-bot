@@ -6,7 +6,30 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"telegram-ollama-reply-bot/internal/reminders"
 )
+
+func TestActiveNavSchedule(t *testing.T) {
+	t.Parallel()
+
+	with := (&Server{deps: Deps{Schedule: &reminders.Service{}}}).navItems()
+	without := (&Server{}).navItems()
+
+	for _, path := range []string{"/schedule", "/schedule/rem_1", "/schedule/rem_1/remove"} {
+		if key, label, group := activeNav(with, path); key != "chats-schedule" || label != "Schedule" || group != "chats" {
+			t.Errorf("activeNav(%q) = %q, %q, %q; want chats-schedule, Schedule, chats", path, key, label, group)
+		}
+
+		if key, _, _ := activeNav(without, path); key != "" {
+			t.Errorf("activeNav(%q) without the schedule = %q, want none", path, key)
+		}
+	}
+
+	if key, _, _ := activeNav(with, "/scheduled"); key != "" {
+		t.Errorf("activeNav(/scheduled) = %q, want none", key)
+	}
+}
 
 func TestActiveNav(t *testing.T) {
 	t.Parallel()

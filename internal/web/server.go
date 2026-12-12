@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/reminders"
 	"telegram-ollama-reply-bot/internal/statistics"
 	"telegram-ollama-reply-bot/internal/web/ui"
 )
@@ -36,6 +37,18 @@ type ModelLister interface {
 // contract the Telegram menu uses (statistics.Persister).
 type StatsResetter interface {
 	EnsureDurable(ctx context.Context, dataset string, generation uint64) statistics.DurableOutcome
+}
+
+// ScheduleAdmin is what the schedule pages need from the reminder service.
+// The actor ID is the signed-in administrator, for the audit trail.
+type ScheduleAdmin interface {
+	// ListAll returns the items of every chat that match the filter.
+	ListAll(ctx context.Context, filter reminders.ListFilter) ([]reminders.Reminder, error)
+	// AdminGet returns one item of any state, or reminders.ErrReminderNotFound.
+	AdminGet(ctx context.Context, id string) (reminders.Reminder, error)
+	AdminRemove(ctx context.Context, id string, actorID int64) (reminders.ActionResult, error)
+	Pause(ctx context.Context, id string, actorID int64) (reminders.ActionResult, error)
+	Resume(ctx context.Context, id string, actorID int64, now time.Time) (reminders.ActionResult, error)
 }
 
 // BuildInfo identifies the running build.
@@ -60,6 +73,9 @@ type Deps struct {
 	StartedAt time.Time
 	// UnreadEnv names environment variables that are set but not read.
 	UnreadEnv []string
+	// Schedule manages the scheduled items of every chat. Nil leaves the
+	// schedule pages out.
+	Schedule ScheduleAdmin
 	// LiveStatus computes the status page's live history and alerts
 	// blocks, once per request. Nil leaves them out.
 	LiveStatus func(context.Context) statistics.LiveStatus
@@ -230,6 +246,7 @@ func (s *Server) routes() {
 	s.registerAccessRoutes()
 	s.registerBackupRoutes()
 	s.registerStatsRoutes()
+	s.registerScheduleRoutes()
 	s.registerStaticRoutes()
 
 	// Everything else: the not-found page for a signed-in admin, the sign-in

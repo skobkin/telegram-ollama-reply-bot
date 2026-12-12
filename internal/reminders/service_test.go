@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ type storeStub struct {
 	// getErr, deliveryErr and lastDeliveredErr make GetReminder,
 	// UpdateReminderDelivery and UpdateReminderLastDelivered fail.
 	getErr, deliveryErr, lastDeliveredErr error
+	// setStateCalls and cancelCalls count the writes of the admin actions.
+	setStateCalls, cancelCalls int
 }
 
 func newStoreStub() *storeStub {
@@ -32,10 +35,13 @@ func (s *storeStub) CreateReminder(_ context.Context, reminder Reminder) error {
 	return nil
 }
 
-func (s *storeStub) ListActiveReminders(_ context.Context, chatID int64) ([]Reminder, error) {
+func (s *storeStub) ListReminders(_ context.Context, filter ListFilter) ([]Reminder, error) {
 	result := make([]Reminder, 0)
 	for _, reminder := range s.items {
-		if reminder.Active && reminder.Scope.ChatID == chatID {
+		if filter.ChatID != 0 && reminder.Scope.ChatID != filter.ChatID {
+			continue
+		}
+		if slices.Contains(filter.StatesOrLive(), reminder.State) {
 			result = append(result, reminder)
 		}
 	}
@@ -52,25 +58,14 @@ func (s *storeStub) GetReminder(_ context.Context, reminderID string) (Reminder,
 	return reminder, ok, nil
 }
 
-func (s *storeStub) LoadActiveReminders(_ context.Context) ([]Reminder, error) {
-	result := make([]Reminder, 0)
-	for _, reminder := range s.items {
-		if reminder.Active {
-			result = append(result, reminder)
-		}
-	}
-
-	return result, nil
-}
-
-func (s *storeStub) UpdateReminderDelivery(_ context.Context, reminderID string, deliveredAt time.Time, nextDueAt time.Time, active bool) error {
+func (s *storeStub) UpdateReminderDelivery(_ context.Context, reminderID string, deliveredAt time.Time, nextDueAt time.Time, state State) error {
 	if s.deliveryErr != nil {
 		return s.deliveryErr
 	}
 	reminder := s.items[reminderID]
 	reminder.LastDeliveredAt = deliveredAt
 	reminder.NextDueAt = nextDueAt
-	reminder.Active = active
+	reminder.State = state
 	reminder.UpdatedAt = deliveredAt
 	s.items[reminderID] = reminder
 
@@ -78,8 +73,22 @@ func (s *storeStub) UpdateReminderDelivery(_ context.Context, reminderID string,
 }
 
 func (s *storeStub) CancelReminder(_ context.Context, reminderID string) error {
+	s.cancelCalls++
 	reminder := s.items[reminderID]
-	reminder.Active = false
+	reminder.State = StateDone
+	s.items[reminderID] = reminder
+
+	return nil
+}
+
+func (s *storeStub) SetReminderState(_ context.Context, reminderID string, state State, nextDueAt time.Time) error {
+	reminder, ok := s.items[reminderID]
+	if !ok || !reminder.State.Live() {
+		return ErrReminderNotFound
+	}
+	s.setStateCalls++
+	reminder.State = state
+	reminder.NextDueAt = nextDueAt
 	s.items[reminderID] = reminder
 
 	return nil
@@ -87,7 +96,7 @@ func (s *storeStub) CancelReminder(_ context.Context, reminderID string) error {
 
 func (s *storeStub) UpdateReminder(_ context.Context, reminder Reminder) error {
 	stored, ok := s.items[reminder.ID]
-	if !ok || !stored.Active {
+	if !ok || !stored.State.Live() {
 		return ErrReminderNotFound
 	}
 	stored.Text = reminder.Text
@@ -136,7 +145,7 @@ func TestAddReminderComputesMonthlySchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddReminder() error = %v", err)
 	}
-	if !reminder.Active {
+	if reminder.State != StateActive {
 		t.Fatal("expected reminder to be active")
 	}
 	if reminder.NextDueAt.IsZero() {
@@ -153,7 +162,7 @@ func TestRemoveReminderChecksOwnership(t *testing.T) {
 		Text:          "x",
 		Schedule:      Schedule{Type: ScheduleTypeOneShot},
 		NextDueAt:     time.Now().Add(time.Hour),
-		Active:        true,
+		State:         StateActive,
 	}
 	store.items[reminder.ID] = reminder
 
@@ -184,14 +193,14 @@ func TestRemoveReminderScopeAndIdentity(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newStoreStub()
-			store.items["rem_1"] = Reminder{ID: "rem_1", Scope: state.ConversationScope{ChatID: 1}, CreatorUserID: tc.creator, Active: true}
+			store.items["rem_1"] = Reminder{ID: "rem_1", Scope: state.ConversationScope{ChatID: 1}, CreatorUserID: tc.creator, State: StateActive}
 			svc := NewService(store, &senderStub{}, []int64{adminID}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 			_, err := svc.RemoveReminder(context.Background(), state.ConversationScope{ChatID: tc.chatID, TopicID: tc.topicID}, tc.requester, "rem_1")
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("RemoveReminder() error = %v, want %v", err, tc.want)
 			}
-			if got := store.items["rem_1"].Active; got != (tc.want != nil) {
+			if got := store.items["rem_1"].State == StateActive; got != (tc.want != nil) {
 				t.Fatalf("reminder active = %v after error %v", got, err)
 			}
 		})
@@ -224,7 +233,7 @@ func TestComputeDeliveryWindowKeepsOnlyLatestMissedRecurringOccurrence(t *testin
 			Type:          ScheduleTypeIntervalDays,
 			IntervalValue: 1,
 		},
-		Active: true,
+		State: StateActive,
 	}
 
 	occurrence, next, active, err := computeDeliveryWindow(reminder, time.Date(2026, 4, 23, 9, 0, 0, 0, time.UTC))

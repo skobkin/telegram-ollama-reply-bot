@@ -200,7 +200,7 @@ func TestReplaceConfigurationLeavesEverythingElseAlone(t *testing.T) {
 	if err := store.CreateReminder(ctx, reminders.Reminder{
 		ID: "r1", Scope: state.ConversationScope{ChatID: -1001}, CreatorUserID: 3, Text: "water the plants",
 		Schedule:  reminders.Schedule{Type: reminders.ScheduleTypeMonthly, Timezone: "UTC", DayOfMonth: 20, TimeOfDayMinutes: 600},
-		NextDueAt: createdAt.Add(time.Hour), Active: true, CreatedAt: createdAt, UpdatedAt: createdAt,
+		NextDueAt: createdAt.Add(time.Hour), State: reminders.StateActive, CreatedAt: createdAt, UpdatedAt: createdAt,
 	}); err != nil {
 		t.Fatalf("seed reminder: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestReplaceConfigurationLeavesEverythingElseAlone(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(chatsBefore, chatsAfter) {
 		t.Errorf("the chat catalog changed: %+v -> %+v (%v)", chatsBefore, chatsAfter, err)
 	}
-	active, err := store.LoadActiveReminders(ctx)
+	active, err := store.ListReminders(ctx, reminders.ListFilter{})
 	if err != nil || len(active) != 1 || active[0].Text != "water the plants" {
 		t.Errorf("reminders = %+v (%v)", active, err)
 	}

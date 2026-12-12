@@ -100,7 +100,7 @@ func TestSendTimeoutKeepsOccurrenceAndRetriesLater(t *testing.T) {
 		t.Fatalf("sent = %d after the backoff, want 1", len(retry.sent))
 	}
 	stored := store.items["rem_1"]
-	if !stored.Active || !stored.NextDueAt.After(later) || !stored.LastDeliveredAt.Equal(later) {
+	if stored.State != StateActive || !stored.NextDueAt.After(later) || !stored.LastDeliveredAt.Equal(later) {
 		t.Fatalf("the retried delivery did not advance the schedule: %+v", stored)
 	}
 	if _, ok := svc.nextAttempt["rem_1"]; ok {

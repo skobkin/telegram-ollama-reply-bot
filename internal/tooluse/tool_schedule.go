@@ -26,6 +26,7 @@ func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ j
 			"text":            item.Text,
 			"summary":         reminders.ScheduleSummary(item),
 			"next_due_at":     item.NextDueAt.Format(time.RFC3339),
+			"state":           string(item.State),
 			"topic_id":        item.Scope.TopicID,
 			"creator_user_id": item.CreatorUserID,
 			"can_manage":      r.reminders.CanManage(item, requesterUserID(callCtx)),
@@ -34,7 +35,7 @@ func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ j
 
 	toolResult := toolResult{
 		Status:  "ok",
-		Summary: fmt.Sprintf("Found %d active reminder(s)", len(result)),
+		Summary: fmt.Sprintf("Found %d reminder(s)", len(result)),
 		Data: map[string]any{
 			"chat_id":   callCtx.Scope.ChatID,
 			"topic_id":  callCtx.Scope.TopicID,
@@ -158,6 +159,7 @@ func (r *Runtime) updateScheduleItem(ctx context.Context, callCtx CallContext, a
 			"text":        reminder.Text,
 			"summary":     reminders.ScheduleSummary(reminder),
 			"next_due_at": reminder.NextDueAt.Format(time.RFC3339),
+			"state":       string(reminder.State),
 			"chat_id":     reminder.Scope.ChatID,
 			"topic_id":    reminder.Scope.TopicID,
 		},

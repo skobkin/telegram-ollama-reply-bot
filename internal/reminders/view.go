@@ -5,20 +5,38 @@ import (
 	"time"
 )
 
+// ScheduleSummary describes a reminder's schedule and its next due time in one
+// line, as the model's schedule tools report it.
 func ScheduleSummary(reminder Reminder) string {
+	due := reminder.NextDueAt.Format(time.RFC3339)
+
 	switch reminder.Schedule.Type {
 	case ScheduleTypeOneShot:
-		return fmt.Sprintf("once at %s", reminder.NextDueAt.Format(time.RFC3339))
-	case ScheduleTypeIntervalDays:
-		return fmt.Sprintf("every %d day(s), next at %s", reminder.Schedule.IntervalValue, reminder.NextDueAt.Format(time.RFC3339))
-	case ScheduleTypeIntervalWeeks:
-		return fmt.Sprintf("every %d week(s), next at %s", reminder.Schedule.IntervalValue, reminder.NextDueAt.Format(time.RFC3339))
-	case ScheduleTypeWeekdays:
-		return fmt.Sprintf("on %s at %s (%s), next at %s", weekdaySummary(reminder.Schedule.WeekdayMask), formatMinutes(reminder.Schedule.TimeOfDayMinutes), reminder.Schedule.Timezone, reminder.NextDueAt.Format(time.RFC3339))
-	case ScheduleTypeMonthly:
-		return fmt.Sprintf("monthly on day %d at %s (%s), next at %s", reminder.Schedule.DayOfMonth, formatMinutes(reminder.Schedule.TimeOfDayMinutes), reminder.Schedule.Timezone, reminder.NextDueAt.Format(time.RFC3339))
+		return fmt.Sprintf("once at %s", due)
+	case ScheduleTypeIntervalDays, ScheduleTypeIntervalWeeks, ScheduleTypeWeekdays, ScheduleTypeMonthly:
+		return fmt.Sprintf("%s, next at %s", ScheduleConfig(reminder.Schedule), due)
 	default:
-		return reminder.NextDueAt.Format(time.RFC3339)
+		return due
+	}
+}
+
+// ScheduleConfig describes how a schedule repeats, without any due time:
+// "once", "every 2 day(s)", "on Monday, Friday at 09:00 (Europe/Berlin)". It is
+// empty for an unknown schedule type.
+func ScheduleConfig(schedule Schedule) string {
+	switch schedule.Type {
+	case ScheduleTypeOneShot:
+		return "once"
+	case ScheduleTypeIntervalDays:
+		return fmt.Sprintf("every %d day(s)", schedule.IntervalValue)
+	case ScheduleTypeIntervalWeeks:
+		return fmt.Sprintf("every %d week(s)", schedule.IntervalValue)
+	case ScheduleTypeWeekdays:
+		return fmt.Sprintf("on %s at %s (%s)", weekdaySummary(schedule.WeekdayMask), formatMinutes(schedule.TimeOfDayMinutes), schedule.Timezone)
+	case ScheduleTypeMonthly:
+		return fmt.Sprintf("monthly on day %d at %s (%s)", schedule.DayOfMonth, formatMinutes(schedule.TimeOfDayMinutes), schedule.Timezone)
+	default:
+		return ""
 	}
 }
 

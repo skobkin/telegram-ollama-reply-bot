@@ -22,8 +22,8 @@ func (s wholeSecondStore) UpdateReminder(ctx context.Context, r Reminder) error 
 	return s.storeStub.UpdateReminder(ctx, truncateTimes(r))
 }
 
-func (s wholeSecondStore) UpdateReminderDelivery(ctx context.Context, id string, deliveredAt, nextDueAt time.Time, active bool) error {
-	return s.storeStub.UpdateReminderDelivery(ctx, id, deliveredAt.Truncate(time.Second), nextDueAt.Truncate(time.Second), active)
+func (s wholeSecondStore) UpdateReminderDelivery(ctx context.Context, id string, deliveredAt, nextDueAt time.Time, state State) error {
+	return s.storeStub.UpdateReminderDelivery(ctx, id, deliveredAt.Truncate(time.Second), nextDueAt.Truncate(time.Second), state)
 }
 
 func truncateTimes(r Reminder) Reminder {
@@ -65,7 +65,7 @@ func TestSubsecondRunAtOneShotIsDeliveredOnceAndCompletes(t *testing.T) {
 	if len(sender.sent) != 1 {
 		t.Fatalf("sent %d times, want once", len(sender.sent))
 	}
-	if store.items[reminder.ID].Active {
+	if store.items[reminder.ID].State == StateActive {
 		t.Fatal("the one-shot reminder must complete after its delivery")
 	}
 	if _, scheduled := svc.reminders[reminder.ID]; scheduled {
@@ -93,7 +93,7 @@ func TestSubsecondRunAtIntervalAdvancesAfterOneDelivery(t *testing.T) {
 	}
 	wantNext := time.Date(2026, 12, 13, 7, 0, 0, 0, time.UTC)
 	stored := store.items[reminder.ID]
-	if !stored.Active || !stored.NextDueAt.Equal(wantNext) {
+	if stored.State != StateActive || !stored.NextDueAt.Equal(wantNext) {
 		t.Fatalf("stored = %+v, want active with next due %s", stored, wantNext)
 	}
 	if mem := svc.reminders[reminder.ID]; !mem.NextDueAt.Equal(wantNext) {
@@ -111,7 +111,7 @@ func TestDeliveryAdvancesWhenMemoryKeepsSubsecondDueTime(t *testing.T) {
 		ID: "rem_1", Scope: state.ConversationScope{ChatID: 1}, CreatorUserID: 7, Text: "x",
 		Schedule:  Schedule{Type: ScheduleTypeIntervalDays, IntervalValue: 1},
 		NextDueAt: time.Date(2026, 12, 12, 7, 0, 0, 500_000_000, time.UTC),
-		Active:    true,
+		State:     StateActive,
 	}
 	store.items[reminder.ID] = truncateTimes(reminder)
 	svc.reminders[reminder.ID] = reminder

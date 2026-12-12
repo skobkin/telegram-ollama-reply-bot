@@ -312,7 +312,7 @@ func TestStoreReminderLifecycle(t *testing.T) {
 			TimeOfDayMinutes: 19 * 60,
 		},
 		NextDueAt: createdAt.Add(9 * time.Hour),
-		Active:    true,
+		State:     reminders.StateActive,
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
 	}
@@ -320,7 +320,7 @@ func TestStoreReminderLifecycle(t *testing.T) {
 		t.Fatalf("create reminder: %v", err)
 	}
 
-	items, err := store.ListActiveReminders(ctx, 100)
+	items, err := store.ListReminders(ctx, reminders.ListFilter{ChatID: 100})
 	if err != nil {
 		t.Fatalf("list reminders: %v", err)
 	}
@@ -338,7 +338,7 @@ func TestStoreReminderLifecycle(t *testing.T) {
 
 	deliveredAt := createdAt.Add(10 * time.Hour)
 	nextDue := createdAt.AddDate(0, 1, 0)
-	if err := store.UpdateReminderDelivery(ctx, reminder.ID, deliveredAt, nextDue, true); err != nil {
+	if err := store.UpdateReminderDelivery(ctx, reminder.ID, deliveredAt, nextDue, reminders.StateActive); err != nil {
 		t.Fatalf("update reminder delivery: %v", err)
 	}
 
@@ -353,7 +353,7 @@ func TestStoreReminderLifecycle(t *testing.T) {
 	if err := store.CancelReminder(ctx, reminder.ID); err != nil {
 		t.Fatalf("cancel reminder: %v", err)
 	}
-	items, err = store.ListActiveReminders(ctx, 100)
+	items, err = store.ListReminders(ctx, reminders.ListFilter{ChatID: 100})
 	if err != nil {
 		t.Fatalf("list reminders after cancel: %v", err)
 	}

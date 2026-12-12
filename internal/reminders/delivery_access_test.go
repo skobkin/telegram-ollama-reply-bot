@@ -18,7 +18,7 @@ func accessTestReminder(id string, chatID int64, schedule Schedule, dueAt time.T
 		Text:      "secret text",
 		Schedule:  schedule,
 		NextDueAt: dueAt,
-		Active:    true,
+		State:     StateActive,
 	}
 }
 
@@ -94,7 +94,7 @@ func TestDeliverReminderDenialSkipsAndAdvances(t *testing.T) {
 	}
 
 	storedRecurring := store.items[recurring.ID]
-	if !storedRecurring.Active {
+	if storedRecurring.State != StateActive {
 		t.Fatalf("recurring reminder must stay active after denial")
 	}
 	if !storedRecurring.NextDueAt.Equal(time.Date(2026, 11, 11, 11, 0, 0, 0, time.UTC)) {
@@ -102,7 +102,7 @@ func TestDeliverReminderDenialSkipsAndAdvances(t *testing.T) {
 	}
 
 	storedOneShot := store.items[oneShot.ID]
-	if storedOneShot.Active {
+	if storedOneShot.State == StateActive {
 		t.Fatalf("one-shot reminder must complete after denial")
 	}
 }
@@ -131,8 +131,8 @@ func TestDeliverReminderAccessErrorRetriesWithBackoff(t *testing.T) {
 		t.Fatalf("nothing must be sent on access error, got %d", len(sender.sent))
 	}
 	stored := store.items[reminder.ID]
-	if !stored.Active || !stored.NextDueAt.Equal(due) {
-		t.Fatalf("occurrence must stay pending, got active=%v next=%s", stored.Active, stored.NextDueAt)
+	if stored.State != StateActive || !stored.NextDueAt.Equal(due) {
+		t.Fatalf("occurrence must stay pending, got active=%v next=%s", stored.State == StateActive, stored.NextDueAt)
 	}
 
 	// The reminder is backed off: not due for immediate processing...
@@ -157,7 +157,7 @@ func TestDeliverReminderAccessErrorRetriesWithBackoff(t *testing.T) {
 		t.Fatalf("persistent access error must keep failing closed, got %d sends", len(sender.sent))
 	}
 	stored = store.items[reminder.ID]
-	if !stored.Active {
+	if stored.State != StateActive {
 		t.Fatalf("persistent access error must not complete the reminder")
 	}
 }

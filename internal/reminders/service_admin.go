@@ -1,0 +1,168 @@
+package reminders
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+)
+
+// ActionResult reports what an admin action did. A no-op (already paused,
+// already active, already removed) wrote nothing and has Changed false.
+type ActionResult struct {
+	// Reminder is the item as it is after the action. A no-op on a removed or
+	// completed item shows StateDone.
+	Reminder Reminder
+	// Changed reports whether the action changed the stored item.
+	Changed bool
+	// DeliversNow is set by Resume when the item was an overdue one-shot: the
+	// scheduler delivers it at once instead of skipping it.
+	DeliversNow bool
+}
+
+// ListAll returns the reminders of every chat that match filter, ordered by due
+// time. Paused items are included; removed and completed ones only when the
+// filter asks for StateDone.
+func (s *Service) ListAll(ctx context.Context, filter ListFilter) ([]Reminder, error) {
+	result, err := s.store.ListReminders(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+
+	slices.SortFunc(result, func(a, b Reminder) int {
+		if cmp := a.NextDueAt.Compare(b.NextDueAt); cmp != 0 {
+			return cmp
+		}
+
+		return strings.Compare(a.ID, b.ID)
+	})
+
+	return result, nil
+}
+
+// AdminGet returns a reminder of any chat and any state, so an admin page can
+// tell a removed item (StateDone) from an unknown one (ErrReminderNotFound).
+func (s *Service) AdminGet(ctx context.Context, reminderID string) (Reminder, error) {
+	return s.storedReminder(ctx, reminderID)
+}
+
+// AdminRemove removes a reminder of any chat. The admin who acts is passed for
+// the audit trail (Stage 7) and is deliberately not logged here.
+func (s *Service) AdminRemove(ctx context.Context, reminderID string, _ int64) (ActionResult, error) {
+	if err := s.lockWrite(ctx); err != nil {
+		return ActionResult{}, err
+	}
+	defer s.unlockWrite()
+
+	stored, err := s.storedReminder(ctx, reminderID)
+	if err != nil {
+		return ActionResult{}, err
+	}
+	if !stored.State.Live() {
+		return ActionResult{Reminder: stored}, nil
+	}
+	if err := s.store.CancelReminder(ctx, reminderID); err != nil {
+		return ActionResult{}, err
+	}
+
+	s.mu.Lock()
+	delete(s.reminders, reminderID)
+	delete(s.nextAttempt, reminderID)
+	s.mu.Unlock()
+	s.signalWake()
+
+	stored.State = StateDone
+
+	return ActionResult{Reminder: stored, Changed: true}, nil
+}
+
+// Pause stops an active reminder from being delivered or advanced until it is
+// resumed. The due time is kept. Pausing a paused or removed item is a no-op.
+func (s *Service) Pause(ctx context.Context, reminderID string, _ int64) (ActionResult, error) {
+	if err := s.lockWrite(ctx); err != nil {
+		return ActionResult{}, err
+	}
+	defer s.unlockWrite()
+
+	stored, err := s.storedReminder(ctx, reminderID)
+	if err != nil {
+		return ActionResult{}, err
+	}
+	if stored.State != StateActive {
+		return ActionResult{Reminder: stored}, nil
+	}
+	if err := s.store.SetReminderState(ctx, reminderID, StatePaused, stored.NextDueAt); err != nil {
+		return ActionResult{}, err
+	}
+
+	stored.State = StatePaused
+	s.mu.Lock()
+	s.reminders[reminderID] = stored
+	delete(s.nextAttempt, reminderID)
+	s.mu.Unlock()
+	s.signalWake()
+
+	return ActionResult{Reminder: stored, Changed: true}, nil
+}
+
+// Resume makes a paused reminder deliverable again. A recurring one moves to
+// its next occurrence after now, so the occurrences missed while it was paused
+// are skipped, not delivered; an overdue one-shot keeps its due time and is
+// delivered at once (DeliversNow). Resuming an active or removed item is a
+// no-op.
+func (s *Service) Resume(ctx context.Context, reminderID string, _ int64, now time.Time) (ActionResult, error) {
+	if err := s.lockWrite(ctx); err != nil {
+		return ActionResult{}, err
+	}
+	defer s.unlockWrite()
+
+	stored, err := s.storedReminder(ctx, reminderID)
+	if err != nil {
+		return ActionResult{}, err
+	}
+	if stored.State != StatePaused {
+		return ActionResult{Reminder: stored}, nil
+	}
+
+	if now.IsZero() {
+		now = s.now()
+	}
+	nextDue := stored.NextDueAt
+	if stored.Schedule.Type != ScheduleTypeOneShot && !nextDue.After(now) {
+		_, nextDue, _, err = computeDeliveryWindow(stored, now)
+		if err != nil {
+			return ActionResult{}, err
+		}
+	}
+	if err := s.store.SetReminderState(ctx, reminderID, StateActive, nextDue); err != nil {
+		return ActionResult{}, err
+	}
+
+	stored.State = StateActive
+	stored.NextDueAt = nextDue
+	s.mu.Lock()
+	s.reminders[reminderID] = stored
+	delete(s.nextAttempt, reminderID)
+	s.mu.Unlock()
+	s.signalWake()
+
+	return ActionResult{
+		Reminder:    stored,
+		Changed:     true,
+		DeliversNow: stored.Schedule.Type == ScheduleTypeOneShot && !nextDue.After(now),
+	}, nil
+}
+
+// storedReminder reads a reminder of any state, reporting ErrReminderNotFound
+// for an unknown ID. The caller holds the write lock.
+func (s *Service) storedReminder(ctx context.Context, reminderID string) (Reminder, error) {
+	reminder, ok, err := s.store.GetReminder(ctx, reminderID)
+	if err != nil {
+		return Reminder{}, err
+	}
+	if !ok {
+		return Reminder{}, ErrReminderNotFound
+	}
+
+	return reminder, nil
+}

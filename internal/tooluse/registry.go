@@ -363,7 +363,7 @@ func newRegistry(runtime *Runtime) *Registry {
 		},
 		{
 			Name:             "list_chat_schedule",
-			Description:      "List active reminders for the current chat, for questions about reminders or the schedule.",
+			Description:      "List the reminders of the current chat with their state (active, or paused by an admin and not delivered until resumed), for questions about reminders or the schedule.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyDiscretionary,
 			Visibility:       VisibilityStandard,
@@ -382,7 +382,7 @@ func newRegistry(runtime *Runtime) *Registry {
 		},
 		{
 			Name:             "remove_schedule_item",
-			Description:      "Remove an active reminder from the current chat by stable reminder ID when the user explicitly asks to cancel one.",
+			Description:      "Remove a reminder (active or paused) from the current chat by stable reminder ID when the user explicitly asks to cancel one.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{"reminder_id":{"type":"string","description":"Stable reminder identifier returned by list_chat_schedule"}},"required":["reminder_id"],"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyExplicitRequestOnly,
 			Visibility:       VisibilityStandard,

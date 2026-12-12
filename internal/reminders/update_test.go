@@ -38,7 +38,7 @@ func updateFixture(t *testing.T) (*Service, *storeStub, Reminder) {
 		Text:          "old text",
 		Schedule:      Schedule{Type: ScheduleTypeIntervalDays, IntervalValue: 1},
 		NextDueAt:     updateNow.Add(2 * time.Hour),
-		Active:        true,
+		State:         StateActive,
 		CreatedAt:     updateNow.Add(-24 * time.Hour),
 		UpdatedAt:     updateNow.Add(-24 * time.Hour),
 	}
@@ -84,7 +84,7 @@ func TestUpdateReminderChecksOwnershipAndScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, store, original := updateFixture(t)
 			if tc.cancelled {
-				original.Active = false
+				original.State = StateDone
 				store.items["rem_1"] = original
 			}
 
@@ -99,7 +99,7 @@ func TestUpdateReminderChecksOwnershipAndScope(t *testing.T) {
 			if got := store.items["rem_1"].Text; got != wantText {
 				t.Fatalf("stored text = %q, want %q", got, wantText)
 			}
-			if tc.cancelled && store.items["rem_1"].Active {
+			if tc.cancelled && store.items["rem_1"].State == StateActive {
 				t.Fatal("update revived a cancelled reminder")
 			}
 		})
@@ -193,7 +193,7 @@ func TestUpdateReminderScheduleChangeRecomputesDueTime(t *testing.T) {
 			if mem := svc.reminders["rem_1"]; mem.Schedule != tc.wantSchedule || !mem.NextDueAt.Equal(tc.wantDue) {
 				t.Fatalf("scheduler memory = %+v", mem)
 			}
-			if stored.Scope != updateScope() || !stored.Active {
+			if stored.Scope != updateScope() || stored.State != StateActive {
 				t.Fatalf("topic or state changed: %+v", stored)
 			}
 		})
@@ -363,7 +363,7 @@ func TestUpdateDuringDeliveryIsNotOverwritten(t *testing.T) {
 	wantSchedule := Schedule{Type: ScheduleTypeIntervalWeeks, IntervalValue: 2}
 	wantDue := time.Date(2026, 4, 25, 9, 0, 0, 0, time.UTC)
 	stored := store.items["rem_1"]
-	if stored.Text != "new text" || stored.Schedule != wantSchedule || !stored.NextDueAt.Equal(wantDue) || !stored.Active {
+	if stored.Text != "new text" || stored.Schedule != wantSchedule || !stored.NextDueAt.Equal(wantDue) || stored.State != StateActive {
 		t.Fatalf("the delivery overwrote the update: %+v", stored)
 	}
 	if stored.LastDeliveredAt.IsZero() {
@@ -388,7 +388,7 @@ func TestRemoveDuringDeliveryDoesNotRevive(t *testing.T) {
 		t.Fatalf("RemoveReminder() error = %v", err)
 	}
 
-	if store.items["rem_1"].Active {
+	if store.items["rem_1"].State == StateActive {
 		t.Fatal("the delivery brought a removed recurring reminder back")
 	}
 	if _, ok := svc.reminders["rem_1"]; ok {
@@ -417,7 +417,7 @@ func TestRecordDeliveryKeepsNewerStoredSchedule(t *testing.T) {
 	}
 
 	stored := store.items["rem_1"]
-	if stored.Schedule != changed.Schedule || !stored.NextDueAt.Equal(changed.NextDueAt) || !stored.Active {
+	if stored.Schedule != changed.Schedule || !stored.NextDueAt.Equal(changed.NextDueAt) || stored.State != StateActive {
 		t.Fatalf("stale delivery overwrote the update: %+v", stored)
 	}
 	if !stored.LastDeliveredAt.Equal(deliveredAt) {
@@ -440,7 +440,7 @@ func TestRecordDeliveryKeepsCancellation(t *testing.T) {
 		t.Fatalf("recordDelivery() error = %v", err)
 	}
 
-	if store.items["rem_1"].Active {
+	if store.items["rem_1"].State == StateActive {
 		t.Fatal("recordDelivery revived a cancelled reminder")
 	}
 	if _, ok := svc.reminders["rem_1"]; ok {
@@ -467,7 +467,7 @@ func TestDeliverDueSkipsReminderChangedAfterTheSnapshot(t *testing.T) {
 	if len(sender.sent) != 0 {
 		t.Fatalf("delivered a reminder that is no longer due: %v", sender.sent)
 	}
-	if !store.items["rem_1"].Active {
+	if store.items["rem_1"].State != StateActive {
 		t.Fatal("the reminder must stay scheduled")
 	}
 }

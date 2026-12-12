@@ -27,8 +27,8 @@ func TestV20DefaultsStaleMessageAge(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != targetSchemaVersion || targetSchemaVersion != 20 {
-		t.Fatalf("schema version = %d, target %d, want 20", version, targetSchemaVersion)
+	if version != targetSchemaVersion {
+		t.Fatalf("schema version = %d, target %d, want it to be reached", version, targetSchemaVersion)
 	}
 }
 

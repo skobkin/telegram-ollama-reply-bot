@@ -2,6 +2,21 @@
 
 ## 0.36.0 — changes since 0.35.0
 
+### Scheduled items: pause, resume and a web admin page (#224)
+
+The database is migrated automatically (schema v21). No configuration change is needed.
+
+- **New**: with `WEB__ENABLED=true`, `Chats ▸ Schedule` lists the reminders of every chat (filter by group chat and by
+  active or paused) and lets an admin remove, pause and resume them, each after a confirmation page. Paused items stay
+  silent until resumed: a recurring item continues with its next occurrence (missed ones are skipped), an overdue
+  one-time reminder is delivered at once. Pausing is an admin control over delivery; the creator can still remove or
+  change the item through the bot. The model's `list_chat_schedule` now reports each item's `state`.
+- **Privacy**: the list shows reminder text trimmed for group chats and no text for private chats; the detail page shows
+  the full text. Reminder text is stored in the database as before; nothing new is stored.
+- **Downgrade**: schema v21 adds a reminder `state` column and a trigger. An older version ignores paused items, which
+  stay silent until you resume them in this version. Items the older version completes or cancels stay finished after
+  you upgrade again.
+
 ### Settings backup in the web admin UI (#242)
 
 No configuration change and no database change are needed. Only with `WEB__ENABLED=true`.

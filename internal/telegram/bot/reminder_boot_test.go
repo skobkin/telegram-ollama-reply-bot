@@ -50,23 +50,23 @@ func (s *overdueReminderStore) CreateReminder(context.Context, reminders.Reminde
 	return nil
 }
 
-func (s *overdueReminderStore) ListActiveReminders(context.Context, int64) ([]reminders.Reminder, error) {
-	return nil, nil
-}
-
 func (s *overdueReminderStore) GetReminder(context.Context, string) (reminders.Reminder, bool, error) {
 	return reminders.Reminder{}, false, nil
 }
 
-func (s *overdueReminderStore) LoadActiveReminders(context.Context) ([]reminders.Reminder, error) {
+func (s *overdueReminderStore) ListReminders(context.Context, reminders.ListFilter) ([]reminders.Reminder, error) {
 	return []reminders.Reminder{s.reminder}, nil
 }
 
-func (s *overdueReminderStore) UpdateReminderDelivery(context.Context, string, time.Time, time.Time, bool) error {
+func (s *overdueReminderStore) UpdateReminderDelivery(context.Context, string, time.Time, time.Time, reminders.State) error {
 	return nil
 }
 
 func (s *overdueReminderStore) CancelReminder(context.Context, string) error { return nil }
+
+func (s *overdueReminderStore) SetReminderState(context.Context, string, reminders.State, time.Time) error {
+	return nil
+}
 
 func (s *overdueReminderStore) UpdateReminder(context.Context, reminders.Reminder) error {
 	return nil
@@ -116,7 +116,7 @@ func TestReminderDeliveredDuringBotStartupCarriesTheBotIdentity(t *testing.T) {
 		Text:      "buy milk",
 		Schedule:  reminders.Schedule{Type: reminders.ScheduleTypeOneShot},
 		NextDueAt: time.Now().Add(-time.Hour).UTC(),
-		Active:    true,
+		State:     reminders.StateActive,
 	}}, apiReminderSender{api: api}, nil, nil, reactionTestLogger())
 
 	// The wiring order of internal/app: the scheduler is already running, the

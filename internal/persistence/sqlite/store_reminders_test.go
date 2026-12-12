@@ -22,7 +22,7 @@ func newStoredReminder(t *testing.T, store *Store) reminders.Reminder {
 		Schedule:        reminders.Schedule{Type: reminders.ScheduleTypeIntervalDays, IntervalValue: 2},
 		NextDueAt:       createdAt.Add(time.Hour),
 		LastDeliveredAt: createdAt.Add(-time.Hour),
-		Active:          true,
+		State:           reminders.StateActive,
 		CreatedAt:       createdAt,
 		UpdatedAt:       createdAt,
 	}
@@ -73,7 +73,7 @@ func TestStoreUpdateReminderReplacesEditableFieldsOnly(t *testing.T) {
 	if got.CreatorUserID != 42 || got.Scope != original.Scope || !got.CreatedAt.Equal(original.CreatedAt) {
 		t.Fatalf("immutable fields changed: %+v", got)
 	}
-	if !got.LastDeliveredAt.Equal(original.LastDeliveredAt) || !got.Active {
+	if !got.LastDeliveredAt.Equal(original.LastDeliveredAt) || got.State != reminders.StateActive {
 		t.Fatalf("delivery state changed: %+v", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestStoreUpdateReminderReportsMissingAndCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetReminder() error = %v", err)
 	}
-	if got.Active || got.Text != original.Text {
+	if got.State != reminders.StateDone || got.Text != original.Text {
 		t.Fatalf("cancelled reminder was modified: %+v", got)
 	}
 }
@@ -123,7 +123,7 @@ func TestStoreUpdateReminderLastDeliveredKeepsScheduleAndState(t *testing.T) {
 	if !got.LastDeliveredAt.Equal(deliveredAt) {
 		t.Fatalf("last delivered = %s, want %s", got.LastDeliveredAt, deliveredAt)
 	}
-	if got.Schedule != original.Schedule || !got.NextDueAt.Equal(original.NextDueAt) || !got.Active || !got.UpdatedAt.Equal(original.UpdatedAt) {
+	if got.Schedule != original.Schedule || !got.NextDueAt.Equal(original.NextDueAt) || got.State != reminders.StateActive || !got.UpdatedAt.Equal(original.UpdatedAt) {
 		t.Fatalf("schedule or state changed: %+v", got)
 	}
 }
@@ -167,9 +167,9 @@ func TestStoredReminderRoundTripMatchesInMemoryCopy(t *testing.T) {
 				t.Fatalf("stored reminder differs from the in-memory one:\nstored %+v\nmemory %+v", got, created)
 			}
 
-			loaded, err := store.LoadActiveReminders(ctx)
+			loaded, err := store.ListReminders(ctx, reminders.ListFilter{})
 			if err != nil || len(loaded) != 1 {
-				t.Fatalf("LoadActiveReminders() = %v, %v", loaded, err)
+				t.Fatalf("ListReminders() = %v, %v", loaded, err)
 			}
 			if !reminders.SameDeliveryState(loaded[0], created) {
 				t.Fatalf("loaded reminder differs from the in-memory one:\nloaded %+v\nmemory %+v", loaded[0], created)
