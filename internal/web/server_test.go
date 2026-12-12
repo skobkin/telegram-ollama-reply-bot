@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -557,6 +558,93 @@ func TestCallbackFailuresAreRateLimitedPerRemoteAddress(t *testing.T) {
 
 	if rec := h.get("/auth/callback?code=c&state=s"); rec.Code != http.StatusSeeOther {
 		t.Fatalf("after the window got %d", rec.Code)
+	}
+}
+
+func TestConcurrentCallbacksCannotOutrunTheFailureLimit(t *testing.T) {
+	t.Parallel()
+
+	const n = 3 * callbackFailureLimit
+
+	auth := &fakeAuth{
+		userID:  testAdminID,
+		err:     errTest,
+		gate:    make(chan struct{}),
+		entered: make(chan struct{}, n),
+	}
+	h := newHarnessAuth(t, auth)
+
+	// A failed run must not leave the held callbacks blocked.
+	release := sync.OnceFunc(func() { close(auth.gate) })
+	t.Cleanup(release)
+
+	codes := make(chan int, n)
+
+	for range n {
+		go func() { codes <- h.get("/auth/callback?code=c&state=s").Code }()
+	}
+
+	// The callbacks past the limit are refused while the first ones are still
+	// running, before any failure has been recorded.
+	timeout := time.After(10 * time.Second)
+
+	for i := range n - callbackFailureLimit {
+		select {
+		case code := <-codes:
+			if code != http.StatusTooManyRequests {
+				t.Fatalf("callback %d past the limit got %d, want 429", i+1, code)
+			}
+		case <-timeout:
+			t.Fatalf("only %d of %d callbacks were refused while %d were running", i, n-callbackFailureLimit, callbackFailureLimit)
+		}
+	}
+
+	for i := range callbackFailureLimit {
+		select {
+		case <-auth.entered:
+		case <-timeout:
+			t.Fatalf("only %d of %d callbacks reached the authenticator", i, callbackFailureLimit)
+		}
+	}
+
+	release()
+
+	for range callbackFailureLimit {
+		if code := <-codes; code != http.StatusBadRequest {
+			t.Fatalf("a running callback got %d, want 400", code)
+		}
+	}
+
+	if got := auth.finishCalls(); got != callbackFailureLimit {
+		t.Fatalf("%d callbacks reached the authenticator, want %d", got, callbackFailureLimit)
+	}
+
+	if rec := h.get("/auth/callback?code=c&state=s"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("after the failures got %d, want 429", rec.Code)
+	}
+}
+
+func TestSuccessfulCallbacksDoNotUseUpTheFailureLimit(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+
+	for i := range 2 * callbackFailureLimit {
+		if rec := h.get("/auth/callback?code=c&state=s"); rec.Code != http.StatusSeeOther {
+			t.Fatalf("sign-in %d got %d, want 303", i+1, rec.Code)
+		}
+	}
+
+	h.auth.err = errTest
+
+	for i := range callbackFailureLimit {
+		if rec := h.get("/auth/callback?code=c&state=s"); rec.Code != http.StatusBadRequest {
+			t.Fatalf("failure %d got %d, want 400", i+1, rec.Code)
+		}
+	}
+
+	if rec := h.get("/auth/callback?code=c&state=s"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("after the failures got %d, want 429", rec.Code)
 	}
 }
 

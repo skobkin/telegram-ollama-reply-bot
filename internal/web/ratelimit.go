@@ -6,16 +6,18 @@ import (
 )
 
 const (
-	// callbackFailureLimit failed callbacks from one address within
-	// callbackFailureWindow end in 429 until the window passes.
+	// callbackFailureLimit failed or still running callbacks from one
+	// address within callbackFailureWindow end in 429 until the window passes.
 	callbackFailureLimit  = 10
 	callbackFailureWindow = time.Minute
 
 	maxLimiterKeys = 1024
 )
 
-// failureLimiter counts failures per key within a sliding window. Keys are
-// bounded: a flood from many addresses cannot grow it without limit.
+// failureLimiter counts attempts per key within a sliding window: an attempt
+// is counted when it starts and handed back when it turns out not to be a
+// failure. Keys are bounded: a flood from many addresses cannot grow it
+// without limit.
 type failureLimiter struct {
 	limit  int
 	window time.Duration
@@ -29,35 +31,59 @@ func newFailureLimiter(limit int, window time.Duration, now func() time.Time) *f
 	return &failureLimiter{limit: limit, window: window, now: now, m: map[string][]time.Time{}}
 }
 
-// allow reports whether key is still under the limit.
-func (l *failureLimiter) allow(key string) bool {
+// reserve counts one attempt for key before it runs, and reports false,
+// counting nothing, when key is already at the limit. Checking and counting in
+// one step keeps attempts made at the same time from all passing the check
+// before any of them is counted. An attempt that turns out not to be a failure
+// is handed back with release, passing the returned time.
+func (l *failureLimiter) reserve(key string) (time.Time, bool) {
 	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	l.m[key] = l.pruneLocked(l.m[key], now)
-	if len(l.m[key]) == 0 {
-		delete(l.m, key)
+	times := l.pruneLocked(l.m[key], now)
+	if len(times) >= l.limit {
+		l.m[key] = times
 
-		return true
+		return time.Time{}, false
 	}
-
-	return len(l.m[key]) < l.limit
-}
-
-// fail records one failure for key.
-func (l *failureLimiter) fail(key string) {
-	now := l.now()
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
 
 	if _, known := l.m[key]; !known && len(l.m) >= maxLimiterKeys {
 		l.makeRoomLocked(now)
 	}
 
-	l.m[key] = append(l.pruneLocked(l.m[key], now), now)
+	l.m[key] = append(times, now)
+
+	return now, true
+}
+
+// release hands back an attempt reserved at the given time. It does nothing
+// when the attempt is no longer held: expired, or its key was dropped to make
+// room. A dropped key also loses an attempt that then fails; that takes more
+// than maxLimiterKeys keys at once, where the cap matters more.
+func (l *failureLimiter) release(key string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	times, ok := l.m[key]
+	if !ok {
+		return
+	}
+
+	for i := len(times) - 1; i >= 0; i-- {
+		if times[i].Equal(at) {
+			times = append(times[:i], times[i+1:]...)
+
+			break
+		}
+	}
+
+	if len(times) == 0 {
+		delete(l.m, key)
+	} else {
+		l.m[key] = times
+	}
 }
 
 func (l *failureLimiter) pruneLocked(times []time.Time, now time.Time) []time.Time {
@@ -72,7 +98,7 @@ func (l *failureLimiter) pruneLocked(times []time.Time, now time.Time) []time.Ti
 	return kept
 }
 
-// makeRoomLocked drops expired keys, and the key whose latest failure is the
+// makeRoomLocked drops expired keys, and the key whose latest attempt is the
 // oldest when that is not enough.
 func (l *failureLimiter) makeRoomLocked(now time.Time) {
 	for k, times := range l.m {

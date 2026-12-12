@@ -178,8 +178,11 @@ sequenceDiagram
   method (the one-time link, #241) plugs in at the same place: it only has to produce a verified user ID.
 - **Rate limiting of callbacks.** More than 10 failed callbacks from one address within 60 seconds end in 429 (with
   `Retry-After: 60`) until the window passes. Only failures of a sign-in that really started count: a callback without
-  a valid login cookie is rejected cheaply and not counted, and neither is a verified non-administrator. The limiter
-  keeps at most 1024 addresses. The address is the connecting peer, unless the peer is inside `WEB__TRUSTED_PROXIES`:
+  a valid login cookie is rejected cheaply and not counted, and neither is a verified non-administrator. A callback is
+  counted when it starts and handed back when it ends without a counted failure, so callbacks sent at the same time
+  cannot all reach the token endpoint before the first failure is recorded; a counted failure's minute starts when its
+  callback started. The limiter keeps at most 1024 addresses.
+  The address is the connecting peer, unless the peer is inside `WEB__TRUSTED_PROXIES`:
   then it is read from `X-Forwarded-For` (every header line, split on commas), walking the entries from the right. A
   trusted entry is another proxy and the walk continues; the first entry that is not trusted is the client. If every
   entry is trusted the leftmost is used. An entry that is not an IP address (or is empty), or no header at all, falls

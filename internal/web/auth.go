@@ -65,7 +65,12 @@ func (s *Server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	ip := clientKey(r, s.opts.TrustedProxies)
 
-	if !s.failures.allow(ip) {
+	// The attempt is counted before Finish runs, so that callbacks sent at
+	// the same time cannot all reach the token endpoint before any failure is
+	// recorded. It is handed back as soon as Finish returns, unless Finish
+	// failed on a sign-in that really started.
+	reservedAt, ok := s.failures.reserve(ip)
+	if !ok {
 		s.logger.Warn("web sign-in rate limited")
 		w.Header().Set("Retry-After", "60")
 		s.errorPage(w, r, http.StatusTooManyRequests, "Too many attempts", "Wait a minute, then try signing in again.")
@@ -74,6 +79,9 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, err := s.opts.Auth.Finish(r)
+	if err == nil || errors.Is(err, ErrNoPendingSignIn) {
+		s.failures.release(ip, reservedAt)
+	}
 
 	// Once Finish has run, the login cookie is expired whatever the outcome.
 	// The rate-limited refusal above returns before it and keeps the cookie,
@@ -88,7 +96,6 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		s.failures.fail(ip)
 		s.logger.Warn("web sign-in failed", "error", err)
 		s.errorPage(w, r, http.StatusBadRequest, "Sign-in failed", "The sign-in could not be completed. Start again from the sign-in page.")
 
@@ -145,8 +152,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // spoofable. With no trusted proxies configured the headers are ignored, and
 // X-Real-IP and Forwarded are never read. Only failures of sign-ins that were
 // really started count (see ErrNoPendingSignIn), so anonymous requests cannot
-// use up the limit. The result is a normalized key (see limiterKey), not for
-// logging.
+// use up the limit: each holds a slot only while Finish rejects it. The result
+// is a normalized key (see limiterKey), not for logging.
 func clientKey(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

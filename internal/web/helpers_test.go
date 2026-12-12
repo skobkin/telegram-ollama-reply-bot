@@ -30,6 +30,10 @@ type fakeAuth struct {
 	startErr error
 	// origin is what RedirectOrigin reports.
 	origin string
+	// gate, when set, holds every Finish until it is closed; entered gets
+	// one value per Finish that is waiting on it.
+	gate    chan struct{}
+	entered chan struct{}
 }
 
 func (f *fakeAuth) Start(w http.ResponseWriter, r *http.Request) error {
@@ -57,6 +61,11 @@ func (f *fakeAuth) startCalls() int {
 }
 
 func (f *fakeAuth) Finish(*http.Request) (int64, error) {
+	if f.gate != nil {
+		f.entered <- struct{}{}
+		<-f.gate
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.finish++
