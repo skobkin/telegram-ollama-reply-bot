@@ -31,6 +31,8 @@
 - Preserve the boundary between ephemeral conversational state and persistent operator-managed data.
 - Do not introduce new durable storage for chat/user data without making the persistence decision explicit in code, tests, and docs.
 - The sticker catalog (`internal/stickers`, SQLite tables `sticker_sets`/`sticker_entries`) is persistent operator-managed data, not conversational state: only administrators change it, and the model can only search it and send by semantic ID (see `docs/specs/sticker_catalog.md`).
+- Conversation history and the image description cache live behind one storage contract with two backends, in-process memory and the `historyd` daemon. Both stay volatile, `internal/state/memory` is the only implementation of storage behaviour, and nothing may answer from partial history (see `docs/specs/history_storage_contract.md`, `volatile_history_service.md` and `history_service_integration.md`).
+- Admin emergency alerts must keep working when only Telegram is reachable (see `docs/specs/admin_alerts.md`).
 
 ## Logging And Safety
 
