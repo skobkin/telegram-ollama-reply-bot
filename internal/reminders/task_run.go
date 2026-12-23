@@ -223,6 +223,19 @@ func (s *Service) taskRunning(taskID string) bool {
 	return running
 }
 
+// OneShotInFlight reports whether the item is a one-shot task whose run is in
+// flight and that was not removed meanwhile. Its row is done already (the
+// occurrence is consumed at dispatch), but AdminRemove still has an effect: a
+// failed or interrupted run no longer brings the task back.
+func (s *Service) OneShotInFlight(taskID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	info, running := s.inFlight[taskID]
+
+	return running && info.finalOccurrence && !info.removed
+}
+
 // markRemovedWhileRunning records that a one-shot task was removed while its
 // run is in flight and reports whether it did: the row is already done then, so
 // the removal has nothing to write, but the settling of the run must not reopen

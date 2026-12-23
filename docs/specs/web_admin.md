@@ -574,7 +574,9 @@ Creating and editing items stays with the model; the pages remove, pause, resume
   new one through the bot; resuming a recurring item continues with its next occurrence (missed ones are skipped) and
   resuming an overdue one-shot says it will be delivered at once. An action that changes nothing (already paused,
   already active, already removed) writes nothing and says so in a message; an item delivering at that moment gives a
-  "try again" message. A normal log line records the action and the reminder ID, never the text.
+  "try again" message. A one-shot task whose run is in flight is stored as done, so its detail page is a 404, but its
+  remove confirmation still works (`scheduled_tasks.md`, "Removal mid-run"). A normal log line records the action and
+  the reminder ID, never the text.
 
 ### Audit log
 

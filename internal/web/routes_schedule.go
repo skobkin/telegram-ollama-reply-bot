@@ -556,7 +556,11 @@ func (s *Server) handleScheduleConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if actionIsNoOp(action, item) {
+	// A one-shot task is stored as done while its run is in flight; removing it
+	// still keeps a failed run from bringing it back.
+	removable := action == actionRemove && s.deps.Schedule.OneShotInFlight(item.ID)
+
+	if actionIsNoOp(action, item) && !removable {
 		s.scheduleBackTo(w, r, back, Flash{Kind: "warn", Text: noOpText(item.State)})
 
 		return
@@ -569,7 +573,13 @@ func (s *Server) handleScheduleConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.page(w, r, "confirm", s.scheduleConfirmation(action, item, names, back))
+	data := s.scheduleConfirmation(action, item, names, back)
+	if !item.State.Live() {
+		// The detail page of a done item is a 404.
+		data.Cancel = back.listHref(back.page)
+	}
+
+	s.page(w, r, "confirm", data)
 }
 
 // scheduleConfirmation is the confirmation page of an action. Pausing is

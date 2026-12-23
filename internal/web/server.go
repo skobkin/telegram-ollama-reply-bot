@@ -49,6 +49,9 @@ type ScheduleAdmin interface {
 	// AdminGet returns one item of any state, or reminders.ErrReminderNotFound.
 	AdminGet(ctx context.Context, id string) (reminders.Reminder, error)
 	AdminRemove(ctx context.Context, id string, actorID int64) (reminders.ActionResult, error)
+	// OneShotInFlight reports whether the item is a one-shot task that is
+	// running: stored as done already, but still removable.
+	OneShotInFlight(id string) bool
 	// RunNow runs a task once outside its schedule and waits for the result;
 	// it records schedule.run for the actor.
 	RunNow(ctx context.Context, id string, actorID int64) (reminders.RunResult, error)

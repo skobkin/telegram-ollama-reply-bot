@@ -521,6 +521,70 @@ func TestScheduleRunNowThatOutlastsTheWaitCarriesOn(t *testing.T) {
 	t.Fatal("the run that outlasted the wait never recorded itself")
 }
 
+// A one-shot task is stored as done while its run is in flight. The page still
+// lets an admin remove it, so that a failed run does not bring it back.
+func TestScheduleRemovesAOneShotWhoseRunIsInFlight(t *testing.T) {
+	t.Parallel()
+
+	env, runner := newTaskEnv(t)
+	gate := make(chan struct{})
+	runner.gate = gate
+	runner.outcome, runner.err = "", errors.New("model failed")
+	task := taskItem("rem_once", "One-time digest")
+	task.Schedule = reminders.Schedule{Type: reminders.ScheduleTypeOneShot}
+	task.NextDueAt = time.Now().Add(-time.Hour)
+	env.add(task)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = env.service.Run(ctx)
+	}()
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+
+		for range 500 {
+			if ok() {
+				return
+			}
+
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	waitFor("the run", func() bool { return runner.runs() == 1 })
+
+	body := env.page("/schedule/rem_once/remove")
+	mustContain(t, body, "Remove this scheduled item?", "A run that is under way when it is removed finishes.", `<a href="/schedule">Cancel</a>`)
+
+	// Only the removal is possible; the other actions stay no-ops.
+	if rec := env.getPage("/schedule/rem_once/pause"); rec.Code != http.StatusSeeOther {
+		t.Errorf("GET pause of a running one-shot = %d, want the no-op redirect", rec.Code)
+	}
+
+	env.postForm("/schedule/rem_once/remove", url.Values{"confirm": {"1"}})
+	mustContain(t, env.page("/schedule"), "Scheduled item removed.")
+
+	if rec := env.getPage("/schedule/rem_once/remove"); rec.Code != http.StatusSeeOther {
+		t.Errorf("GET remove after the removal = %d, want the no-op redirect", rec.Code)
+	}
+
+	runner.mu.Lock()
+	runner.gate = nil
+	runner.mu.Unlock()
+	close(gate)
+	waitFor("the run to settle", func() bool { return env.service.RunningTasks() == 0 })
+	cancel()
+	<-stopped
+
+	if got := env.stored("rem_once"); got.State != reminders.StateDone || got.Counters.Failed != 1 {
+		t.Fatalf("stored after the failed run = %+v, want it still removed", got)
+	}
+}
+
 func TestScheduleRunNowOfAnUnknownTaskIs404(t *testing.T) {
 	t.Parallel()
 
