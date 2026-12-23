@@ -982,7 +982,9 @@ func firstWeekdayDue(now time.Time, location *time.Location, mask WeekdayMask, m
 func firstMonthlyDue(now time.Time, location *time.Location, dayOfMonth, minutes int) (time.Time, error) {
 	base := now.In(location)
 	for i := 0; i < 24; i++ {
-		month := base.AddDate(0, i, 0)
+		// Step from the first of the month: a month added to the 31st would
+		// overflow past a shorter month and skip it.
+		month := time.Date(base.Year(), base.Month()+time.Month(i), 1, 0, 0, 0, 0, location)
 		candidate := monthlyOccurrence(month.Year(), month.Month(), location, dayOfMonth, minutes)
 		if candidate.After(base) {
 			return candidate, nil

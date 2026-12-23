@@ -342,3 +342,25 @@ func TestScheduleValidationReturnsSpecificSafeErrors(t *testing.T) {
 		}
 	}
 }
+
+// A monthly schedule on day 29 to 31 is due on the last day of a shorter
+// month, so no month is skipped.
+func TestMonthlyScheduleClampsToTheLastDayOfAShortMonth(t *testing.T) {
+	schedule := Schedule{Type: ScheduleTypeMonthly, Timezone: "Europe/Moscow", DayOfMonth: 31, TimeOfDayMinutes: 9 * 60}
+	location, err := time.LoadLocation(schedule.Timezone)
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+
+	due := time.Date(2027, time.January, 31, 9, 0, 0, 0, location)
+	for _, want := range []string{"2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31", "2027-06-30", "2027-07-31", "2027-08-31", "2027-09-30", "2027-10-31", "2027-11-30", "2027-12-31", "2028-01-31", "2028-02-29"} {
+		next, err := nextCalendarDue(schedule, due)
+		if err != nil {
+			t.Fatalf("next due after %s: %v", due, err)
+		}
+		if got := next.In(location).Format("2006-01-02 15:04"); got != want+" 09:00" {
+			t.Fatalf("next due after %s = %s, want %s 09:00", due.In(location).Format("2006-01-02"), got, want)
+		}
+		due = next
+	}
+}
