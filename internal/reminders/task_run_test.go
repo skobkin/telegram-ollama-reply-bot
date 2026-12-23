@@ -1010,3 +1010,39 @@ func TestRecurringTaskRemovedDuringAFailedRunIsNotAnnounced(t *testing.T) {
 		t.Fatalf("stored task = %+v, want it done with the failure counted", got)
 	}
 }
+
+// A retry of a failed one-shot that is removed while the retry runs: the failure
+// must not post a notice whose Retry has nothing to load.
+func TestFailedOneShotRemovedDuringARetryIsNotAnnounced(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	notifier := &failureNotifierStub{}
+	h.svc.AttachFailureNotifier(notifier)
+	h.failing()
+	task := oneShotTask("task_once", stateNow.Add(-time.Hour))
+	task.State = StateFailed
+	seed(h.svc, h.store, task)
+	gate := make(chan struct{})
+	h.runner.gate = gate
+
+	ran := make(chan error, 1)
+	go func() {
+		_, err := h.svc.RunNow(context.Background(), "task_once", 99)
+		ran <- err
+	}()
+	waitStarted(t, h.runner)
+	if res, err := h.svc.AdminRemove(context.Background(), "task_once", 99); err != nil || !res.Changed {
+		t.Fatalf("AdminRemove() during the retry = %+v, %v", res, err)
+	}
+	close(gate)
+	if err := <-ran; err != nil {
+		t.Fatalf("RunNow() = %v", err)
+	}
+	h.svc.taskRuns.Wait()
+
+	if len(notifier.all()) != 0 {
+		t.Fatalf("a notice promised a Retry for a removed task: %+v", notifier.all())
+	}
+	if got := h.stored("task_once"); got.State != StateDone || got.Counters.Failed != 1 {
+		t.Fatalf("stored task = %+v, want it done with the failure counted", got)
+	}
+}

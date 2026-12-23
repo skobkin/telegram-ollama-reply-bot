@@ -464,7 +464,8 @@ func (s *Service) settleInterrupted(ctx context.Context, task Reminder, info run
 //   - a one-shot dispatched by the scheduler is done already; a failure reopens
 //     it as failed, so it is kept for a retry, unless it was removed while the
 //     run was in flight (no reopening and no notice);
-//   - a manual run of a failed one-shot completes it on success;
+//   - a manual run of a failed one-shot completes it on success; a failure
+//     leaves it failed, without a notice when it was removed meanwhile;
 //   - any other failure pauses an active task once its failure streak reaches
 //     the scheduled_tasks_pause_after_failures setting (0 = never), judged from
 //     the stored row, never from the possibly stale in-memory copy; a task
@@ -486,8 +487,13 @@ func (s *Service) applyRunState(ctx context.Context, result *RunResult, info run
 			result.unretryable = true
 		}
 	case info.fromFailed:
-		if !failed && result.Task.State == StateFailed {
+		switch {
+		case !failed && result.Task.State == StateFailed:
 			s.completeTask(ctx, result)
+		case failed && rowRead && result.Task.State == StateDone:
+			// Removed while the retry ran: nothing is left to retry, so no
+			// notice either.
+			result.unretryable = true
 		}
 	case failed:
 		switch {
