@@ -287,6 +287,37 @@ func TestJoinSchedulerGivesUpAfterTheDrainWindow(t *testing.T) {
 	}
 }
 
+// The scheduler bounds its own wait by the same drain window, so with a run that
+// ignores the shutdown its Run returns before the join's deadline. The run still
+// outlives the shutdown, and the bot must be told.
+func TestJoinSchedulerMarksShutdownWhenARunOutlivesTheSchedulersDrain(t *testing.T) {
+	bot := &taskBot{drain: 50 * time.Millisecond, started: make(chan struct{}), hold: make(chan struct{}), stubborn: true}
+	service, done, cancel := startScheduler(t, bot, &fixedAvailability{state.Available})
+	defer close(bot.hold)
+
+	select {
+	case <-bot.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the run never started")
+	}
+
+	cancel()
+	gaveUp := false
+	joinScheduler(done, service, bot.drain, slog.New(slog.NewTextHandler(io.Discard, nil)), func() { gaveUp = true })
+
+	select {
+	case <-done:
+	default:
+		t.Fatal("setup: the scheduler was expected to return within the join's deadline")
+	}
+	if service.RunningTasks() != 1 {
+		t.Fatalf("setup: running = %d, want the run still going", service.RunningTasks())
+	}
+	if !gaveUp {
+		t.Fatal("a run that outlived the drain must mark the bot as shutting down")
+	}
+}
+
 type runningCount int
 
 func (r runningCount) RunningTasks() int { return int(r) }

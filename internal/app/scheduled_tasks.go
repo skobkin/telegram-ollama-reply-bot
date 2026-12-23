@@ -80,17 +80,22 @@ type schedulerRunning interface{ RunningTasks() int }
 // joinScheduler waits for the scheduler's Run to return, which is after its
 // in-flight task runs ended, for at most the drain timeout plus a margin. The
 // runs use the bot, the previews and the stores, so they must be joined while
-// those are alive. A scheduler that does not return in time is reported (a
-// count only) and the shutdown goes on: the runs finish on their own and see
-// closing stores. onGiveUp (may be nil) is called then, so the bot reads the
-// closed-store errors of such a run as the shutdown's, as for update handlers
-// that outlive their drain.
+// those are alive. When a run outlives that, the shutdown goes on: the run
+// finishes on its own and sees closing stores. onGiveUp (may be nil) is called
+// then, so the bot reads the closed-store errors of such a run as the
+// shutdown's, as for update handlers that outlive their drain. Usually Run has
+// returned by then, as it bounds its own wait by the same drain timeout (and
+// logs the runs it left), so its return alone does not mean the runs ended. A
+// scheduler that does not return at all is reported here (a count only).
 func joinScheduler(done <-chan struct{}, scheduler schedulerRunning, drain time.Duration, logger *slog.Logger, onGiveUp func()) {
 	timer := time.NewTimer(drain + schedulerJoinMargin)
 	defer timer.Stop()
 
 	select {
 	case <-done:
+		if scheduler.RunningTasks() > 0 && onGiveUp != nil {
+			onGiveUp()
+		}
 	case <-timer.C:
 		if onGiveUp != nil {
 			onGiveUp()
