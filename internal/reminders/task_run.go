@@ -27,11 +27,11 @@ var (
 	ErrHistoryPaused = errors.New("conversation history is unavailable")
 	// ErrTaskNotAllowed reports that the access policy denies the task's chat.
 	ErrTaskNotAllowed = errors.New("the access policy denies the task's chat")
-	// ErrRunInProgress is returned by RunNow when the caller's context ended
-	// while the run it started was still going: the run was accepted and
-	// carries on (and records itself), only the wait for its result is over.
-	// It wraps the context's error. Any other context error from RunNow means
-	// the run was not started.
+	// ErrRunInProgress is returned by RunNow and RetryFailed when the caller's
+	// context ended while the run they started was still going: the run was
+	// accepted and carries on (and records itself), only the wait for its
+	// result is over. It wraps the context's error. Any other context error
+	// from them means the run was not started.
 	ErrRunInProgress = errors.New("scheduled task run is still in progress")
 	// ErrTasksDisabled reports that scheduled tasks are disabled for the chat.
 	ErrTasksDisabled = errors.New("scheduled tasks are disabled for the chat")
@@ -129,7 +129,9 @@ func (s *Service) RunNow(ctx context.Context, taskID string, actorID int64) (Run
 // notice reported (stamp, see Reminder.FailureStamp), and refuses with
 // ErrRetryStale otherwise. So of two presses of one button, only one runs. A
 // busy task answers ErrTaskBusy whatever the stamp, and a refusal leaves the
-// stamp good for a later press.
+// stamp good for a later press. The limit: if storing a run's outcome fails,
+// the old failure stays the last outcome, so its button can start the task
+// again.
 func (s *Service) RetryFailed(ctx context.Context, taskID string, actorID int64, stamp string) (RunResult, error) {
 	return s.runManually(ctx, taskID, actorID, func(task Reminder) error {
 		if task.LastOutcome != OutcomeFailed || task.FailureStamp() != stamp {
@@ -178,18 +180,19 @@ func (s *Service) runManually(ctx context.Context, taskID string, actorID int64,
 // before the stopping flag can be set: Run waits for the group only after it
 // has set that flag, so the Add never races the Wait.
 func (s *Service) claimManualRun(ctx context.Context, taskID string, require func(Reminder) error) (Reminder, runInfo, TaskRunner, context.Context, error) {
+	// The idle check comes before the row is read, so that the row of an idle
+	// task holds the outcome of its last run. It also comes before the liveness
+	// check: a one-shot's row is already done while its run is in flight (the
+	// occurrence is consumed at dispatch).
+	if s.taskRunning(taskID) {
+		return Reminder{}, runInfo{}, nil, nil, ErrTaskBusy
+	}
 	task, ok, err := s.store.GetReminder(ctx, taskID)
 	if err != nil {
 		return Reminder{}, runInfo{}, nil, nil, err
 	}
 	if !ok {
 		return Reminder{}, runInfo{}, nil, nil, ErrReminderNotFound
-	}
-	// A one-shot's row is already done while its run is in flight (the
-	// occurrence is consumed at dispatch), so the busy answer comes before the
-	// liveness check.
-	if s.taskRunning(taskID) {
-		return Reminder{}, runInfo{}, nil, nil, ErrTaskBusy
 	}
 	if !task.State.Live() {
 		return Reminder{}, runInfo{}, nil, nil, ErrReminderNotFound
@@ -198,7 +201,7 @@ func (s *Service) claimManualRun(ctx context.Context, taskID string, require fun
 		return Reminder{}, runInfo{}, nil, nil, ErrNotATask
 	}
 	// Judged on the row just read: a run's outcome is stored before its
-	// in-flight mark is cleared, so an idle task's row has its last outcome.
+	// in-flight mark is cleared.
 	if require != nil {
 		if err := require(task); err != nil {
 			return Reminder{}, runInfo{}, nil, nil, err

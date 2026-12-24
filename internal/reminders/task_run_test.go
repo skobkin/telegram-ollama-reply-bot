@@ -410,6 +410,49 @@ func TestRetryFailedRefusesATaskThatDidNotFail(t *testing.T) {
 	}
 }
 
+// settlingStore lets a test act right after the claim has read a task's row.
+type settlingStore struct {
+	Store
+	afterGet func()
+}
+
+func (s settlingStore) GetReminder(ctx context.Context, id string) (Reminder, bool, error) {
+	item, ok, err := s.Store.GetReminder(ctx, id)
+	s.afterGet()
+
+	return item, ok, err
+}
+
+// A run that could not take the write lock settles while a claim holds it. The
+// claim looks for a run before it reads the row, so it never pairs a row read
+// before the outcome was stored with a task that is idle by now.
+func TestClaimDoesNotPairAStaleRowWithAnIdleTask(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	h.failing()
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(-time.Hour)))
+	h.scheduledRun(t)
+	stamp := h.stored("task_a").FailureStamp()
+	ran := h.runner.callCount()
+
+	h.svc.mu.Lock()
+	h.svc.inFlight["task_a"] = runInfo{}
+	h.svc.mu.Unlock()
+	h.svc.store = settlingStore{Store: h.store, afterGet: func() {
+		if _, err := h.store.RecordReminderOutcome(context.Background(), "task_a", OutcomeFailed, stateNow); err != nil {
+			t.Errorf("RecordReminderOutcome() = %v", err)
+		}
+		h.svc.endRun("task_a")
+	}}
+
+	if _, err := h.svc.RetryFailed(context.Background(), "task_a", 99, stamp); !errors.Is(err, ErrTaskBusy) {
+		t.Errorf("RetryFailed() = %v, want ErrTaskBusy", err)
+	}
+	h.svc.taskRuns.Wait()
+	if got := h.runner.callCount() - ran; got != 0 {
+		t.Fatalf("the runner ran %d times on a replaced failure", got)
+	}
+}
+
 // A refused claim leaves the button good: the same stamp runs later. A busy
 // task answers busy before the stamp is looked at.
 func TestRetryFailedAfterARefusalStillRuns(t *testing.T) {
@@ -419,6 +462,7 @@ func TestRetryFailedAfterARefusalStillRuns(t *testing.T) {
 	h.scheduledRun(t)
 	stamp := h.stored("task_a").FailureStamp()
 	h.succeeding()
+	ran := h.runner.callCount()
 
 	gate := &gateStub{}
 	gate.paused.Store(true)
@@ -440,6 +484,9 @@ func TestRetryFailedAfterARefusalStillRuns(t *testing.T) {
 	}
 	close(release)
 	h.svc.taskRuns.Wait()
+	if got := h.runner.callCount() - ran; got != 1 {
+		t.Fatalf("the runner ran %d times, want 1", got)
+	}
 }
 
 func TestRunNowRefusals(t *testing.T) {
