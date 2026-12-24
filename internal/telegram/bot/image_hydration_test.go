@@ -413,15 +413,12 @@ func serveTestImage(w http.ResponseWriter, _ *http.Request) {
 }
 
 // deadDownload returns a file handler that never answers its first `dead`
-// requests and serves the test image afterwards.
-func deadDownload(t *testing.T, dead int32) http.HandlerFunc {
-	t.Helper()
-
-	release := make(chan struct{})
+// requests and serves the test image afterwards. release ends the requests
+// still waiting. Register it with t.Cleanup after the server's own cleanup, so
+// that it runs before it: the server's Close waits for its handlers.
+func deadDownload(dead int32) (handler http.HandlerFunc, release func()) {
+	released := make(chan struct{})
 	var served atomic.Int32
-	// Registered before the server's own cleanup, so it runs after it: the
-	// server only closes once the client has dropped the dead connection.
-	t.Cleanup(func() { close(release) })
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if served.Add(1) > dead {
@@ -431,9 +428,9 @@ func deadDownload(t *testing.T, dead int32) http.HandlerFunc {
 		}
 		select {
 		case <-r.Context().Done():
-		case <-release:
+		case <-released:
 		}
-	}
+	}, func() { close(released) }
 }
 
 func requestResolved(processing time.Duration) adminconfig.ResolvedChatConfig {
@@ -535,7 +532,9 @@ func TestRepliedImageHasItsOwnLimits(t *testing.T) {
 // A download on a dead connection ends at its limit without a recognition
 // (#209), and the replied-to image is still described.
 func TestDeadImageDownloadIsBounded(t *testing.T) {
-	b, describer := newRequestImageBot(t, deadDownload(t, 1))
+	download, release := deadDownload(1)
+	b, describer := newRequestImageBot(t, download)
+	t.Cleanup(release)
 	msg := replyWithImages()
 
 	hydrateWithin(t, b, msg, time.Second)

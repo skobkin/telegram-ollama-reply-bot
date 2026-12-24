@@ -437,6 +437,8 @@ func TestClaimDoesNotPairAStaleRowWithAnIdleTask(t *testing.T) {
 	h.svc.mu.Lock()
 	h.svc.inFlight["task_a"] = runInfo{}
 	h.svc.mu.Unlock()
+	// afterGet clears the mark; clear it even if the claim never reads the task.
+	t.Cleanup(func() { h.svc.endRun("task_a") })
 	h.svc.store = settlingStore{Store: h.store, afterGet: func() {
 		if _, err := h.store.RecordReminderOutcome(context.Background(), "task_a", OutcomeFailed, stateNow); err != nil {
 			t.Errorf("RecordReminderOutcome() = %v", err)

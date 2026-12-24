@@ -155,8 +155,8 @@ func TestAnImportIsRecordedOnlyWhenItChangedTheCatalog(t *testing.T) {
 			store := &fakeStore{state: tt.state}
 			fetcher := &fakeFetcher{sets: map[string]RemoteSet{"Kitsu": remoteSet("Kitsu", tt.remote...)}}
 			svc, spy := newAuditedService(t, store, fetcher)
-			// Bring Telegram-derived fields up to date first, so only the
-			// change under test counts.
+			// Where nothing is to be recorded, make the stored file IDs
+			// stale: the import refreshes them and still records nothing.
 			if !tt.records {
 				for i := range svc.state.Entries {
 					svc.state.Entries[i].FileID = "old-file-id"
