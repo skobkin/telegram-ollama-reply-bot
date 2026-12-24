@@ -244,7 +244,8 @@ Stickers are curated by an administrator; the model never sees raw Telegram file
 catalog. In the admin DM open **Stickers**, press **Export YAML…** and send a sticker set name or a
 `t.me/addstickers/<name>` link: the bot replies with a YAML template (regular sticker sets only — mask and custom emoji
 sets are rejected). Fill in an English `id` (for example `kitsu_happy`), a `description` and optional `tags` (any language) for
-the stickers you want available, then press **Import YAML** and reply with the edited file.
+the stickers you want available, then press **Import YAML** and reply with the edited file. With the web admin UI on,
+single stickers can also be browsed and edited there.
 
 - **Export ZIP…** (or **Export ZIP** on a set card) sends the same template together with the actual sticker files as
   `stickers/<file_unique_id>.webp|.tgs|.webm`, so an image-capable LLM can fill in the YAML without guessing which picture
@@ -735,7 +736,7 @@ retention` setting (`⚙ System`, default 180 days, `0` keeps everything). The l
 
 The bot can also serve a web admin UI from the same binary: the settings of the Telegram menu on one page with a
 review step before saving, prompts with a diff, chats and an overrides overview, access, a status page and statistics
-views, the audit log, the Schedule page (reminders and scheduled tasks of every chat: pause, resume, remove, run a task now), named interaction profiles, and an encrypted backup of the settings, prompts, allowlist and custom profiles (export to a `.torbak` file, import with a review
+views, the audit log, pages that browse the cataloged sticker sets and edit single stickers, the Schedule page (reminders and scheduled tasks of every chat: pause, resume, remove, run a task now), named interaction profiles, and an encrypted backup of the settings, prompts, allowlist and custom profiles (export to a `.torbak` file, import with a review
 that replaces the whole configuration; the file holds chat IDs, including private chats, and no environment values). It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
 Telegram and are the users listed in `BOT__ADMIN_IDS`. The full contract (routes, sign-in, sessions, headers,
 statistics rules, limits) is in [`docs/specs/web_admin.md`](docs/specs/web_admin.md).

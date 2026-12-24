@@ -723,9 +723,9 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 
 /* Markup contract: <form class="filter-bar"> holding
    .filter-bar-row (labels above small, each wrapping a select, then the
-   Apply button and an optional link) and a .subtext
-   line under it. Controls keep their --ctl-h; the row aligns them at the
-   bottom, so the button's height matches the selects'. No card. */
+   Apply button and an optional link) and a .subtext line under it.
+   Controls keep their --ctl-h; the row aligns them at the bottom, so the
+   button's height matches the selects'. No card. */
 .filter-bar { margin: 0 0 var(--sp-3); }
 .filter-bar-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); }
 .filter-bar label { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--muted); }

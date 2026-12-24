@@ -557,17 +557,17 @@ The Schedule pages (#224, #175) list and manage the reminders and the scheduled 
 chat; they need the reminder service (`Deps.Schedule`, the narrow `ScheduleAdmin` interface) and are absent without it.
 Creating and editing items stays with the model; the pages remove, pause, resume and, for tasks, run now.
 
-- **List.** A table inside the standard scroll container: chat (a group links to its page; a topic shows as `topic <n>`),
-  kind (Reminder or Task), schedule configuration, next due time (UTC, plus the item's own time zone when it has one),
-  status pill (Active, Paused, Paused after failures for a task the scheduler paused, Failed for a failed one-shot
-  task), the per-item counters in one line (`2 delivered, 1 silent, 1 failed, …`, zero counts left out), the last
-  outcome with its time and the text of a reminder or the title of a task on one line cut to 60 characters. The prompt
-  of a task is never in the list. Removed and completed items are not listed. The chat filter offers only group chats
-  that have items, named from the catalog; private chats are never a filter choice and a `chat` value that is not an
-  offered group is ignored. The kind filter is all kinds, reminders or tasks; the status filter is all, active, paused or
-  failed. The filter bar has an Apply button. 25 items per page with the
-  usual pager; an empty list is an empty state, and a filter without matches says so. Each Details link has an
-  `aria-label` that names the kind, chat, schedule and due time, because the link texts of all rows are alike.
+- **List.** A table inside the standard scroll container: chat (a group links to its page; a topic shows as
+  `topic <n>`), kind (Reminder or Task), schedule configuration, next due time (UTC, plus the item's own time zone when
+  it has one), status pill (Active, Paused, Paused after failures for a task the scheduler paused, Failed for a failed
+  one-shot task), the per-item counters in one line (`2 delivered, 1 silent, 1 failed, …`, zero counts left out), the
+  last outcome with its time and the text of a reminder or the title of a task on one line cut to 60 characters. The
+  prompt of a task is never in the list. Removed and completed items are not listed. The chat filter offers only group
+  chats that have items, named from the catalog; private chats are never a filter choice and a `chat` value that is not
+  an offered group is ignored. The kind filter is all kinds, reminders or tasks; the status filter is all, active,
+  paused or failed. The filter bar has an Apply button. 25 items per page with the usual pager; an empty list is an
+  empty state, and a filter without matches says so. Each Details link has an `aria-label` that names the kind, chat,
+  schedule and due time, because the link texts of all rows are alike.
 - **Private chats.** Their items show "Private chat" instead of the chat and no text or title; only the detail link tells
   them apart. The person is never named in the list.
 - **Detail.** Chat, topic, kind, status, creator, schedule, time zone, next due, counters, last outcome, created and
@@ -617,7 +617,8 @@ navigation entry, without it. Recording is separate: the web layer hands `Deps.A
   shown as stored, a fingerprint (`sha256:<12 hex>, <N> bytes, <M> lines`), never text. A setting the bot no longer
   knows keeps its stored name and values. A profile change (`profile.create`, `profile.update`, `profile.delete`; the
   "Profiles" group of the action filter) has the target "Interaction profile", never the stored `custom:` ID, and shows
-  the compact summaries as old and new value.
+  the compact summaries as old and new value. The "Stickers" group of the action filter holds the sticker actions; a
+  record of a set has the target "Sticker set <name>", an edit of one sticker "Sticker <set>/<sticker>".
 - **Who.** Name of the administrator's private chat in the catalog (display name, else `@username`, else title), else
   "Administrator #N" by position in `BOT__ADMIN_IDS`, else "Former administrator". No administrator ID appears anywhere in
   the HTML, in a filter value or in a link. A former administrator cannot be selected in the filter (only the configured
@@ -626,10 +627,10 @@ navigation entry, without it. Recording is separate: the web layer hands `Deps.A
   the catalog does not know it, as on the Chats pages). A private chat (positive ID) is "Private chat", never named,
   numbered or linked. The chat filter offers "all", "Global" and the catalog's group chats; its value is the group chat
   ID, as in the Chats pages' URLs, and a private chat's ID is ignored.
-- **Filters and paging.** The filter bar has an Apply button. A filter
-  value that is malformed or not one of the offered options is ignored. Paging is keyset: the "Older" link carries
-  `before=<id of the last record shown>` and the filters, so records added meanwhile do not shift a page; "Newest"
-  leads back. An empty log, a filter without matches and the end of the log are each an empty state.
+- **Filters and paging.** The filter bar has an Apply button. A filter value that is malformed or not one of the offered
+  options is ignored. Paging is keyset: the "Older" link carries `before=<id of the last record shown>` and the filters,
+  so records added meanwhile do not shift a page; "Newest" leads back. An empty log, a filter without matches and the
+  end of the log are each an empty state.
 
 ## 9. Statistics
 
