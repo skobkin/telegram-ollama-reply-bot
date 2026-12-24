@@ -78,7 +78,8 @@ stages add codes (scheduled-item runs).
 | `schedule.run` | chat (the task's chat) | item ID | a scheduled task started now by a bot administrator: run-now on the web schedule page or the Retry button of a failure notice (`source` `web` or `telegram`); no task text or prompt; recorded when the run is accepted, so a refused run (busy, tasks disabled, history unavailable) records nothing. A creator who is not an administrator and presses Retry on their own task is not audited (the owner acting on their own task, like removing it through the model), and runs started by the schedule are not recorded |
 | `sticker.import` | global | set name | detail `added: N, updated: N, reset: N, forgotten: N, no longer in Telegram: N`; recorded only for a new set or when a sticker was added, forgotten, or changed in ID, description, tags, enabled or availability |
 | `sticker.set.enable`, `sticker.set.disable` | global | set name | — |
-| `sticker.set.remove` | global | set name | detail `stickers: N`; no file ID, emoji or description is recorded for any sticker action |
+| `sticker.set.remove` | global | set name | detail `stickers: N` |
+| `sticker.entry.update` | global | `<set>/<semantic ID>` (the new ID, else the old one, else `#<position>`) | old and new value as a compact summary `id <id or none>; on\|off; tags a, b; <description>`, shortened like any value; a save that changes nothing records nothing. No file ID or emoji is recorded for any sticker action |
 
 A settings save that changes several fields records one event per changed field. The secrets of the deployment (tokens,
 keys, endpoints) are not runtime settings and never pass through the log.
@@ -105,7 +106,7 @@ with keyset paging (`before=<id>`).
   chat" for a positive chat ID, which is never named, numbered or linked. The chat filter offers "Global" and the
   catalog's group chats.
 - **Action** is a grouped select (settings, chat overrides, prompts, access, backup, profiles, stickers, statistics, schedule, with the run of a scheduled task among the schedule actions).
-  A sticker record has the target "Sticker set <name>".
+  A sticker set record has the target "Sticker set <name>", an edit of one sticker "Sticker <set>/<sticker>".
 - **Change** shows a setting by its label and its values as the settings pages show them; an unset chat override reads
   "not set (inherited)". A profile change (`profile.create`, `profile.update`, `profile.delete`) has the target
   "Interaction profile", never the stored `custom:` ID, and shows the compact summaries as old and new value (they

@@ -67,7 +67,7 @@ type Service struct {
 	logger  *slog.Logger
 	now     func() time.Time
 
-	// opMu serializes every mutation (import, enable/disable, remove).
+	// opMu serializes every mutation (import, edit, enable/disable, remove).
 	opMu sync.Mutex
 	// exportSlots bounds concurrent export fetches.
 	exportSlots chan struct{}
@@ -326,20 +326,19 @@ type SetSummary struct {
 // Sets summarizes every cataloged set, ordered by name.
 func (s *Service) Sets() []SetSummary {
 	state := s.current()
-	byName := make(map[string]*SetSummary, len(state.Sets))
 	out := make([]SetSummary, 0, len(state.Sets))
 	for _, set := range state.Sets {
-		out = append(out, SetSummary{Name: set.Name, Title: set.Title, Enabled: set.Enabled})
+		out = append(out, summarize(set, state.EntriesOf(set.Name)))
 	}
-	for i := range out {
-		byName[out[i].Name] = &out[i]
-	}
-	for _, e := range state.Entries {
-		sum := byName[e.SetName]
-		if sum == nil {
-			continue
-		}
-		sum.Total++
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+
+	return out
+}
+
+// summarize counts the entries of one set by state.
+func summarize(set Set, entries []Entry) SetSummary {
+	sum := SetSummary{Name: set.Name, Title: set.Title, Enabled: set.Enabled, Total: len(entries)}
+	for _, e := range entries {
 		switch {
 		case !e.Available:
 			sum.Unavailable++
@@ -351,9 +350,8 @@ func (s *Service) Sets() []SetSummary {
 			sum.Active++
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 
-	return out
+	return sum
 }
 
 // Status is a whole-catalog summary.

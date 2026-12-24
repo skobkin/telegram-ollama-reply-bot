@@ -93,6 +93,7 @@ const (
 	ActionStickerSetEnable    = "sticker.set.enable"
 	ActionStickerSetDisable   = "sticker.set.disable"
 	ActionStickerSetRemove    = "sticker.set.remove"
+	ActionStickerEntryUpdate  = "sticker.entry.update"
 )
 
 // Event is one audit record.

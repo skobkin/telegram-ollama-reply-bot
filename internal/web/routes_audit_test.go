@@ -492,8 +492,15 @@ func TestAuditViewerShowsStickerCatalogRecords(t *testing.T) {
 		env.record(testAdminID, audit.SourceTelegram, audit.Event{Action: action, Scope: audit.ScopeGlobal, Target: "Kitsu", Detail: "stickers: 3"})
 	}
 
+	env.record(testAdminID, audit.SourceWeb, audit.Event{
+		Action: audit.ActionStickerEntryUpdate, Scope: audit.ScopeGlobal, Target: "Kitsu/fox_wave",
+		OldValue: "id none; on; tags none", NewValue: "id fox_wave; on; tags wave; Waving fox",
+	})
+
 	body := env.page("/audit")
-	mustContain(t, body, `<optgroup label="Stickers">`, "<td>Sticker set Kitsu</td>", "sticker catalog edits")
+	mustContain(t, body, `<optgroup label="Stickers">`, "<td>Sticker set Kitsu</td>", "sticker catalog edits",
+		`<option value="sticker.entry.update">Sticker edited</option>`, "<td>Sticker Kitsu/fox_wave</td>",
+		"id fox_wave; on; tags wave; Waving fox")
 	for action, label := range labels {
 		mustContain(t, body, `<option value="`+action+`">`+label+`</option>`, "<td>"+label+"</td>")
 	}

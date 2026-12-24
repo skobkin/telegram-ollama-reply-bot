@@ -84,6 +84,15 @@ func TestEveryCatalogWriteIsAudited(t *testing.T) {
 			return err
 		},
 			audit.ActionStickerImport, "added: 0, updated: 1, reset: 0, forgotten: 0, no longer in Telegram: 0"},
+		{"UpdateEntry", func() error {
+			view, _ := svc.SetView("Kitsu")
+			e := view.Entries[2]
+			_, err := svc.UpdateEntry(ctx, "Kitsu", e.FileUniqueID,
+				EntryEdit{SemanticID: e.SemanticID, Description: "new", Enabled: e.Enabled}, e.Version(), 42)
+
+			return err
+		},
+			audit.ActionStickerEntryUpdate, ""},
 		{"SetEnabled(false)", func() error { return svc.SetEnabled(ctx, "Kitsu", false, 42) }, audit.ActionStickerSetDisable, ""},
 		{"SetEnabled(true)", func() error { return svc.SetEnabled(ctx, "Kitsu", true, 42) }, audit.ActionStickerSetEnable, ""},
 		{"RemoveSet", func() error { return svc.RemoveSet(ctx, "Kitsu", 42) }, audit.ActionStickerSetRemove, "stickers: 3"},
@@ -96,7 +105,12 @@ func TestEveryCatalogWriteIsAudited(t *testing.T) {
 			t.Fatalf("after %s: %d events, want %d: %+v", step.name, len(spy.events), i+1, spy.events)
 		}
 		want := audit.Event{ActorID: 42, Action: step.action, Scope: audit.ScopeGlobal, Target: "Kitsu", Detail: step.detail}
-		if got := spy.events[i]; got != want {
+		got := spy.events[i]
+		if step.name == "UpdateEntry" {
+			// Only this write carries values; edit_test.go pins them.
+			want.Target, want.OldValue, want.NewValue = got.Target, got.OldValue, got.NewValue
+		}
+		if got != want {
 			t.Errorf("%s event = %+v, want %+v", step.name, got, want)
 		}
 		if spy.sources[i] != audit.SourceWeb {

@@ -448,3 +448,47 @@ func TestStaleExportCannotOverwriteLaterImportOnRealSQLite(t *testing.T) {
 		t.Fatalf("unexpected ids %v", got)
 	}
 }
+
+func TestStickerCatalogEditedEntryPersists(t *testing.T) {
+	h := newStickerHarness(t, &fakeStickerAPI{sets: map[string]*tg.StickerSet{"Alpha": tgSet("Alpha", "a", "b")}})
+	h.mustEdit("Alpha", func(tm *stickers.Template) {
+		annotate(tm, "a", "alpha_one")
+		annotate(tm, "b", "alpha_two")
+	})
+
+	update := func(unique string, edit stickers.EntryEdit) error {
+		t.Helper()
+		view, _ := h.svc.SetView("Alpha")
+		for _, e := range view.Entries {
+			if e.FileUniqueID == unique {
+				_, err := h.svc.UpdateEntry(context.Background(), "Alpha", unique, edit, e.Version(), 1)
+
+				return err
+			}
+		}
+		t.Fatalf("no sticker %s", unique)
+
+		return nil
+	}
+
+	var verr *stickers.ValidationError
+	if err := update("a", stickers.EntryEdit{SemanticID: "alpha_two", Description: "d", Enabled: true}); !errors.As(err, &verr) {
+		t.Fatalf("taking a neighbour's id = %v", err)
+	}
+	// Move the first away, give its id to the second: the unique index allows it.
+	if err := update("a", stickers.EntryEdit{SemanticID: "alpha_three", Description: "Edited", Tags: []string{"x"}, Enabled: true}); err != nil {
+		t.Fatalf("change id: %v", err)
+	}
+	if err := update("b", stickers.EntryEdit{SemanticID: "alpha_one", Enabled: false}); err != nil {
+		t.Fatalf("reuse id: %v", err)
+	}
+
+	h.restart()
+	if ids := h.ids("Alpha"); ids["a"] != "alpha_three" || ids["b"] != "alpha_one" {
+		t.Fatalf("persisted ids = %v", ids)
+	}
+	view, _ := h.svc.SetView("Alpha")
+	if a, b := view.Entries[0], view.Entries[1]; a.Description != "Edited" || len(a.Tags) != 1 || b.Description != "" || b.Enabled {
+		t.Fatalf("persisted entries = %+v %+v", a, b)
+	}
+}

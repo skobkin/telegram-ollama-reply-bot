@@ -161,7 +161,7 @@ Out of scope in PR5: generic non-text history, history daemon, vision tagging, s
 
 - Dashboard → Stickers lists the cataloged sets with counts; a set card offers re-export, import, enable/disable and (confirmed) removal (see section 10 for the ZIP export added later); "Export YAML…" (formerly "Export set…") asks for a set name or link and replies with the template as a document; "Import YAML" asks for the edited file as a correlated reply. The admin document download is bounded by the largest per-kind limit and each kind enforces its own limit on the bytes actually read; a document declared over the bound is refused without being fetched. Everything the admin sees is plain text.
 - Operations are serialized (a second concurrent import or change gets a "busy" answer), Telegram fetches time out after 15 seconds and concurrent exports are bounded to two.
-- Catalog changes (import, enable/disable, removal) are recorded in the administrative audit log with the administrator, the set name and counts (`docs/specs/admin_audit_log.md`). A change that leaves the catalog as it was is not recorded.
+- Catalog changes are recorded in the administrative audit log (`docs/specs/admin_audit_log.md`): import, enable/disable and removal with the administrator, the set name and counts, an edit of one sticker (section 11) with its old and new annotations. A change that leaves the catalog as it was is not recorded.
 
 
 ## 10. ZIP export (extension of the admin workflow)
@@ -236,3 +236,14 @@ Allocations are bounded by the limits above and by the single-export slot, but p
 ### Admin UI and locking
 
 The verb handler runs under the per-admin session lock, so it must not do the slow part. ZIP export is therefore two-phase: inside the commit it only validates the set reference, shows "Preparing the ZIP…" and requests a job; afterwards the adapter runs the job outside every session lock, then delivers the document (or the failure message). The job never touches the session, so the menu stays usable while the files download, there is no session race, and other administrators were never blocked. A set that Telegram does not know is therefore reported by a message after the fetch rather than by a retry prompt.
+
+## 11. Editing one sticker
+
+The web admin UI (`docs/specs/web_admin.md`, "Stickers") browses the sets and edits one sticker at a time. Adding, importing, exporting, enabling, disabling and removing sets stay in the Telegram menu, and so does `forget`.
+
+- The editable content of a sticker is its semantic ID, description, tags and enabled flag. An edit replaces all four. Values are trimmed, and unlike in an import a blank value clears the saved one, because the editor shows the whole entry. The field rules are those of an import, and the whole prospective catalog is validated and indexed before the one-transaction commit.
+- A semantic ID held by another sticker, retained missing ones included, is refused; the message names the ID and the set of its holder. Two stickers therefore cannot swap IDs in one edit: give one of them another ID first.
+- A sticker that is no longer in Telegram cannot be edited. Its annotations are kept until `forget` in the YAML removes them.
+- The optimistic lock is per sticker: a fingerprint of its editable fields and availability. An edit made from an older version is refused, while a change to another sticker of the set does not get in its way. A committed edit raises the set revision, and it changes the set's `catalog_version`, so a template exported before it cannot overwrite it.
+- Only one catalog operation runs at a time; an edit made during an import is refused as busy.
+

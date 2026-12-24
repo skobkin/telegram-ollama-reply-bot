@@ -22,6 +22,7 @@ type fakeStore struct {
 	// onReplace runs inside ReplaceSet, before it returns, to observe what is
 	// visible to readers while the commit is in flight.
 	onReplace func()
+	lastPlan  *ImportPlan
 }
 
 func (f *fakeStore) record(call string) {
@@ -43,8 +44,9 @@ func (f *fakeStore) LoadCatalog(context.Context) (State, error) {
 	return f.state, f.loadErr
 }
 
-func (f *fakeStore) ReplaceSet(context.Context, *ImportPlan) error {
+func (f *fakeStore) ReplaceSet(_ context.Context, plan *ImportPlan) error {
 	f.record("replace")
+	f.lastPlan = plan
 	if f.onReplace != nil {
 		f.onReplace()
 	}

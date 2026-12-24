@@ -70,6 +70,7 @@ var auditActions = []struct {
 		{audit.ActionStickerSetEnable, "Sticker set enabled"},
 		{audit.ActionStickerSetDisable, "Sticker set disabled"},
 		{audit.ActionStickerSetRemove, "Sticker set removed"},
+		{audit.ActionStickerEntryUpdate, "Sticker edited"},
 	}},
 	{"Statistics", []auditAction{
 		{audit.ActionStatsReset, "Statistics reset"},
@@ -440,6 +441,8 @@ func auditChange(event audit.Event) (target, oldValue, newValue string) {
 		return auditProfileTarget, event.OldValue, event.NewValue
 	case audit.ActionStickerImport, audit.ActionStickerSetEnable, audit.ActionStickerSetDisable, audit.ActionStickerSetRemove:
 		return "Sticker set " + event.Target, event.OldValue, event.NewValue
+	case audit.ActionStickerEntryUpdate:
+		return "Sticker " + event.Target, event.OldValue, event.NewValue
 	default:
 		return event.Target, event.OldValue, event.NewValue
 	}
