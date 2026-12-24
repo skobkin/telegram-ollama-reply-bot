@@ -26,7 +26,7 @@
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
 - Named custom interaction profiles: copies of a built-in profile with their own actions and thresholds, created and edited in the web admin UI and assigned globally or per chat
-- Optional web admin UI (off by default): settings review and save, prompts with a diff, interaction profiles, chats, access, a schedule page for reminders and scheduled tasks, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
+- Optional web admin UI (off by default): settings review and save, prompts with a diff, interaction profiles, browsing and editing of cataloged stickers, chats, access, a schedule page for reminders and scheduled tasks, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
 - Optional `historyd` daemon that keeps conversation history and image descriptions in RAM across bot restarts and updates (see [External history daemon](docs/external_history.md))
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 

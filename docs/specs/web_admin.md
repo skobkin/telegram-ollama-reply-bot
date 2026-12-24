@@ -15,8 +15,9 @@ is in `internal/web` (pages, sessions, CSRF), `internal/web/auth/telegramoidc` (
 - Export and import of the whole configuration as one encrypted backup file (section 8, "Backup").
 - TLS is not the bot's job: a reverse proxy terminates it.
 - Not in scope: bulk chat actions, prompt file upload and download (a text area has no Telegram length limit), a JSON
-  API for other tools, time trends in statistics (the data has no time buckets), retiring the Telegram menu, and the
-  sticker catalog (it stays in the Telegram menu).
+  API for other tools, time trends in statistics (the data has no time buckets), retiring the Telegram menu, and
+  managing sticker sets (adding, importing, exporting, enabling and removing them stays in the Telegram menu; the web
+  UI browses them and edits single stickers) or showing sticker pictures.
 
 Never shown by any page, and never written to a log line at normal levels:
 
@@ -105,6 +106,10 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/global/profiles/{id}` | Editor of a custom profile (numbers, band bar), or the read-only view of a built-in one. |
 | POST | `/global/profiles/{id}` | Saves a custom profile with its `revision`: 422 keeps the input, a stale revision gives 409 with the current values; built-in IDs answer 405. |
 | GET, POST | `/global/profiles/{id}/delete` | Confirmation (`confirm=1`); a profile that the global default or a chat uses is refused with 409 and the list of where. |
+| GET | `/global/stickers` | Sticker sets with their counts (section 8, "Stickers"). Only with the sticker catalog wired; otherwise the sticker routes are 404s. |
+| GET | `/global/stickers/{set}` | The stickers of one set: filter `state=all\|active\|incomplete\|disabled\|missing`, 50 per page. |
+| GET | `/global/stickers/{set}/{sticker}` | Editor of one sticker (`{sticker}` is the file unique ID); read-only for a sticker no longer in Telegram. `state` and `page` name the list position to go back to. |
+| POST | `/global/stickers/{set}/{sticker}` | Saves one sticker with its `version`: 303 to the set, 422 keeps the input, a stale version or a busy catalog gives 409. |
 | GET | `/global/backup` | Backup page: the export form and the import form (section 8, "Backup"). |
 | POST | `/global/backup/export` | Validates the passphrase rules and answers with the backup file as a download; a refused form is re-rendered with 422. |
 | POST | `/global/backup/import` | Multipart upload. Decodes and validates the file, keeps it as the session's pending import and shows the review; refusals are 422 (413 for an oversize file) and change nothing. |
@@ -146,14 +151,14 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 `{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation has two levels. The
 primary row lists the sections: Status, Settings, Chats, Access, Statistics, Audit log. A section with children links to its first
 child, and while it is active a secondary row under the primary one lists its pages: Settings (Global settings,
-Prompts, Profiles, Backup), Chats (List, Overrides, Schedule). Each row marks exactly one entry: the secondary row with
+Prompts, Profiles, Stickers, Backup), Chats (List, Overrides, Schedule). Each row marks exactly one entry: the secondary row with
 `aria-current="page"`, the primary row with `aria-current="page"` when the entry's own link leads to the current page and
 with `aria-current="true"` for a section whose other page is the current one (the section is current, the page is not
 its link's target). A path belongs to the
 entry with the longest matching path prefix, so `/chats/5/settings` is under Chats, List and `/statistics/tools/x` under
 Statistics. A section with children has no `Href` of its own (it takes its first child's) and is never matched by path
 itself. The navigation is built per server: an entry whose dependency is not configured is left out (Profiles, without the
-profile catalog; Schedule, without the reminder service; Audit log, without the audit service).
+profile catalog; Stickers, without the sticker catalog; Schedule, without the reminder service; Audit log, without the audit service).
 Prompts and the overrides overview are views inside Settings and Chats, not top-level pages.
 
 ## 4. Sign-in
@@ -434,6 +439,29 @@ paused.
 - Writes are audited (`profile.create`, `profile.update`, `profile.delete`; `admin_audit_log.md`) and log one Info line
   with the profile ID, never its content. The settings forms list custom profiles after the built-ins, and a review of a
   global default that enables participation (an inert custom profile does not) says how many chats inherit it.
+
+### Stickers
+
+`/global/stickers`, under Settings after Profiles, browses the sticker catalog and edits single stickers
+(`sticker_catalog.md`, section 11, has the rules of an edit). Adding, importing, exporting, enabling, disabling and
+removing sets stay in the Telegram menu. There are no image previews, which would mean proxying Telegram files: the set
+pages link to `https://t.me/addstickers/<set>` instead.
+
+- The list shows the catalog totals and, per set, its title and name, whether it is enabled, and the numbers of active,
+  incomplete, disabled, no longer in Telegram and all stickers. With no set it says how to add one.
+- A set page lists its stickers in stored order, 50 per page: number, emoji, semantic ID, description, tags, state and
+  Edit. The state filter has an Apply button. Each sticker has one state: not in Telegram, incomplete, disabled, "set
+  disabled" (ready, in a disabled set; shown only under "All") or active. A disabled set says that its stickers are not
+  offered to the model. Bad `state` and `page` values fall back to the default; a page past the end shows the last one.
+- The editor has the semantic ID, description, tags (one input, comma separated) and the enabled checkbox, each with
+  its rule. Tags whose input is left untouched are kept as stored, so a tag holding a comma (possible through YAML) is
+  split only when the tags are edited. Save and Cancel lead back to the list position the editor was opened from.
+- Save carries the sticker's `version`. A successful save redirects with a message, also when nothing changed. Invalid
+  values give 422 with the input kept; a sticker changed meanwhile gives 409 with the current values; a catalog busy
+  with another operation gives 409 with the input kept. An unknown set or sticker is a 404 that does not echo the path.
+- A sticker no longer in Telegram is shown read-only.
+- Edits are audited (`sticker.entry.update`; `admin_audit_log.md`). The web log lines carry the set name and the
+  outcome only.
 
 ### Backup
 

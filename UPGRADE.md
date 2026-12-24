@@ -388,7 +388,9 @@ No database change is needed. Nothing changes until you set one of the new varia
 - **Web admin UI (new, off by default)**: the bot can serve a web admin UI next to the Telegram `/admin` menu, which is
   unchanged. It offers the settings of the menu on one page with a review step before saving, prompts with a diff,
   chats and an overrides overview, access, a status page and statistics views for the browser. Both UIs read the same
-  settings catalogue, so a setting changed in one shows in the other. Administrators sign in with Telegram and are the
+  settings catalogue, so a setting changed in one shows in the other. Under `Settings ▸ Stickers` it browses the sticker
+  sets and edits a sticker's ID, description, tags and enabled flag; adding, importing, exporting, enabling and removing
+  sets stay in the Telegram menu. Administrators sign in with Telegram and are the
   users in `BOT__ADMIN_IDS`; sessions are kept in memory and end when the bot restarts. There is no database change
   and no new stored data. See `docs/specs/web_admin.md`.
 - **Web admin UI variables**: `WEB__ENABLED` (default `false`), `WEB__PUBLIC_URL` (an `https://` origin without a

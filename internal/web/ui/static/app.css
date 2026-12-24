@@ -13,6 +13,7 @@
  *                      18. Audit log
  *                      19. Interaction profiles
  *                      20. Progressive enhancement hooks
+ *                      21. Stickers
  * Every primitive section starts with a short markup contract: use the
  * documented classes instead of adding page-specific look-alikes.
  */
@@ -898,3 +899,17 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 /* Markup contract: .js-only is the inverse, shown only when JavaScript runs
    (it keeps the element's own display value, e.g. flex). */
 html:not(.js) .js-only { display: none; }
+
+/* ===== 21. Stickers ===== */
+/*
+ * Markup contract (templates/sticker_set.html, sticker_edit.html):
+ * table.sticker-table lists a set, td.sticker-description wraps the long
+ * column. form.sticker-form holds .sticker-field blocks (label, control,
+ * .muted help).
+ */
+.sticker-table .sticker-description { min-width: 14rem; overflow-wrap: anywhere; }
+.sticker-field { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-4); }
+.sticker-field label { font-weight: 600; }
+.sticker-field .check-row { display: flex; align-items: center; gap: var(--sp-2); font-weight: 500; }
+.sticker-field p { margin: 0; font-size: var(--fs-sm); }
+.sticker-field input[type="text"] { width: 100%; max-width: 32rem; }

@@ -893,7 +893,9 @@ func Run(ctx context.Context) (runErr error) {
 			StatsPersistence: statsPersister,
 			Models:           newWebModelLister(chatDiscovery, visionDiscovery, systemOneDiscovery, imageGenDiscovery),
 			// The same service the model's schedule tools use; the schedule pages manage every chat's items.
-			Schedule:  reminderService,
+			Schedule: reminderService,
+			// The same catalog the model searches and the Telegram menu manages.
+			Stickers:  stickerService,
 			BuildInfo: web.BuildInfo{AppName: buildinfo.AppName, Version: buildinfo.Version},
 			StartedAt: startedAt,
 			UnreadEnv: config.UnreadEnvVars(os.Environ()),

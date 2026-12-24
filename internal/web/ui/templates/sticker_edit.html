@@ -1,0 +1,53 @@
+{{define "title"}}Sticker {{.Data.Number}} — {{or .Data.SetTitle .Data.SetName}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="{{.Back}}">&larr; {{or .SetTitle .SetName}}</a></p>
+<h1>Sticker {{.Number}} {{.Emoji}} <span class="pill {{.StateClass}}">{{.State}}</span></h1>
+<p class="muted">To see the picture, <a href="{{.TelegramURL}}" rel="noreferrer noopener">open the set in Telegram</a>.</p>
+{{if .Notice}}<p class="flash flash-warn" role="alert">{{.Notice}}</p>{{end}}
+{{if .Errors}}<div class="flash flash-error" role="alert"><p>The sticker was not saved:</p><ul>{{range .Errors}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{if .Missing}}
+<section class="card">
+  <p>This sticker is no longer in Telegram, so it cannot be edited. Its annotations are kept in case it comes back; to remove them, set <code>forget</code> for it in the set's YAML and import the file in the Telegram menu.</p>
+  <dl class="profile-values">
+    <dt>Semantic ID</dt><dd>{{or .Form.SemanticID "—"}}</dd>
+    <dt>Description</dt><dd>{{or .Form.Description "—"}}</dd>
+    <dt>Tags</dt><dd>{{or .Form.Tags "—"}}</dd>
+    <dt>Enabled</dt><dd>{{if .Form.Enabled}}yes{{else}}no{{end}}</dd>
+  </dl>
+</section>
+{{else}}
+<form method="post" action="{{.Action}}" class="sticker-form">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="version" value="{{.Version}}">
+  <input type="hidden" name="state" value="{{.FilterState}}">
+  <input type="hidden" name="page" value="{{.Page}}">
+  <section class="card">
+    <div class="sticker-field">
+      <label for="sticker-id">Semantic ID</label>
+      <input type="text" id="sticker-id" name="semantic_id" value="{{.Form.SemanticID}}" autocomplete="off" spellcheck="false">
+      <p class="muted">3 to 48 characters: lowercase letters, digits and underscores, starting with a letter; unique across all sets. A sticker needs an ID and a description to be offered to the model.</p>
+    </div>
+    <div class="sticker-field">
+      <label for="sticker-description">Description</label>
+      <input type="text" id="sticker-description" name="description" value="{{.Form.Description}}" autocomplete="off">
+      <p class="muted">One line of up to {{.MaxDescription}} characters.</p>
+    </div>
+    <div class="sticker-field">
+      <label for="sticker-tags">Tags</label>
+      <input type="text" id="sticker-tags" name="tags" value="{{.Form.Tags}}" autocomplete="off">
+      <p class="muted">Separated by commas: up to {{.MaxTags}} tags of up to {{.MaxTagLen}} characters, none repeated.</p>
+    </div>
+    <div class="sticker-field">
+      <label class="check-row"><input type="checkbox" name="enabled" value="1"{{if .Form.Enabled}} checked{{end}}> Enabled</label>
+      <p class="muted">A disabled sticker keeps its annotations but is not offered to the model.</p>
+    </div>
+    <p class="actions">
+      <button type="submit" class="button-primary">Save</button>
+      <a href="{{.Back}}">Cancel</a>
+    </p>
+  </section>
+</form>
+{{end}}
+{{end}}
+{{end}}

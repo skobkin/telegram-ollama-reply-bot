@@ -50,6 +50,7 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/persistence/sqlite"
 	"telegram-ollama-reply-bot/internal/statistics"
+	"telegram-ollama-reply-bot/internal/stickers"
 )
 
 const (
@@ -124,6 +125,7 @@ func TestPreviewServer(t *testing.T) {
 		BuildInfo:  BuildInfo{AppName: "telegram-ollama-reply-bot", Version: "v0.0.0-preview"},
 		StartedAt:  startedAt,
 		LiveStatus: previewLiveStatus,
+		Stickers:   newStickerService(t, &memStickerStore{state: previewStickers()}),
 		Logger:     slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	}, Options{PublicURL: "http://localhost:" + port, Auth: &fakeAuth{userID: testAdminID}})
 	if err != nil {
@@ -242,6 +244,30 @@ func previewLiveStatus(context.Context) statistics.LiveStatus {
 			Raised: 3, Resolved: 2, Events: 5, Sent: 4, SendFailures: 1,
 		},
 	}
+}
+
+// previewStickers is an invented sticker catalog with every state, more than
+// one page of stickers and a disabled set.
+func previewStickers() stickers.State {
+	wave := fixtureSticker("preview-wave", "owl_wave", "A snowy owl waving a wing hello", "hello", "greeting")
+	blank := fixtureSticker("preview-blank", "", "")
+	draft := fixtureSticker("preview-draft", "owl_draft", "")
+	off := fixtureSticker("preview-off", "owl_grumpy", "A grumpy owl turning its back", "no")
+	off.Enabled = false
+	gone := fixtureSticker("preview-gone", "owl_letter", "An owl carrying a letter", "mail")
+	gone.Available = false
+
+	owls := []stickers.Entry{wave, blank, draft, off}
+	for i := range 60 {
+		owls = append(owls, fixtureSticker("preview-owl-"+strconv.Itoa(i), "owl_mood_"+strconv.Itoa(i), "An owl in mood number "+strconv.Itoa(i), "mood"))
+	}
+
+	var state stickers.State
+	stickerFixtureSet(&state, "HedwigOwls", "Hedwig's owls", true, append(owls, gone)...)
+	stickerFixtureSet(&state, "SleepyCats", "Sleepy cats", false,
+		fixtureSticker("preview-cat", "cat_nap", "A cat asleep on a keyboard", "sleep"))
+
+	return state
 }
 
 // seedPreviewSettings stores non-default global settings, a chat catalog
@@ -586,6 +612,7 @@ func TestPreviewPagesRender(t *testing.T) {
 		Stats:      stats,
 		Models:     previewModels(),
 		LiveStatus: previewLiveStatus,
+		Stickers:   newStickerService(t, &memStickerStore{state: previewStickers()}),
 	}, Options{PublicURL: "http://localhost:8099", Auth: &fakeAuth{userID: testAdminID}})
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
@@ -615,7 +642,9 @@ func TestPreviewPagesRender(t *testing.T) {
 	pages := []string{
 		"/", "/status", "/global/settings", "/global/prompts", "/global/prompts/chat",
 		"/chats", "/chats/overrides", chat, chat + "/settings", chat + "/prompts", chat + "/prompts/chat",
-		"/access", "/statistics", "/statistics/participation", "/statistics/scores", "/statistics/latency",
+		"/global/stickers", "/global/stickers/HedwigOwls", "/global/stickers/HedwigOwls?state=missing",
+		"/global/stickers/HedwigOwls/preview-wave", "/global/stickers/HedwigOwls/preview-gone",
+		"/global/stickers/SleepyCats", "/access", "/statistics", "/statistics/participation", "/statistics/scores", "/statistics/latency",
 		"/statistics/compare", "/statistics/tools", "/statistics/tools/web_search",
 	}
 

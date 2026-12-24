@@ -1,0 +1,28 @@
+{{define "title"}}Stickers{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Stickers</h1>
+<p class="muted">The sticker sets the model can search and send from. Sets are added, imported, exported, enabled and removed in the Telegram admin menu.</p>
+<section class="card">
+  {{if .Rows}}
+  {{with .Status}}<p>{{.Sets}} sets, {{.Entries}} stickers: {{.Active}} active, {{.Incomplete}} incomplete, {{.Disabled}} disabled, {{.Unavailable}} no longer in Telegram.</p>{{end}}
+  <div class="scroll-x">
+  <table class="table table--sticky-first">
+    <thead><tr><th scope="col">Set</th><th scope="col">Enabled</th><th scope="col" class="num">Active</th><th scope="col" class="num">Incomplete</th><th scope="col" class="num">Disabled</th><th scope="col" class="num">Not in Telegram</th><th scope="col" class="num">Total</th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <th scope="row"><a href="{{.Href}}">{{or .Title .Name}}</a> <span class="muted">{{.Name}}</span></th>
+        <td>{{if .Enabled}}<span class="pill pill--ok">Enabled</span>{{else}}<span class="pill pill--off">Disabled</span>{{end}}</td>
+        <td class="num">{{.Active}}</td><td class="num">{{.Incomplete}}</td><td class="num">{{.Disabled}}</td><td class="num">{{.Unavailable}}</td><td class="num">{{.Total}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}
+  <div class="empty-state"><p>No sticker set yet. To add one, open Stickers in the Telegram admin menu, use Export YAML with a set name or link, then import the edited file.</p></div>
+  {{end}}
+</section>
+{{end}}
+{{end}}

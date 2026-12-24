@@ -99,6 +99,9 @@ type Deps struct {
 	// Schedule manages the scheduled items of every chat. Nil leaves the
 	// schedule pages out.
 	Schedule ScheduleAdmin
+	// Stickers is the sticker catalog. Nil leaves the sticker pages'
+	// navigation entry out and answers each of them with the not-found page.
+	Stickers StickerCatalog
 	// LiveStatus computes the status page's live history and alerts
 	// blocks, once per request. Nil leaves them out.
 	LiveStatus func(context.Context) statistics.LiveStatus
@@ -282,6 +285,7 @@ func (s *Server) routes() {
 	s.registerBackupRoutes()
 	s.registerStatsRoutes()
 	s.registerScheduleRoutes()
+	s.registerStickerRoutes()
 	s.registerAuditRoutes()
 	s.registerStaticRoutes()
 

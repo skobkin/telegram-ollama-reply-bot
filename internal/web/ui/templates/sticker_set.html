@@ -1,0 +1,43 @@
+{{define "title"}}{{or .Data.Title .Data.Name}} — sticker set{{end}}
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/global/stickers">&larr; Stickers</a></p>
+<h1>{{or .Title .Name}} <span class="muted">— {{.Name}}</span></h1>
+{{if not .Enabled}}<p class="flash flash-warn" role="note">This set is disabled: its stickers are not offered to the model. Enable it in the Telegram admin menu.</p>{{end}}
+<p class="muted">Last synced with Telegram {{.Synced}}. To see the pictures, <a href="{{.TelegramURL}}" rel="noreferrer noopener">open the set in Telegram</a>.</p>
+<form class="filter-bar" method="get" action="{{.Action}}">
+  <div class="filter-bar-row">
+    <label>State <select name="state">{{range .Filters}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <button type="submit" class="button-primary">Apply</button>
+    {{if .Filtered}}<a href="{{.Action}}">Clear</a>{{end}}
+  </div>
+</form>
+<section class="card">
+  {{if .Rows}}
+  <div class="scroll-x">
+  <table class="table sticker-table">
+    <thead><tr><th scope="col" class="num">No.</th><th scope="col">Emoji</th><th scope="col">Semantic ID</th><th scope="col">Description</th><th scope="col">Tags</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Edit</span></th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <td class="num">{{.Number}}</td>
+        <td>{{.Emoji}}</td>
+        <th scope="row">{{if .ID}}{{.ID}}{{else}}<span class="muted">—</span>{{end}}</th>
+        <td class="sticker-description">{{.Description}}</td>
+        <td>{{range .Tags}}<span class="tag">{{.}}</span> {{end}}</td>
+        <td><span class="pill {{.StateClass}}">{{.State}}</span></td>
+        <td><a href="{{.Href}}" aria-label="{{.EditAccessible}}">Edit</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted pager">{{.Total}} sticker(s){{if gt .Pages 1}}, page {{.Page}} of {{.Pages}}{{end}}.
+    {{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">&larr; Previous</a>{{end}}
+    {{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next &rarr;</a>{{end}}</p>
+  {{else}}
+  <div class="empty-state"><p>{{if .Filtered}}No sticker matches.{{else}}This set has no stickers.{{end}}</p></div>
+  {{end}}
+</section>
+{{end}}
+{{end}}

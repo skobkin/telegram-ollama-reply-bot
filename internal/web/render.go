@@ -54,6 +54,9 @@ func (s *Server) navItems() []NavItem {
 	if s.deps.Profiles != nil {
 		settings = append(settings, NavItem{Key: "global-profiles", Label: "Profiles", Href: profilesPath})
 	}
+	if s.deps.Stickers != nil {
+		settings = append(settings, NavItem{Key: "global-stickers", Label: "Stickers", Href: stickersPath})
+	}
 	settings = append(settings, NavItem{Key: "global-backup", Label: "Backup", Href: "/global/backup"})
 
 	items := []NavItem{
