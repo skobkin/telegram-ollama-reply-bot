@@ -5,7 +5,7 @@
 {{if .Ref}}
 <div class="field field-ref" id="ref-{{.Spec.Name}}">
   <span class="field-label">{{.Spec.Label}}</span>
-  <p class="field-note">Set once, under <a href="#{{.Ref}}">{{.RefSection}}</a>.</p>
+  <div class="field-control"><p class="field-note">Set once, under <a href="#{{.Ref}}">{{.RefSection}}</a>.</p></div>
 </div>
 {{else}}
 <div class="field{{if .Error}} has-error{{end}}" id="{{.Anchor}}" data-field="{{.Spec.Name}}" data-control="{{.Control}}" data-orig="{{.Orig}}"{{if .ClearNoop}} data-clear-noop="1"{{end}}>
@@ -13,6 +13,7 @@
     {{if .Labelable}}<label class="field-label" for="in-{{.Spec.Name}}">{{.Spec.Label}}</label>{{else}}<span class="field-label" id="lbl-{{.Spec.Name}}">{{.Spec.Label}}</span>{{end}}
     {{if not .Global}}{{if .Overridden}}<span class="tag tag-override">Overridden</span>{{else}}<span class="tag">Inherited</span>{{end}}{{end}}
   </div>
+  <div class="field-control">
   {{if eq .Control "bool"}}{{template "field-bool" .}}
   {{else if eq .Control "tristate"}}{{template "field-tristate" .}}
   {{else if eq .Control "select"}}{{template "field-select" .}}
@@ -27,8 +28,13 @@
   <label class="field-clear"><input type="checkbox" name="clear.{{.Spec.Name}}" value="1"{{if .Clear}} checked{{end}}> {{if .Global}}Clear (unset){{else}}Use the global value{{end}}</label>
   {{end}}
   {{if .Error}}<p class="field-error" id="err-{{.Spec.Name}}" role="alert">{{.Error}}</p>{{end}}
+  </div>
+  {{if or .Spec.Help .Meta}}
+  <div class="field-about">
   {{with .Spec.Help}}<p class="field-help">{{.}}</p>{{end}}
   {{with .Meta}}<p class="field-meta">{{range $i, $part := .}}{{if $i}} <span aria-hidden="true">·</span> {{end}}<span>{{$part}}</span>{{end}}</p>{{end}}
+  </div>
+  {{end}}
   <input type="hidden" name="orig.{{.Spec.Name}}" value="{{.Orig}}">
   <input type="hidden" name="before.{{.Spec.Name}}" value="{{.Before.Value}}">
   {{if not .Global}}<input type="hidden" name="beforeset.{{.Spec.Name}}" value="{{if .Before.Set}}1{{else}}0{{end}}">{{end}}

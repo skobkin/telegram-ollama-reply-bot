@@ -64,8 +64,6 @@
   --fs-xl: 1.5rem;
 
   --ctl-h: 2.25rem;
-  /* The right edge every control, help text and callout of a form shares. */
-  --form-w: 40rem;
 
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -483,7 +481,16 @@ select { max-width: 100%; }
 .field:first-of-type { border-top: 0; }
 .field-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); margin-bottom: var(--sp-1); }
 .field-label { font-weight: 600; }
-.field > * { max-width: var(--form-w); }
+/* Markup contract: div.field > div.field-head (label, tags) + div.field-control
+   (control, clear slot, error) + div.field-about (help, constraints).
+   Wide: name and help on the left, the control on the right, so a field fills
+   its card. Narrow: name, control, help below each other, as in the markup. */
+@media (min-width: 48rem) {
+  .field { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; column-gap: var(--sp-5); }
+  .field-control { grid-column: 2; grid-row: 1 / span 2; }
+  .field-about { grid-column: 1; }
+}
+.field-control > :first-child { margin-top: 0; }
 .field input[type="text"], .field input[type="number"], .field select, .field textarea { width: 100%; }
 .field textarea { font-family: var(--font-mono); }
 .field-help, .field-hint, .field-note, .field-meta, .field-presets-text { margin: var(--sp-1) 0 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -842,12 +849,12 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 /* ===== 17. Backup ===== */
 /*
  * Markup contract: <form class="backup-form"> stacks labelled controls
- * (each <label> wraps its text and one input); <section class="card
- * card--form"> keeps the text, callouts and controls of a card to --form-w;
+ * (each <label> wraps its text and one input); <div class="form-row"> puts
+ * two of them side by side where there is room;
  * <label class="check-row"> puts a checkbox next to its text. <ul
  * class="problems"> lists what is wrong with an uploaded file.
  */
-.card--form > * { max-width: var(--form-w); }
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); align-items: end; gap: var(--sp-3) var(--sp-5); width: 100%; }
 .backup-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
 .backup-form label { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; }
 .backup-form .check-row { flex-direction: row; align-items: center; gap: var(--sp-2); }
@@ -920,12 +927,6 @@ html:not(.js) .js-only { display: none; }
 /*
  * Markup contract (templates/sticker_set.html, sticker_edit.html):
  * table.sticker-table lists a set, td.sticker-description wraps the long
- * column. form.sticker-form holds .sticker-field blocks (label, control,
- * .muted help).
+ * column. form.sticker-form uses the .field blocks of section 11.
  */
 .sticker-table .sticker-description { min-width: 14rem; overflow-wrap: anywhere; }
-.sticker-field { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-4); }
-.sticker-field label { font-weight: 600; }
-.sticker-field .check-row { display: flex; align-items: center; gap: var(--sp-2); font-weight: 500; }
-.sticker-field p { margin: 0; font-size: var(--fs-sm); }
-.sticker-field input[type="text"] { width: 100%; max-width: var(--form-w); }

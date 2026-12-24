@@ -356,11 +356,12 @@ paused.
   stylesheet). A group of sections is a label with its children indented; the link of the section being read is marked
   `aria-current="true"` by the script (a short last section is marked when the page is scrolled to the bottom, and the
   section named by the URL fragment wins there). The links work without the script.
-- Each field shows its control by kind, help text, and one compact line under it: the constraints (range, or the
+- Each field shows its control by kind, help text, and one compact line under the help: the constraints (range, or the
   default) and, in a chat, the global value. A whole-number setting is a number input bounded by the catalogue range
-  with its unit attached at the end; a duration or byte size is typed text (`1m`, `2 MiB`). All controls and help
-  texts of a form end at one shared width. Number, duration and size controls have preset chips beneath them. A chip
-  fills the input and the chip equal to the value is pressed; without the script the chips are replaced by a plain
+  with its unit attached at the end; a duration or byte size is typed text (`1m`, `2 MiB`). On a wide screen the name,
+  help and constraints are on the left and the control on the right; on a narrow one they are stacked. Number, duration
+  and size controls have preset chips beneath them. A chip fills the input and the chip equal to the value is pressed;
+  without the script the chips are replaced by a plain
   "Presets:" line. Options that cannot be used in this deployment are disabled with the reason. In a chat each field is
   marked inherited (with the global value) or overridden. A clearable field has its Clear slot directly under the
   control, in the same place in both scopes: "Clear (unset)" globally, "Use the global value" in a chat. A model

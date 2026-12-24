@@ -23,24 +23,25 @@
   <input type="hidden" name="state" value="{{.FilterState}}">
   <input type="hidden" name="page" value="{{.Page}}">
   <section class="card">
-    <div class="sticker-field">
-      <label for="sticker-id">Semantic ID</label>
-      <input type="text" id="sticker-id" aria-describedby="sticker-id-help" name="semantic_id" value="{{.Form.SemanticID}}" autocomplete="off" spellcheck="false">
-      <p class="muted" id="sticker-id-help">3 to 48 characters: lowercase letters, digits and underscores, starting with a letter; unique across all sets. A sticker needs an ID and a description to be offered to the model.</p>
+    <div class="field">
+      <div class="field-head"><label class="field-label" for="sticker-id">Semantic ID</label></div>
+      <div class="field-control"><input type="text" id="sticker-id" aria-describedby="sticker-id-help" name="semantic_id" value="{{.Form.SemanticID}}" autocomplete="off" spellcheck="false"></div>
+      <div class="field-about"><p class="field-help" id="sticker-id-help">3 to 48 characters: lowercase letters, digits and underscores, starting with a letter; unique across all sets. A sticker needs an ID and a description to be offered to the model.</p></div>
     </div>
-    <div class="sticker-field">
-      <label for="sticker-description">Description</label>
-      <input type="text" id="sticker-description" aria-describedby="sticker-description-help" name="description" value="{{.Form.Description}}" autocomplete="off">
-      <p class="muted" id="sticker-description-help">One line of up to {{.MaxDescription}} characters.</p>
+    <div class="field">
+      <div class="field-head"><label class="field-label" for="sticker-description">Description</label></div>
+      <div class="field-control"><input type="text" id="sticker-description" aria-describedby="sticker-description-help" name="description" value="{{.Form.Description}}" autocomplete="off"></div>
+      <div class="field-about"><p class="field-help" id="sticker-description-help">One line of up to {{.MaxDescription}} characters.</p></div>
     </div>
-    <div class="sticker-field">
-      <label for="sticker-tags">Tags</label>
-      <input type="text" id="sticker-tags" aria-describedby="sticker-tags-help" name="tags" value="{{.Form.Tags}}" autocomplete="off">
-      <p class="muted" id="sticker-tags-help">Commas always separate tags. Up to {{.MaxTags}} tags of up to {{.MaxTagLen}} characters, none repeated.</p>
+    <div class="field">
+      <div class="field-head"><label class="field-label" for="sticker-tags">Tags</label></div>
+      <div class="field-control"><input type="text" id="sticker-tags" aria-describedby="sticker-tags-help" name="tags" value="{{.Form.Tags}}" autocomplete="off"></div>
+      <div class="field-about"><p class="field-help" id="sticker-tags-help">Commas always separate tags. Up to {{.MaxTags}} tags of up to {{.MaxTagLen}} characters, none repeated.</p></div>
     </div>
-    <div class="sticker-field">
-      <label class="check-row"><input type="checkbox" aria-describedby="sticker-enabled-help" name="enabled" value="1"{{if .Form.Enabled}} checked{{end}}> Enabled</label>
-      <p class="muted" id="sticker-enabled-help">A disabled sticker keeps its annotations but is not offered to the model.</p>
+    <div class="field">
+      <div class="field-head"><label class="field-label" for="sticker-enabled">Enabled</label></div>
+      <div class="field-control"><label class="switch"><input type="checkbox" class="switch-input" id="sticker-enabled" aria-describedby="sticker-enabled-help" name="enabled" value="1"{{if .Form.Enabled}} checked{{end}}><span class="switch-state" aria-hidden="true"><span class="switch-on">On</span><span class="switch-off">Off</span></span></label></div>
+      <div class="field-about"><p class="field-help" id="sticker-enabled-help">A disabled sticker keeps its annotations but is not offered to the model.</p></div>
     </div>
     <p class="actions">
       <button type="submit" class="button-primary">Save</button>

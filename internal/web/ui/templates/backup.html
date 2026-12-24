@@ -5,7 +5,7 @@
 <p class="muted">Save the configuration to one file, or restore it from one. A restore <strong>replaces</strong> the whole
 configuration with the file's content, after a review that shows every change.</p>
 
-<section class="card card--form" id="export">
+<section class="card" id="export">
   <h2>Export</h2>
   {{template "backup-contents"}}
   <p class="flash flash-warn" role="note">The file lists chat IDs, including private chats, and the prompts and instructions you
@@ -14,12 +14,14 @@ configuration with the file's content, after a review that shows every change.</
   {{with .ExportWarning}}<p class="flash flash-warn" role="alert">{{.}}</p>{{end}}
   <form method="post" action="/global/backup/export" class="backup-form">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <label>Passphrase
-      <input type="password" name="passphrase" autocomplete="new-password" minlength="{{.MinPassphrase}}" spellcheck="false">
-    </label>
-    <label>Repeat the passphrase
-      <input type="password" name="passphrase_confirm" autocomplete="new-password" spellcheck="false">
-    </label>
+    <div class="form-row">
+      <label>Passphrase
+        <input type="password" name="passphrase" autocomplete="new-password" minlength="{{.MinPassphrase}}" spellcheck="false">
+      </label>
+      <label>Repeat the passphrase
+        <input type="password" name="passphrase_confirm" autocomplete="new-password" spellcheck="false">
+      </label>
+    </div>
     <p class="muted">At least {{.MinPassphrase}} characters. The file is compressed, then encrypted with it; the passphrase is not
     stored anywhere and cannot be recovered, so a file without it cannot be restored.</p>
     <label class="check-row">
@@ -32,7 +34,7 @@ configuration with the file's content, after a review that shows every change.</
   </form>
 </section>
 
-<section class="card card--form" id="import">
+<section class="card" id="import">
   <h2>Import</h2>
   <p>Choose a backup file (at most {{.MaxFileKiB}} KiB). Nothing changes until you have reviewed the differences and
   confirmed.</p>
@@ -45,12 +47,14 @@ configuration with the file's content, after a review that shows every change.</
   {{end}}
   <form method="post" action="/global/backup/import" enctype="multipart/form-data" class="backup-form">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <label>Backup file
-      <input type="file" name="backup" accept="{{.Extension}}" required>
-    </label>
-    <label>Passphrase <span class="muted">(leave empty for an unencrypted file)</span>
-      <input type="password" name="passphrase" autocomplete="current-password" spellcheck="false">
-    </label>
+    <div class="form-row">
+      <label>Backup file
+        <input type="file" name="backup" accept="{{.Extension}}" required>
+      </label>
+      <label><span>Passphrase <span class="muted">(leave empty for an unencrypted file)</span></span>
+        <input type="password" name="passphrase" autocomplete="current-password" spellcheck="false">
+      </label>
+    </div>
     <p class="actions"><button type="submit" class="button-primary">Review import</button></p>
   </form>
 </section>

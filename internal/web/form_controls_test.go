@@ -252,9 +252,9 @@ func TestStylesheetKnowsTheNewClasses(t *testing.T) {
 	}
 }
 
-// TestFormControlsShareOneWidth pins that no control, help text or callout of
-// a form sets a width of its own: all of them end at --form-w.
-func TestFormControlsShareOneWidth(t *testing.T) {
+// TestFormFieldsFillTheirCard pins the field layout: the name and help on one
+// side, the control on the other, and no width cap that leaves a card part empty.
+func TestFormFieldsFillTheirCard(t *testing.T) {
 	t.Parallel()
 
 	raw, err := os.ReadFile("ui/static/app.css")
@@ -263,9 +263,15 @@ func TestFormControlsShareOneWidth(t *testing.T) {
 	}
 
 	css := string(raw)
-	requireContains(t, css, "--form-w: ", ".field > * { max-width: var(--form-w); }", ".card--form > * { max-width: var(--form-w); }")
-	requireAbsent(t, css, "input--short", "input--wide", "max-width: 32rem")
+	requireContains(t, css,
+		".field { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);",
+		".field-control { grid-column: 2; grid-row: 1 / span 2; }",
+		".field-about { grid-column: 1; }")
+	requireAbsent(t, css, "input--short", "input--wide", "--form-w")
 
-	page := newSettingsEnv(t, nil).settingsPage().Body.String()
-	requireAbsent(t, page, "input--")
+	// In the markup the help follows the control, so the reading order without
+	// columns is name, control, help.
+	block := fieldBlock(t, newSettingsEnv(t, nil).settingsPage().Body.String(), "history_window")
+	requireRegexp(t, block, `(?s)class="field-head".*class="field-control".*name="f\.history_window".*class="field-about".*class="field-meta"`)
+	requireAbsent(t, block, "input--")
 }
