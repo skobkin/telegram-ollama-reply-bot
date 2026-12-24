@@ -558,7 +558,9 @@ func TestScheduleRemovesAOneShotWhoseRunIsInFlight(t *testing.T) {
 	waitFor("the run", func() bool { return runner.runs() == 1 })
 
 	body := env.page("/schedule/rem_once/remove")
-	mustContain(t, body, "Remove this scheduled item?", "A run that is under way when it is removed finishes.", `<a href="/schedule">Cancel</a>`)
+	mustContain(t, body, "Remove this scheduled item?", `<a href="/schedule">Cancel</a>`,
+		"The task is running now, and this run finishes. Removing it stops the task from being reopened if the run fails.")
+	mustNotContain(t, body, "It will never be delivered again", "next due", "A run that is under way")
 
 	// Only the removal is possible; the other actions stay no-ops.
 	if rec := env.getPage("/schedule/rem_once/pause"); rec.Code != http.StatusSeeOther {

@@ -573,7 +573,7 @@ func (s *Server) handleScheduleConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := s.scheduleConfirmation(action, item, names, back)
+	data := s.scheduleConfirmation(action, item, names, back, removable)
 	if !item.State.Live() {
 		// The detail page of a done item is a 404.
 		data.Cancel = back.listHref(back.page)
@@ -584,8 +584,10 @@ func (s *Server) handleScheduleConfirm(w http.ResponseWriter, r *http.Request) {
 
 // scheduleConfirmation is the confirmation page of an action. Pausing is
 // worded as an admin control over delivery: it does not stop the creator from
-// removing or re-creating the item through the bot.
-func (s *Server) scheduleConfirmation(action string, item reminders.Reminder, names scheduleNames, back scheduleFilter) confirmData {
+// removing or re-creating the item through the bot. running is set for the
+// removal of a one-shot task whose run is in flight: it has no next due time,
+// and that run still delivers.
+func (s *Server) scheduleConfirmation(action string, item reminders.Reminder, names scheduleNames, back scheduleFilter, running bool) confirmData {
 	chat, _ := names.chat(item.Scope.ChatID)
 	what := kindLabel(item) + " in " + chat
 	if topic := topicText(item.Scope.TopicID); topic != "" {
@@ -596,7 +598,9 @@ func (s *Server) scheduleConfirmation(action string, item reminders.Reminder, na
 		what += ", " + config
 	}
 
-	what += ", next due " + dueText(item.NextDueAt, item.Schedule.Timezone)
+	if !running {
+		what += ", next due " + dueText(item.NextDueAt, item.Schedule.Timezone)
+	}
 
 	if !isPrivateChat(item.Scope.ChatID) {
 		what += ": " + truncateRunes(itemTitle(item), scheduleTextRunes)
@@ -617,10 +621,16 @@ func (s *Server) scheduleConfirmation(action string, item reminders.Reminder, na
 		data.Heading = "Remove this scheduled item?"
 		data.Button = "Remove"
 		data.Danger = true
-		data.Lines = append(data.Lines, "It will never be delivered again. This cannot be undone.")
-
-		if isTask(item) {
-			data.Lines = append(data.Lines, "A run that is under way when it is removed finishes.")
+		switch {
+		case running:
+			data.Lines = append(data.Lines,
+				"The task is running now, and this run finishes. Removing it stops the task from being reopened if the run fails.",
+				"This cannot be undone.")
+		case isTask(item):
+			data.Lines = append(data.Lines, "It will never be delivered again. This cannot be undone.",
+				"A run that is under way when it is removed finishes.")
+		default:
+			data.Lines = append(data.Lines, "It will never be delivered again. This cannot be undone.")
 		}
 	case actionPause:
 		data.Heading = "Pause this scheduled item?"
