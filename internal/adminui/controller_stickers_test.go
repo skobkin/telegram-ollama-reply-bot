@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,7 @@ type fakeStickerAdmin struct {
 	archiveHook  func()
 	imports      [][]byte
 	enableCalls  []string
+	actors       []int64
 	removeCalls  []string
 	importResult stickers.ImportResult
 }
@@ -54,9 +56,10 @@ func (f *fakeStickerAdmin) ExportArchive(_ context.Context, ref string) (string,
 	return ref + ".zip", []byte("PK-fake"), nil
 }
 
-func (f *fakeStickerAdmin) Import(_ context.Context, raw []byte) (stickers.ImportResult, error) {
+func (f *fakeStickerAdmin) Import(_ context.Context, raw []byte, actorID int64) (stickers.ImportResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.actors = append(f.actors, actorID)
 	f.imports = append(f.imports, raw)
 	if f.importErr != nil {
 		return stickers.ImportResult{}, f.importErr
@@ -84,9 +87,10 @@ func (f *fakeStickerAdmin) Status() stickers.Status {
 	return st
 }
 
-func (f *fakeStickerAdmin) SetEnabled(_ context.Context, name string, enabled bool) error {
+func (f *fakeStickerAdmin) SetEnabled(_ context.Context, name string, enabled bool, actorID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.actors = append(f.actors, actorID)
 	f.enableCalls = append(f.enableCalls, fmt.Sprintf("%s=%v", name, enabled))
 	if f.enableErr != nil {
 		return f.enableErr
@@ -100,9 +104,10 @@ func (f *fakeStickerAdmin) SetEnabled(_ context.Context, name string, enabled bo
 	return nil
 }
 
-func (f *fakeStickerAdmin) RemoveSet(_ context.Context, name string) error {
+func (f *fakeStickerAdmin) RemoveSet(_ context.Context, name string, actorID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.actors = append(f.actors, actorID)
 	f.removeCalls = append(f.removeCalls, name)
 	if f.removeErr != nil {
 		return f.removeErr
@@ -334,6 +339,9 @@ func TestImportRejectsBadUploadsBeforeTheCatalogAndAcceptsAGoodOne(t *testing.T)
 	tap(t, c, session, VerbStickerImport)
 	payload := []byte("schema_version: 1\nset: Alpha\nstickers: []\n")
 	out := reply(t, c, 99, 1099, ReplyInput{Document: &DocumentInput{Filename: "Stickers-Alpha.YML", Content: payload}})
+	if want := []int64{testAdminID}; !slices.Equal(admin.actors, want) {
+		t.Fatalf("the import passed actors %v, want %v", admin.actors, want)
+	}
 	if len(admin.imports) != 1 || string(admin.imports[0]) != string(payload) {
 		t.Fatalf("the exact bytes must be imported: %v", admin.imports)
 	}
@@ -434,6 +442,10 @@ func TestSetCardReExportToggleAndRemove(t *testing.T) {
 	if got := out.Render.Screen.StickerSets; len(got) != 1 || got[0] != "Beta" {
 		t.Fatalf("the snapshot must be refreshed so button indexes stay valid: %v", got)
 	}
+	// Toggle, toggle and removal each carry the acting administrator.
+	if want := []int64{testAdminID, testAdminID, testAdminID}; !slices.Equal(admin.actors, want) {
+		t.Fatalf("catalog writes passed actors %v, want %v", admin.actors, want)
+	}
 }
 
 func TestSetCardFailuresShowNoticesWithoutLeavingTheCard(t *testing.T) {
@@ -463,7 +475,7 @@ func TestSetRemovedBehindTheAdminsBackShowsAGoneCard(t *testing.T) {
 	admin := &fakeStickerAdmin{sets: twoSets()}
 	c, session := stickerController(t, admin)
 	tap(t, c, session, VerbStickers)
-	_ = admin.RemoveSet(context.Background(), "Alpha") // removed elsewhere after the snapshot
+	_ = admin.RemoveSet(context.Background(), "Alpha", testAdminID) // removed elsewhere after the snapshot
 
 	out := tap(t, c, session, VerbStickerSet, "0")
 	if !strings.Contains(out.Render.Built.Text, "no longer in the catalog") {

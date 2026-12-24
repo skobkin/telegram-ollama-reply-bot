@@ -164,8 +164,8 @@ Every change the menu makes to the stored configuration is recorded in the admin
 and chat overrides, prompts, access policy and allowlist, statistics resets and chat override resets. The records come from
 the services, not from the menu, so they match what the web UI records for the same change, and they carry the source
 `telegram`. A write that leaves the stored value unchanged records nothing. The menu has no audit screen and its texts
-are unchanged: the log is read in the web admin UI (`docs/specs/admin_audit_log.md`). The sticker catalog's edits are not
-audited.
+are unchanged: the log is read in the web admin UI (`docs/specs/admin_audit_log.md`). Sticker catalog edits (import,
+enable, disable, removal) are recorded too.
 
 ## 5. Close
 

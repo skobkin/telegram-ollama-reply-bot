@@ -18,14 +18,14 @@ type StickerAdmin interface {
 	// Export fetches the set and returns its YAML template. Read-only.
 	Export(ctx context.Context, reference string) (filename string, data []byte, err error)
 	// Import validates and commits an edited template atomically.
-	Import(ctx context.Context, raw []byte) (stickers.ImportResult, error)
+	Import(ctx context.Context, raw []byte, actorID int64) (stickers.ImportResult, error)
 	// ExportArchive builds a ZIP of the YAML template and the sticker files
 	// from one Telegram snapshot. Read-only and potentially slow.
 	ExportArchive(ctx context.Context, reference string) (filename string, data []byte, err error)
 	Sets() []stickers.SetSummary
 	Status() stickers.Status
-	SetEnabled(ctx context.Context, name string, enabled bool) error
-	RemoveSet(ctx context.Context, name string) error
+	SetEnabled(ctx context.Context, name string, enabled bool, actorID int64) error
+	RemoveSet(ctx context.Context, name string, actorID int64) error
 }
 
 // WithStickerAdmin wires the sticker catalog manager.
@@ -127,7 +127,7 @@ func (c *Controller) stickerSetSummary(name string) (stickers.SetSummary, bool) 
 	return stickers.SetSummary{}, false
 }
 
-func (c *Controller) handleStickerVerb(ctx context.Context, s *Session, action Action, fx *fx) error {
+func (c *Controller) handleStickerVerb(ctx context.Context, adminID int64, s *Session, action Action, fx *fx) error {
 	if c.opts.Stickers == nil {
 		return errInvalidArg
 	}
@@ -243,7 +243,7 @@ func (c *Controller) handleStickerVerb(ctx context.Context, s *Session, action A
 
 			return nil
 		}
-		if err := c.opts.Stickers.SetEnabled(ctx, set.Name, !set.Enabled); err != nil {
+		if err := c.opts.Stickers.SetEnabled(ctx, set.Name, !set.Enabled, adminID); err != nil {
 			s.setNotice(NoticeWarning, stickerFailureText(err))
 			s.MarkRerender()
 
@@ -307,7 +307,7 @@ func (c *Controller) RunStickerArchive(ctx context.Context, adminID int64, job S
 
 // processStickerReply handles a correlated reply to a sticker prompt. A
 // returned error is an input problem shown to the admin with a retry prompt.
-func (c *Controller) processStickerReply(ctx context.Context, p *Pending, in ReplyInput) (string, *DocumentPayload, error) {
+func (c *Controller) processStickerReply(ctx context.Context, adminID int64, p *Pending, in ReplyInput) (string, *DocumentPayload, error) {
 	if c.opts.Stickers == nil {
 		return "", nil, errors.New("the sticker catalog is not available")
 	}
@@ -336,7 +336,7 @@ func (c *Controller) processStickerReply(ctx context.Context, p *Pending, in Rep
 		case !utf8.Valid(doc.Content):
 			return "", nil, errors.New("the document must be UTF-8 text")
 		}
-		result, err := c.opts.Stickers.Import(ctx, doc.Content)
+		result, err := c.opts.Stickers.Import(ctx, doc.Content, adminID)
 		if err != nil {
 			return "", nil, errors.New(stickerFailureText(err))
 		}

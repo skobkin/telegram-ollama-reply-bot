@@ -65,6 +65,12 @@ var auditActions = []struct {
 		{audit.ActionProfileUpdate, "Interaction profile changed"},
 		{audit.ActionProfileDelete, "Interaction profile deleted"},
 	}},
+	{"Stickers", []auditAction{
+		{audit.ActionStickerImport, "Sticker template imported"},
+		{audit.ActionStickerSetEnable, "Sticker set enabled"},
+		{audit.ActionStickerSetDisable, "Sticker set disabled"},
+		{audit.ActionStickerSetRemove, "Sticker set removed"},
+	}},
 	{"Statistics", []auditAction{
 		{audit.ActionStatsReset, "Statistics reset"},
 	}},
@@ -432,6 +438,8 @@ func auditChange(event audit.Event) (target, oldValue, newValue string) {
 		// The target is the stored profile ID; the values are the compact
 		// summaries (name, actions, thresholds), which name the profile.
 		return auditProfileTarget, event.OldValue, event.NewValue
+	case audit.ActionStickerImport, audit.ActionStickerSetEnable, audit.ActionStickerSetDisable, audit.ActionStickerSetRemove:
+		return "Sticker set " + event.Target, event.OldValue, event.NewValue
 	default:
 		return event.Target, event.OldValue, event.NewValue
 	}

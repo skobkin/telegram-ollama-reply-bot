@@ -74,7 +74,8 @@ The database is migrated automatically (schema v22). No configuration change is 
   size. With `WEB__ENABLED=true`, the web UI's `Audit log` page lists the records (newest first, filters by
   administrator, chat and action); it names administrators by their private chat's display name, else "Administrator #N"
   by their position in `BOT__ADMIN_IDS`, and never shows their IDs. There is no Telegram screen for it. A failed audit
-  write is logged and never undoes the change. The sticker catalog is not audited yet.
+  write is logged and never undoes the change. Sticker catalog edits are recorded too: template imports that change
+  the catalog (with counts) and enabling, disabling and removing a set, never descriptions or file IDs.
 - **New setting**: `Audit log retention` (`⚙ System`, and the web global settings page), 180 days by default; `0` keeps
   records forever. Older records are deleted at start and once a day. The log starts empty.
 - **Behavior change**: a write that equals the stored value is now skipped entirely: no database write, no `updated_by`

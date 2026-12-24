@@ -36,7 +36,7 @@ func (r *recordingStickerAdmin) Export(context.Context, string) (string, []byte,
 	return "stickers-x.yaml", []byte("x"), nil
 }
 
-func (r *recordingStickerAdmin) Import(_ context.Context, raw []byte) (stickers.ImportResult, error) {
+func (r *recordingStickerAdmin) Import(_ context.Context, raw []byte, _ int64) (stickers.ImportResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.imports = append(r.imports, append([]byte(nil), raw...))
@@ -55,10 +55,10 @@ func (r *recordingStickerAdmin) Sets() []stickers.SetSummary {
 	return []stickers.SetSummary{{Name: "Alpha", Title: "Alpha", Enabled: true, Total: 1}}
 }
 func (r *recordingStickerAdmin) Status() stickers.Status { return stickers.Status{Sets: 1, Entries: 1} }
-func (r *recordingStickerAdmin) SetEnabled(context.Context, string, bool) error {
+func (r *recordingStickerAdmin) SetEnabled(context.Context, string, bool, int64) error {
 	return nil
 }
-func (r *recordingStickerAdmin) RemoveSet(context.Context, string) error { return nil }
+func (r *recordingStickerAdmin) RemoveSet(context.Context, string, int64) error { return nil }
 
 func stickerHarness(t *testing.T) (*harness, *recordingStickerAdmin) {
 	t.Helper()

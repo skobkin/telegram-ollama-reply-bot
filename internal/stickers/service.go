@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // Errors surfaced to the administrator. Fetcher and store implementations
@@ -72,6 +74,7 @@ type Service struct {
 	// archiveSlots admits one ZIP export at a time (bounds memory).
 	archiveSlots chan struct{}
 	files        FileDownloader
+	auditor      audit.Recorder
 
 	mu    sync.RWMutex
 	state State // the complete catalog; immutable once published
@@ -180,8 +183,9 @@ type ImportResult struct {
 
 // Import validates an uploaded template against the authoritative Telegram
 // set and the whole prospective catalog, commits it atomically and only then
-// publishes the new index. On any failure nothing changes.
-func (s *Service) Import(ctx context.Context, raw []byte) (ImportResult, error) {
+// publishes the new index. On any failure nothing changes. actorID is the
+// administrator who imports, for the audit log.
+func (s *Service) Import(ctx context.Context, raw []byte, actorID int64) (ImportResult, error) {
 	tmpl, err := ParseTemplate(raw)
 	if err != nil {
 		return ImportResult{}, err
@@ -195,7 +199,8 @@ func (s *Service) Import(ctx context.Context, raw []byte) (ImportResult, error) 
 	if err != nil {
 		return ImportResult{}, err
 	}
-	plan, err := PlanImport(s.current(), tmpl, remote, s.now())
+	before := s.current()
+	plan, err := PlanImport(before, tmpl, remote, s.now())
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -208,6 +213,9 @@ func (s *Service) Import(ctx context.Context, raw []byte) (ImportResult, error) 
 	s.logger.Info("sticker import committed", "set", plan.Set.Name, "active", idx.Len(),
 		"added", plan.Report.Added, "updated", plan.Report.Updated, "reset", plan.Report.Reset,
 		"forgotten", plan.Report.Forgotten, "unavailable", plan.Report.NowUnavailable, "incomplete", plan.Report.Incomplete)
+	if importChanged(before, plan) {
+		s.recordAudit(ctx, actorID, audit.ActionStickerImport, plan.Set.Name, importDetail(plan.Report))
+	}
 
 	return ImportResult{Set: plan.Set.Name, Report: plan.Report}, nil
 }
@@ -231,8 +239,9 @@ func (s *Service) commitError(op, set string, err error) error {
 }
 
 // SetEnabled enables or disables a whole set. Disabling hides its stickers
-// from the model without touching any annotation.
-func (s *Service) SetEnabled(ctx context.Context, name string, enabled bool) error {
+// from the model without touching any annotation. The stored value again is a
+// no-op.
+func (s *Service) SetEnabled(ctx context.Context, name string, enabled bool, actorID int64) error {
 	if !s.opMu.TryLock() {
 		return ErrBusy
 	}
@@ -242,6 +251,9 @@ func (s *Service) SetEnabled(ctx context.Context, name string, enabled bool) err
 	set, ok := state.Set(name)
 	if !ok {
 		return ErrUnknownSet
+	}
+	if set.Enabled == enabled {
+		return nil
 	}
 	now := s.now()
 	updated := set
@@ -256,12 +268,17 @@ func (s *Service) SetEnabled(ctx context.Context, name string, enabled bool) err
 		return s.commitError("set-enabled", name, err)
 	}
 	s.publish(next, idx)
+	action := audit.ActionStickerSetDisable
+	if enabled {
+		action = audit.ActionStickerSetEnable
+	}
+	s.recordAudit(ctx, actorID, action, name, "")
 
 	return nil
 }
 
 // RemoveSet deletes a set and all its annotations.
-func (s *Service) RemoveSet(ctx context.Context, name string) error {
+func (s *Service) RemoveSet(ctx context.Context, name string, actorID int64) error {
 	if !s.opMu.TryLock() {
 		return ErrBusy
 	}
@@ -289,6 +306,7 @@ func (s *Service) RemoveSet(ctx context.Context, name string) error {
 		return s.commitError("remove", name, err)
 	}
 	s.publish(next, idx)
+	s.recordAudit(ctx, actorID, audit.ActionStickerSetRemove, name, fmt.Sprintf("stickers: %d", len(state.EntriesOf(name))))
 
 	return nil
 }

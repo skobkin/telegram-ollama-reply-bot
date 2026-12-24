@@ -1223,7 +1223,7 @@ func (c *Controller) handleVerb(ctx context.Context, adminID int64, s *Session, 
 
 	case VerbStickers, VerbStickerSet, VerbStickerExportNew, VerbStickerExportCur,
 		VerbStickerImport, VerbStickerToggle, VerbStickerRemove, VerbStickerZipNew, VerbStickerZipCur:
-		return c.handleStickerVerb(ctx, s, action, fx)
+		return c.handleStickerVerb(ctx, adminID, s, action, fx)
 
 	case VerbConfirmYes:
 		return c.executeConfirm(ctx, adminID, s)
@@ -1731,7 +1731,7 @@ func (c *Controller) executeConfirm(ctx context.Context, adminID int64, s *Sessi
 		if c.opts.Stickers == nil {
 			return errInvalidArg
 		}
-		if err := c.opts.Stickers.RemoveSet(ctx, confirm.StickerSet); err != nil {
+		if err := c.opts.Stickers.RemoveSet(ctx, confirm.StickerSet, adminID); err != nil {
 			return errors.New(stickerFailureText(err))
 		}
 		notice = "Sticker set " + confirm.StickerSet + " removed."
@@ -2025,7 +2025,7 @@ func (c *Controller) processReply(ctx context.Context, adminID int64, s *Session
 		return nil
 
 	case PendingStickerSetRef, PendingStickerDocument:
-		notice, document, err := c.processStickerReply(ctx, p, in)
+		notice, document, err := c.processStickerReply(ctx, adminID, p, in)
 		if err != nil {
 			return invalid(err)
 		}

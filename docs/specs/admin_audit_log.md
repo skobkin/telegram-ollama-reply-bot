@@ -11,7 +11,7 @@ as a duplicate of this work).
   `AGENTS.md` ("Privacy And State"), like the sticker catalog: only administrators act, so it holds administrator
   actions and nothing about chat participants beyond the chat ID an action applies to. It never holds chat history,
   message text, prompt bodies, credentials or endpoint URLs.
-- **In the application layer.** Services record the changes (`internal/adminconfig`, `internal/reminders`), the web layer
+- **In the application layer.** Services record the changes (`internal/adminconfig`, `internal/reminders`, `internal/stickers`), the web layer
   records the few actions it performs itself (statistics resets, backup exports) and `internal/adminui` records the
   Telegram menu's statistics resets. A write made from the Telegram menu and the same write made from the web UI
   therefore produce the same record, and a future interface needs no extra code. The interface is carried by the
@@ -32,6 +32,8 @@ as a duplicate of this work).
   - adding a chat to the allowlist that is already on it keeps the original `added_by`;
   - clearing every override of a chat can leave an empty override row behind (the reset is skipped only when there is
     nothing to clear);
+  - enabling an enabled sticker set, or disabling a disabled one, writes and records nothing; a sticker template
+    import that changes nothing is still committed (it refreshes file IDs and sync times) but not recorded;
   - a configuration import (`backup.import`) is the exception: it is an explicit, confirmed action and is recorded even
     for a snapshot identical to the current configuration.
 - **Values (D15).** The canonical value is stored cut to 256 characters (an ellipsis marks the cut). Prompt templates and
@@ -40,8 +42,6 @@ as a duplicate of this work).
   to any value that contains a line break.
 - **Administrator identity.** The record keeps the administrator's Telegram user ID, only so the viewer can name them. It
   is never logged and never rendered; the viewer shows a display name (section 5).
-- **Sticker catalog (D14b).** Sticker catalog edits (Telegram menu only) are not audited in this version; a follow-up
-  issue tracks them.
 
 ## 2. Record
 
@@ -76,6 +76,9 @@ stages add codes (scheduled-item runs).
 | `profile.create`, `profile.update`, `profile.delete` | global | profile ID (`custom:` and 8 hex digits) | compact summary `name; react on, reply off; thresholds 0.35/0.45`: new only on create, old and new on update, old only on delete; an update that changes nothing records nothing |
 | `schedule.pause`, `schedule.resume`, `schedule.remove` | chat (the item's chat) | item ID | no item text; only when the action changed the item |
 | `schedule.run` | chat (the task's chat) | item ID | a scheduled task started now by a bot administrator: run-now on the web schedule page or the Retry button of a failure notice (`source` `web` or `telegram`); no task text or prompt; recorded when the run is accepted, so a refused run (busy, tasks disabled, history unavailable) records nothing. A creator who is not an administrator and presses Retry on their own task is not audited (the owner acting on their own task, like removing it through the model), and runs started by the schedule are not recorded |
+| `sticker.import` | global | set name | detail `added: N, updated: N, reset: N, forgotten: N, no longer in Telegram: N`; recorded only for a new set or when a sticker was added, forgotten, or changed in ID, description, tags, enabled or availability |
+| `sticker.set.enable`, `sticker.set.disable` | global | set name | — |
+| `sticker.set.remove` | global | set name | detail `stickers: N`; no file ID, emoji or description is recorded for any sticker action |
 
 A settings save that changes several fields records one event per changed field. The secrets of the deployment (tokens,
 keys, endpoints) are not runtime settings and never pass through the log.
@@ -101,7 +104,8 @@ with keyset paging (`before=<id>`).
 - **Chat** is "Global", a group chat by its catalog name (linked to its page; `chat <id>` when unknown), or "Private
   chat" for a positive chat ID, which is never named, numbered or linked. The chat filter offers "Global" and the
   catalog's group chats.
-- **Action** is a grouped select (settings, chat overrides, prompts, access, backup, profiles, statistics, schedule, with the run of a scheduled task among the schedule actions).
+- **Action** is a grouped select (settings, chat overrides, prompts, access, backup, profiles, stickers, statistics, schedule, with the run of a scheduled task among the schedule actions).
+  A sticker record has the target "Sticker set <name>".
 - **Change** shows a setting by its label and its values as the settings pages show them; an unset chat override reads
   "not set (inherited)". A profile change (`profile.create`, `profile.update`, `profile.delete`) has the target
   "Interaction profile", never the stored `custom:` ID, and shows the compact summaries as old and new value (they

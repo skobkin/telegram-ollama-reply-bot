@@ -94,7 +94,7 @@ func (h *stickerHarness) editWith(svc *stickers.Service, set string, mutate func
 		h.t.Fatalf("marshal: %v", err)
 	}
 
-	return svc.Import(context.Background(), edited)
+	return svc.Import(context.Background(), edited, 1)
 }
 
 func (h *stickerHarness) mustEdit(set string, mutate func(*stickers.Template)) stickers.ImportResult {
@@ -413,7 +413,7 @@ func TestStaleExportCannotOverwriteLaterImportOnRealSQLite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		_, err = h.svc.Import(ctx, raw)
+		_, err = h.svc.Import(ctx, raw, 1)
 
 		return err
 	}

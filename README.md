@@ -725,11 +725,11 @@ all chats and never reach the model.
 Every change an administrator makes to the stored configuration, from the Telegram menu or the web UI, is recorded in a
 persistent audit log in the SQLite database: who (shown as a display name, never a user ID), when, through which
 interface, what changed (settings, chat overrides, prompts, the access policy and allowlist, interaction profiles, configuration imports and
-exports, statistics resets, scheduled-item actions) and the old and new values. Prompt texts are never stored, only a
+exports, statistics resets, scheduled-item actions, sticker catalog edits) and the old and new values. Prompt texts are never stored, only a
 fingerprint with the size, and a failed audit write never undoes the change. Records are kept for the `Audit log
 retention` setting (`⚙ System`, default 180 days, `0` keeps everything). The log is read in the web admin UI, under
 `Audit log`, with filters by administrator, chat and action; see
-[`docs/specs/admin_audit_log.md`](docs/specs/admin_audit_log.md). Sticker catalog edits are not audited yet.
+[`docs/specs/admin_audit_log.md`](docs/specs/admin_audit_log.md).
 
 ### Web admin UI
 

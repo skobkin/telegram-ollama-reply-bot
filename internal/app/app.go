@@ -436,6 +436,7 @@ func Run(ctx context.Context) (runErr error) {
 		logManager.Logger("stickers"),
 		stickers.WithFileDownloader(telegoStickerFiles{api: telegramAPI, client: newStickerFileClient()}),
 	)
+	stickerService.SetAuditRecorder(auditService)
 	if err := stickerService.Load(ctx); err != nil {
 		logger.Error("failed to restore sticker catalog", "error", err)
 		sentry.CaptureException(err)

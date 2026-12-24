@@ -89,6 +89,10 @@ const (
 	ActionProfileCreate       = "profile.create"
 	ActionProfileUpdate       = "profile.update"
 	ActionProfileDelete       = "profile.delete"
+	ActionStickerImport       = "sticker.import"
+	ActionStickerSetEnable    = "sticker.set.enable"
+	ActionStickerSetDisable   = "sticker.set.disable"
+	ActionStickerSetRemove    = "sticker.set.remove"
 )
 
 // Event is one audit record.

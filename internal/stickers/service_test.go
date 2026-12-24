@@ -242,7 +242,7 @@ func TestImportPublishesOnlyAfterCommit(t *testing.T) {
 
 	res, err := svc.Import(context.Background(), importYAML(t, func(tm *Template) {
 		tm.Stickers[2].ID, tm.Stickers[2].Description = "id_c", "Fox C"
-	}))
+	}), 1)
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestImportCommitFailureLeavesCatalogAndIndexUntouched(t *testing.T) {
 			svc := newTestService(t, store, kitsuFetcher())
 			before, stateBefore := svc.Snapshot(), svc.current()
 
-			_, err := svc.Import(context.Background(), importYAML(t, func(tm *Template) { tm.Stickers[0].Reset = boolp(true) }))
+			_, err := svc.Import(context.Background(), importYAML(t, func(tm *Template) { tm.Stickers[0].Reset = boolp(true) }), 1)
 			if err == nil {
 				t.Fatalf("expected the failed commit to surface")
 			}
@@ -291,7 +291,7 @@ func TestImportValidationFailureMakesNoStoreCall(t *testing.T) {
 	_, err := svc.Import(context.Background(), importYAML(t, func(tm *Template) {
 		tm.Stickers[0].ID = "Bad ID"
 		tm.Stickers[0].Description = "x"
-	}))
+	}), 1)
 	var verr *ValidationError
 	if !errors.As(err, &verr) {
 		t.Fatalf("expected a validation error, got %v", err)
@@ -304,7 +304,7 @@ func TestImportValidationFailureMakesNoStoreCall(t *testing.T) {
 func TestImportRejectsUnparsableInputBeforeAnyNetworkCall(t *testing.T) {
 	f := kitsuFetcher()
 	svc := newTestService(t, &fakeStore{}, f)
-	if _, err := svc.Import(context.Background(), []byte("not: [valid")); err == nil {
+	if _, err := svc.Import(context.Background(), []byte("not: [valid"), 1); err == nil {
 		t.Fatalf("expected a parse error")
 	}
 	if f.fetches != 0 {
@@ -321,15 +321,15 @@ func TestSecondConcurrentImportGetsBusy(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.Import(context.Background(), raw)
+		_, err := svc.Import(context.Background(), raw, 1)
 		done <- err
 	}()
 	<-f.entered // the first import now holds the operation lock inside the fetcher
 
-	if _, err := svc.Import(context.Background(), raw); !errors.Is(err, ErrBusy) {
+	if _, err := svc.Import(context.Background(), raw, 1); !errors.Is(err, ErrBusy) {
 		t.Fatalf("expected ErrBusy, got %v", err)
 	}
-	if err := svc.SetEnabled(context.Background(), "Kitsu", false); !errors.Is(err, ErrBusy) {
+	if err := svc.SetEnabled(context.Background(), "Kitsu", false, 1); !errors.Is(err, ErrBusy) {
 		t.Fatalf("other mutations are serialized too, got %v", err)
 	}
 	close(f.release)
@@ -342,10 +342,10 @@ func TestSetEnabledAndRemoveSet(t *testing.T) {
 	store := &fakeStore{state: baseCatalog(t)}
 	svc := newTestService(t, store, kitsuFetcher())
 
-	if err := svc.SetEnabled(context.Background(), "Nope", false); !errors.Is(err, ErrUnknownSet) {
+	if err := svc.SetEnabled(context.Background(), "Nope", false, 1); !errors.Is(err, ErrUnknownSet) {
 		t.Fatalf("expected ErrUnknownSet, got %v", err)
 	}
-	if err := svc.SetEnabled(context.Background(), "Kitsu", false); err != nil {
+	if err := svc.SetEnabled(context.Background(), "Kitsu", false, 1); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	if svc.Snapshot().Len() != 0 {
@@ -354,11 +354,11 @@ func TestSetEnabledAndRemoveSet(t *testing.T) {
 	if got := svc.current().Sets[0]; got.Enabled || got.Revision != 2 {
 		t.Fatalf("set state after disable: %+v", got)
 	}
-	if err := svc.SetEnabled(context.Background(), "Kitsu", true); err != nil || svc.Snapshot().Len() != 2 {
+	if err := svc.SetEnabled(context.Background(), "Kitsu", true, 1); err != nil || svc.Snapshot().Len() != 2 {
 		t.Fatalf("re-enable must restore the stickers: %v %d", err, svc.Snapshot().Len())
 	}
 
-	if err := svc.RemoveSet(context.Background(), "Kitsu"); err != nil {
+	if err := svc.RemoveSet(context.Background(), "Kitsu", 1); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	if svc.Snapshot().Len() != 0 || len(svc.current().Entries) != 0 {
@@ -371,10 +371,10 @@ func TestSetEnabledAndRemoveFailuresKeepTheOldSnapshot(t *testing.T) {
 	svc := newTestService(t, store, kitsuFetcher())
 	before := svc.Snapshot()
 
-	if err := svc.SetEnabled(context.Background(), "Kitsu", false); err == nil {
+	if err := svc.SetEnabled(context.Background(), "Kitsu", false, 1); err == nil {
 		t.Fatalf("expected failure")
 	}
-	if err := svc.RemoveSet(context.Background(), "Kitsu"); !errors.Is(err, ErrConflict) {
+	if err := svc.RemoveSet(context.Background(), "Kitsu", 1); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict, got %v", err)
 	}
 	if svc.Snapshot() != before || svc.Snapshot().Len() != 2 {

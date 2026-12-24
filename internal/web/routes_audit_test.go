@@ -342,7 +342,7 @@ func TestAuditPaginationUsesAKeysetAndStaysStable(t *testing.T) {
 
 	// New records arriving meanwhile do not shift the older page.
 	for range 7 {
-		env.record(testAdminID, audit.SourceWeb, audit.Event{Action: audit.ActionSettingSet, Scope: audit.ScopeGlobal, Target: "language", OldValue: "x", NewValue: "late"})
+		env.record(testAdminID, audit.SourceWeb, audit.Event{Action: audit.ActionSettingSet, Scope: audit.ScopeGlobal, Target: "language", OldValue: "x", NewValue: "added-afterwards"})
 	}
 
 	second := env.page(olderHref)
@@ -351,7 +351,7 @@ func TestAuditPaginationUsesAKeysetAndStaysStable(t *testing.T) {
 	}
 
 	mustContain(t, second, "new-069", "new-020", `&larr; Newest`)
-	mustNotContain(t, second, "new-070", "late")
+	mustNotContain(t, second, "new-070", "added-afterwards")
 
 	third := env.page(hrefOf(t, second, `rel="next"`))
 	if got := auditRowCount(third); got != 20 {
@@ -466,4 +466,25 @@ func TestAuditListFailureShowsTheErrorPageWithoutTheCause(t *testing.T) {
 	}
 
 	mustNotContain(t, rec.Body.String(), "secret-detail-77")
+}
+
+func TestAuditViewerShowsStickerCatalogRecords(t *testing.T) {
+	t.Parallel()
+
+	env := newAuditEnv(t)
+	labels := map[string]string{
+		audit.ActionStickerImport:     "Sticker template imported",
+		audit.ActionStickerSetEnable:  "Sticker set enabled",
+		audit.ActionStickerSetDisable: "Sticker set disabled",
+		audit.ActionStickerSetRemove:  "Sticker set removed",
+	}
+	for action := range labels {
+		env.record(testAdminID, audit.SourceTelegram, audit.Event{Action: action, Scope: audit.ScopeGlobal, Target: "Kitsu", Detail: "stickers: 3"})
+	}
+
+	body := env.page("/audit")
+	mustContain(t, body, `<optgroup label="Stickers">`, "<td>Sticker set Kitsu</td>", "sticker catalog edits")
+	for action, label := range labels {
+		mustContain(t, body, `<option value="`+action+`">`+label+`</option>`, "<td>"+label+"</td>")
+	}
 }
