@@ -45,13 +45,16 @@ func TestStatisticsResetsAreAuditedPerDatasetWithSourceWeb(t *testing.T) {
 	if rec := h.post("/statistics/reset/general", url.Values{}, withCookies(session)); rec.Code != http.StatusForbidden {
 		t.Fatalf("reset without a CSRF token = %d", rec.Code)
 	}
+	if rec := h.post("/statistics/reset/general", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session)); rec.Code != http.StatusSeeOther {
+		t.Fatalf("unconfirmed reset = %d", rec.Code)
+	}
 	if events, _ := spy.recorded(); len(events) != 0 {
 		t.Fatalf("recorded events without a reset: %+v", events)
 	}
 
 	datasets := []string{"interaction", "tools", "general", "llm"}
 	for i, dataset := range datasets {
-		rec := h.post("/statistics/reset/"+dataset, url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
+		rec := h.post("/statistics/reset/"+dataset, url.Values{"csrf": {h.csrfFor(session)}, "confirm": {"1"}}, withCookies(session))
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("reset %s = %d", dataset, rec.Code)
 		}
@@ -88,7 +91,7 @@ func TestAStatisticsResetSurvivesARecorderFailure(t *testing.T) {
 	h, c := newAuditedStatsHarness(t, spy, slog.New(slog.NewTextHandler(&logs, nil)))
 	session := h.signIn()
 
-	rec := h.post("/statistics/reset/general", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
+	rec := h.post("/statistics/reset/general", url.Values{"csrf": {h.csrfFor(session)}, "confirm": {"1"}}, withCookies(session))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/statistics" {
 		t.Fatalf("reset = %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}

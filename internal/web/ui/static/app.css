@@ -770,7 +770,6 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 
 .figure h2 { font-size: var(--fs-lg); margin: 0 0 var(--sp-1); }
 .stats-links a { margin-right: var(--sp-4); }
-.confirm-actions { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
 
 /* ===== 15. Chats, overrides and access ===== */
 

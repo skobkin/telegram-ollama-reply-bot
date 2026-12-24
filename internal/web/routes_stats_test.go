@@ -449,7 +449,8 @@ func TestStatsResetNeedsConfirmationAndCSRF(t *testing.T) {
 	// The confirmation page changes nothing.
 	conf := h.get("/statistics/reset/interaction", withCookies(session))
 	if conf.Code != http.StatusOK || !strings.Contains(conf.Body.String(), "Reset interaction statistics?") ||
-		!strings.Contains(conf.Body.String(), `action="/statistics/reset/interaction"`) {
+		!strings.Contains(conf.Body.String(), `action="/statistics/reset/interaction"`) ||
+		!strings.Contains(conf.Body.String(), `name="confirm" value="1"`) {
 		t.Fatalf("confirmation = %d\n%s", conf.Code, conf.Body.String())
 	}
 
@@ -466,6 +467,21 @@ func TestStatsResetNeedsConfirmationAndCSRF(t *testing.T) {
 		t.Errorf("POST from a foreign origin = %d", rec.Code)
 	}
 
+	// Without confirm=1 nothing is reset: the request goes to the confirmation.
+	for _, form := range []url.Values{{}, {"confirm": {"0"}}, {"confirm": {"yes"}}} {
+		form.Set("csrf", h.csrfFor(session))
+
+		rec := h.post("/statistics/reset/interaction", form, withCookies(session))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/statistics/reset/interaction" {
+			t.Errorf("POST %v = %d -> %q", form, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	// An unknown dataset is still not found.
+	if rec := h.post("/statistics/reset/nope", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session)); rec.Code != http.StatusNotFound {
+		t.Errorf("unconfirmed POST for an unknown dataset = %d", rec.Code)
+	}
+
 	if len(persist.callList()) != 0 || c.InteractionSnapshot(statistics.GlobalScope(), statistics.InteractionFilters{}).Submission.Submitted == 0 {
 		t.Fatal("a refused request changed state")
 	}
@@ -477,7 +493,7 @@ func TestStatsResetPerDatasetThroughThePersistenceHook(t *testing.T) {
 	session := h.signIn()
 	csrf := h.csrfFor(session)
 
-	rec := h.post("/statistics/reset/interaction", url.Values{"csrf": {csrf}}, withCookies(session))
+	rec := h.post("/statistics/reset/interaction", url.Values{"csrf": {csrf}, "confirm": {"1"}}, withCookies(session))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/statistics" {
 		t.Fatalf("reset = %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -508,7 +524,7 @@ func TestStatsResetPerDatasetThroughThePersistenceHook(t *testing.T) {
 	}
 
 	// The general reset needs no persistence.
-	if rec := h.post("/statistics/reset/general", url.Values{"csrf": {csrf}}, withCookies(session)); rec.Code != http.StatusSeeOther {
+	if rec := h.post("/statistics/reset/general", url.Values{"csrf": {csrf}, "confirm": {"1"}}, withCookies(session)); rec.Code != http.StatusSeeOther {
 		t.Fatalf("general reset = %d", rec.Code)
 	}
 
@@ -517,7 +533,7 @@ func TestStatsResetPerDatasetThroughThePersistenceHook(t *testing.T) {
 	}
 
 	// The tool dataset has its own hook call.
-	if rec := h.post("/statistics/reset/tools", url.Values{"csrf": {csrf}}, withCookies(session)); rec.Code != http.StatusSeeOther {
+	if rec := h.post("/statistics/reset/tools", url.Values{"csrf": {csrf}, "confirm": {"1"}}, withCookies(session)); rec.Code != http.StatusSeeOther {
 		t.Fatalf("tools reset = %d", rec.Code)
 	}
 
@@ -544,7 +560,7 @@ func TestStatsResetReportsAFailedOrDisabledPersistence(t *testing.T) {
 		h, _ := newStatsHarness(t, &fakePersister{outcome: c.out}, seedStats)
 		session := h.signIn()
 
-		h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
+		h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}, "confirm": {"1"}}, withCookies(session))
 
 		page := h.get("/statistics", withCookies(session)).Body.String()
 		if !strings.Contains(page, "flash-warn") || !strings.Contains(page, c.want) {
@@ -557,7 +573,7 @@ func TestStatsResetWithoutAPersisterIsAMemoryNotice(t *testing.T) {
 	h, c := newStatsHarness(t, nil, seedStats)
 	session := h.signIn()
 
-	h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
+	h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}, "confirm": {"1"}}, withCookies(session))
 
 	if c.InteractionSnapshot(statistics.GlobalScope(), statistics.InteractionFilters{}).Submission.Submitted != 0 {
 		t.Error("interaction not reset")
@@ -641,7 +657,7 @@ func TestStatsResetLogDoesNotNameTheActingAdmin(t *testing.T) {
 	h, _ := newStatsHarnessLogged(t, nil, seedStats, logger)
 	session := h.signIn()
 
-	h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
+	h.post("/statistics/reset/interaction", url.Values{"csrf": {h.csrfFor(session)}, "confirm": {"1"}}, withCookies(session))
 
 	out := buf.String()
 	if !strings.Contains(out, "statistics reset") || !strings.Contains(out, "dataset=interaction") {

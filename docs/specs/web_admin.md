@@ -140,7 +140,7 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | GET | `/statistics/llm` | LLM request metrics (section 9, "LLM"). Filters `kind` (`chat`, `tool_turn`, `summary`, `image`, `router`) and `origin` (`explicit`, `proactive`, `scheduled`, `none`); there is no chat selection. |
 | GET | `/statistics/export/interaction.json`, `/general.json`, `/tools.json`, `/llm.json` | JSON downloads from the exporters the Telegram menu uses (the LLM export, `tg-llm-bot/llm-request-statistics`, is web-only and takes the page's `kind` and `origin`). |
 | GET | `/statistics/reset/{dataset}` | Confirmation page for `interaction`, `tools`, `llm` or `general`. |
-| POST | `/statistics/reset/{dataset}` | Runs the reset (global within the dataset, as in the Telegram menu) and reports whether it was saved. |
+| POST | `/statistics/reset/{dataset}` | Runs the reset (global within the dataset, as in the Telegram menu), only with `confirm=1`, and reports whether it was saved; otherwise it changes nothing and redirects to the confirmation. |
 | any | everything else | A signed-in admin gets the not-found page; anyone else is redirected to sign-in, so paths cannot be probed anonymously. |
 
 `{feature}` is a prompt template name or `decision_instructions`; an unknown one is a 404. The navigation has two levels. The
@@ -266,11 +266,10 @@ Operator setup is in the README ("Web admin UI").
   sign-in; nothing runs.
 - `POST /auth/login` has no session yet, so it has only the origin check. What ties the callback to the browser that
   started it is the sealed login cookie, `state` and the PKCE verifier.
-- Confirmations (policy change, allowlist removal, chat resets, schedule actions (pause, resume, remove, run now) and
-  deleting an interaction profile) are separate pages whose POST carries `confirm=1`; a POST without it changes nothing
-  and redirects to the confirmation. Applying a backup import is confirmed on its review step the same way, except that
-  a POST without `confirm=1` imports nothing and returns to the Backup page with an error. A statistics reset has a
-  confirmation page whose POST is the reset itself and carries no `confirm` field.
+- Confirmations (policy change, allowlist removal, chat resets, statistics resets, schedule actions (pause, resume,
+  remove, run now) and deleting an interaction profile) are separate pages whose POST carries `confirm=1`; a POST
+  without it changes nothing and redirects to the confirmation. Applying a backup import is confirmed on its review step
+  the same way, except that a POST without `confirm=1` imports nothing and returns to the Backup page with an error.
 
 ## 7. Response headers
 

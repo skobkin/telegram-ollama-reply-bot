@@ -211,11 +211,13 @@ func (s *Server) resetConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.page(w, r, "stats_reset", struct {
-		Title, Description, Confirm, Action, Back string
-	}{
-		Title: ds.title, Description: ds.description, Confirm: "Reset",
-		Action: statsPath + "/reset/" + r.PathValue("dataset"), Back: statsPath,
+	s.page(w, r, "confirm", confirmData{
+		Heading: ds.title,
+		Lines:   []string{ds.description},
+		Action:  statsPath + "/reset/" + r.PathValue("dataset"),
+		Button:  "Reset",
+		Danger:  true,
+		Cancel:  statsPath,
 	})
 }
 
@@ -228,6 +230,14 @@ func (s *Server) resetApply(w http.ResponseWriter, r *http.Request) {
 	ds, ok := resetDatasets[name]
 	if !ok || s.deps.Stats == nil {
 		s.errorPage(w, r, http.StatusNotFound, "Page not found", "There is no such statistics dataset.")
+
+		return
+	}
+
+	// Only the confirmation page posts the confirmation: anything else is
+	// sent there and changes nothing.
+	if r.PostFormValue("confirm") != "1" {
+		http.Redirect(w, r, statsPath+"/reset/"+name, http.StatusSeeOther)
 
 		return
 	}

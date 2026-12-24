@@ -279,7 +279,7 @@ func TestLLMResetNeedsConfirmationAndAcknowledgesTheGeneration(t *testing.T) {
 		t.Fatal("a refused request changed state")
 	}
 
-	rec := h.post("/statistics/reset/llm", url.Values{"csrf": {h.csrfFor(session)}}, withCookies(session))
+	rec := h.post("/statistics/reset/llm", url.Values{"csrf": {h.csrfFor(session)}, "confirm": {"1"}}, withCookies(session))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/statistics" {
 		t.Fatalf("reset = %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -309,7 +309,7 @@ func TestLLMResetNeedsConfirmationAndAcknowledgesTheGeneration(t *testing.T) {
 	failing := &fakePersister{outcome: statistics.DurableOutcome{State: statistics.PersistWriteFailing}}
 	h2, _ := newStatsHarness(t, failing, seedLLM)
 	session2 := h2.signIn()
-	h2.post("/statistics/reset/llm", url.Values{"csrf": {h2.csrfFor(session2)}}, withCookies(session2))
+	h2.post("/statistics/reset/llm", url.Values{"csrf": {h2.csrfFor(session2)}, "confirm": {"1"}}, withCookies(session2))
 
 	if page := h2.get("/statistics", withCookies(session2)).Body.String(); !strings.Contains(page, "saving it failed; it will be retried") {
 		t.Errorf("a failed save is not reported:\n%s", page)
