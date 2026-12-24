@@ -102,9 +102,16 @@
   {{with .History}}
   <section class="card status card--wide" id="status-history" aria-labelledby="status-history-title">
     <h2 id="status-history-title">History storage</h2>
-    <dl class="facts facts--cols">
-      {{range .}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
-    </dl>
+    <div class="facts-groups">
+      {{range .}}
+      <div>
+        <h3>{{.Title}}</h3>
+        <dl class="facts">
+          {{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+        </dl>
+      </div>
+      {{end}}
+    </div>
   </section>
   {{end}}
   {{end}}

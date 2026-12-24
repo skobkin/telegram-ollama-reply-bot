@@ -25,40 +25,6 @@ func fieldBlock(t *testing.T, page, name string) string {
 	return page[start : start+end]
 }
 
-func TestWidthClassOfEveryKind(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		spec adminconfig.FieldSpec
-		want string
-	}{
-		{"int", adminconfig.FieldSpec{Kind: adminconfig.KindInt}, "short"},
-		{"duration", adminconfig.FieldSpec{Kind: adminconfig.KindDuration}, "short"},
-		{"size", adminconfig.FieldSpec{Kind: adminconfig.KindByteSize}, "short"},
-		{"short string", adminconfig.FieldSpec{Kind: adminconfig.KindString, MaxLen: 64}, ""},
-		{"string at the limit", adminconfig.FieldSpec{Kind: adminconfig.KindString, MaxLen: 256}, ""},
-		{"long string", adminconfig.FieldSpec{Kind: adminconfig.KindString, MaxLen: 257}, "wide"},
-		{"character name", mustSpec(t, "character_name"), ""},
-		{"user agent", mustSpec(t, "fetch_user_agent"), "wide"},
-		{"multiline", mustSpec(t, "decision_instructions"), "wide"},
-		{"unlimited string", adminconfig.FieldSpec{Kind: adminconfig.KindString}, ""},
-		{"enum", adminconfig.FieldSpec{Kind: adminconfig.KindEnum}, ""},
-		{"bool", adminconfig.FieldSpec{Kind: adminconfig.KindBool}, ""},
-		{"list", adminconfig.FieldSpec{Kind: adminconfig.KindList}, ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := (fieldView{Spec: tt.spec}).Width(); got != tt.want {
-				t.Errorf("Width() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestPresetsMarkTheChipMatchingTheCurrentValue(t *testing.T) {
 	t.Parallel()
 
@@ -159,7 +125,7 @@ func TestIntSettingRendersANumberInputWithItsRange(t *testing.T) {
 
 	for _, want := range []string{
 		`type="number"`, `inputmode="numeric"`, `min="0"`, `max="200"`, `step="1"`,
-		`class="input--short"`, `name="f.history_window" value="15"`,
+		`name="f.history_window" value="15"`,
 		`<span class="unit">messages</span>`,
 		`<p class="field-meta"><span>Range 0–200 messages · default 15 messages</span></p>`,
 	} {
@@ -185,7 +151,7 @@ func TestDurationSettingRendersChipsAndAPlainHintWithoutScript(t *testing.T) {
 	block := fieldBlock(t, newSettingsEnv(t, nil).settingsPage().Body.String(), "processing_timeout")
 
 	for _, want := range []string{
-		`type="text"`, `class="input--short"`, `name="f.processing_timeout" value="30s"`,
+		`type="text"`, `name="f.processing_timeout" value="30s"`,
 		`<div class="chips js-only" role="group" aria-label="Presets for Processing timeout">`,
 		`<button type="button" class="chip" data-preset="30s" aria-pressed="true">30s</button>`,
 		`<button type="button" class="chip" data-preset="1m" aria-pressed="false">1m</button>`,
@@ -239,13 +205,13 @@ func TestOtherControlsKeepTheirMarkup(t *testing.T) {
 	page := newSettingsEnv(t, nil).settingsPage().Body.String()
 
 	agent := fieldBlock(t, page, "fetch_user_agent")
-	if !strings.Contains(agent, `type="text" class="input--wide"`) || strings.Contains(agent, `class="chips`) {
-		t.Errorf("the user agent must be a wide text input without chips:\n%s", agent)
+	if !strings.Contains(agent, `type="text"`) || strings.Contains(agent, `class="chips`) {
+		t.Errorf("the user agent must be a text input without chips:\n%s", agent)
 	}
 
 	language := fieldBlock(t, page, "language")
-	if strings.Contains(language, "input--") || strings.Contains(language, `class="chips`) {
-		t.Errorf("a short string keeps the default width:\n%s", language)
+	if strings.Contains(language, `class="chips`) {
+		t.Errorf("a short string has no chips:\n%s", language)
 	}
 }
 
@@ -279,9 +245,27 @@ func TestStylesheetKnowsTheNewClasses(t *testing.T) {
 	}
 
 	css := string(raw)
-	for _, want := range []string{".chip", ".chips", ".input--short", ".input--wide", ".field-meta", "html:not(.js) .js-only", ".unit", ".control-row"} {
+	for _, want := range []string{".chip", ".chips", ".field-meta", "html:not(.js) .js-only", ".unit", ".control-row"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("app.css lacks %q", want)
 		}
 	}
+}
+
+// TestFormControlsShareOneWidth pins that no control, help text or callout of
+// a form sets a width of its own: all of them end at --form-w.
+func TestFormControlsShareOneWidth(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("ui/static/app.css")
+	if err != nil {
+		t.Fatalf("read stylesheet: %v", err)
+	}
+
+	css := string(raw)
+	requireContains(t, css, "--form-w: ", ".field > * { max-width: var(--form-w); }", ".card--form > * { max-width: var(--form-w); }")
+	requireAbsent(t, css, "input--short", "input--wide", "max-width: 32rem")
+
+	page := newSettingsEnv(t, nil).settingsPage().Body.String()
+	requireAbsent(t, page, "input--")
 }

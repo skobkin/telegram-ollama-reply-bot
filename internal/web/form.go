@@ -327,27 +327,6 @@ func (f fieldView) Control() string {
 	}
 }
 
-// wideStringLen is the MaxLen above which a text control gets the full
-// column: a long value (a user agent, instructions) must not be cut off.
-const wideStringLen = 256
-
-// Width names the size class of the control: "short" for a number, duration
-// or size (a few characters), "wide" for a text that may be long, "" for the
-// default width.
-func (f fieldView) Width() string {
-	switch f.Spec.Kind {
-	case adminconfig.KindInt, adminconfig.KindDuration, adminconfig.KindByteSize:
-		return "short"
-	case adminconfig.KindString:
-		if f.Spec.MaxLen > wideStringLen {
-			return "wide"
-		}
-	default:
-	}
-
-	return ""
-}
-
 // Presets are the preset chips of a number, duration or size control, in the
 // order of the catalogue; the one equal to the current value is pressed.
 func (f fieldView) Presets() []presetView {

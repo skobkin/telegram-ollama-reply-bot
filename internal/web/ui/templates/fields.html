@@ -37,7 +37,7 @@
 {{end}}
 
 {{define "field-string"}}
-<input type="text"{{with .Width}} class="input--{{.}}"{{end}} id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off" spellcheck="false"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+<input type="text" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off" spellcheck="false"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
 {{if .ModelFallback}}<p class="field-note">Model list unavailable</p>{{end}}
 {{template "field-presets" .}}
 {{end}}
@@ -54,17 +54,17 @@
 {{end}}
 
 {{/* A whole-number setting: a number input bounded by the catalogue range,
-     with its unit as a suffix. */}}
+     with its unit attached at the end. */}}
 {{define "field-number"}}
 <div class="control-row">
-  <input type="number" class="input--{{.Width}}" inputmode="numeric" step="1" min="{{.Spec.Min}}" max="{{.Spec.Max}}" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
+  <input type="number" inputmode="numeric" step="1" min="{{.Spec.Min}}" max="{{.Spec.Max}}" id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" value="{{.Current}}" autocomplete="off"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>
   {{with .Spec.Unit}}<span class="unit">{{.}}</span>{{end}}
 </div>
 {{template "field-presets" .}}
 {{end}}
 
 {{define "field-text"}}
-<textarea{{with .Width}} class="input--{{.}}"{{end}} id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="5"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Current}}</textarea>
+<textarea id="in-{{.Spec.Name}}" name="f.{{.Spec.Name}}" rows="5"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Spec.Name}}"{{end}}>{{.Current}}</textarea>
 {{end}}
 
 {{define "field-bool"}}

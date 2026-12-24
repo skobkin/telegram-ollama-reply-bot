@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,25 +50,41 @@ func TestStatusShowsEveryHistoryAndAlertFigure(t *testing.T) {
 
 	for _, want := range []string{
 		`Backend</dt><dd>remote</dd>`,
-		`Availability</dt><dd>available since 2026-01-02 03:00:00 UTC</dd>`,
-		`Conversations</dt><dd>4 streams, 120 messages, about 5 MiB</dd>`,
-		`Trimmed</dt><dd>33 messages trimmed, 6 streams evicted</dd>`,
-		`Summaries</dt><dd>8 committed, 2 rejected</dd>`,
-		`Image cache</dt><dd>12 entries, about 3 KiB; 40 hits, 7 misses, 3 evictions</dd>`,
-		`Daemon</dt><dd>version v9.9.9, up 3h</dd>`,
-		`Daemon epoch</dt><dd>deadbeef</dd>`,
-		`Daemon restarts seen</dt><dd>2</dd>`,
-		`Failed daemon calls</dt><dd>5</dd>`,
-		`Pauses</dt><dd>3, 2m0s in total</dd>`,
-		`Updates released one by one after a pause</dt><dd>11</dd>`,
-		`Write outbox</dt><dd>1 waiting (256 B); 20 queued, 15 flushed, 3 dropped, 1 lost</dd>`,
-		`Old messages not answered</dt><dd>9</dd>`,
+		`Availability</dt><dd>available</dd>`,
+		`Since</dt><dd>2026-01-02 03:00:00 UTC</dd>`,
 	} {
-		requireContains(t, history, want)
+		requireContains(t, historyGroup(t, history, "Storage"), want)
+	}
+
+	// One figure per row, grouped by what it is about.
+	for title, rows := range map[string][]string{
+		"Conversations": {
+			`Streams</dt><dd>4</dd>`, `Messages</dt><dd>120</dd>`, `Size</dt><dd>about 5 MiB</dd>`,
+			`Messages trimmed</dt><dd>33</dd>`, `Streams evicted</dt><dd>6</dd>`,
+			`Summaries committed</dt><dd>8</dd>`, `Summaries rejected</dt><dd>2</dd>`,
+		},
+		"Image cache": {
+			`Entries</dt><dd>12</dd>`, `Size</dt><dd>about 3 KiB</dd>`, `Hits</dt><dd>40</dd>`,
+			`Misses</dt><dd>7</dd>`, `Evictions</dt><dd>3</dd>`,
+		},
+		"Daemon": {
+			`Version</dt><dd>v9.9.9</dd>`, `Uptime</dt><dd>3h</dd>`, `Epoch</dt><dd>deadbeef</dd>`,
+			`Restarts seen</dt><dd>2</dd>`, `Failed calls</dt><dd>5</dd>`,
+		},
+		"Incoming updates": {
+			`Pauses</dt><dd>3</dd>`, `Paused in total</dt><dd>2m0s</dd>`,
+			`Released one by one after a pause</dt><dd>11</dd>`, `Old messages not answered</dt><dd>9</dd>`,
+		},
+		"Write outbox": {
+			`Waiting</dt><dd>1 (256 B)</dd>`, `Queued</dt><dd>20</dd>`, `Flushed</dt><dd>15</dd>`,
+			`Dropped</dt><dd>3</dd>`, `Lost</dt><dd>1</dd>`,
+		},
+	} {
+		requireContains(t, historyGroup(t, history, title), rows...)
 	}
 
 	// The gate has closed before but is open now: not paused, and no "paused since".
-	requireAbsent(t, history, "paused since")
+	requireAbsent(t, history, "Paused since")
 	requireTile(t, body, "History", "", "ok", "ok")
 
 	for _, want := range []string{
@@ -77,4 +94,18 @@ func TestStatusShowsEveryHistoryAndAlertFigure(t *testing.T) {
 	} {
 		requireContains(t, alerts, want)
 	}
+}
+
+// historyGroup is the HTML of one titled group of the history card.
+func historyGroup(t *testing.T, history, title string) string {
+	t.Helper()
+
+	_, rest, found := strings.Cut(history, "<h3>"+title+"</h3>")
+	if !found {
+		t.Fatalf("no history group %q in:\n%s", title, history)
+	}
+
+	group, _, _ := strings.Cut(rest, "</dl>")
+
+	return group
 }

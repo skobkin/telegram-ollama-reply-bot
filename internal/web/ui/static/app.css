@@ -64,6 +64,8 @@
   --fs-xl: 1.5rem;
 
   --ctl-h: 2.25rem;
+  /* The right edge every control, help text and callout of a form shares. */
+  --form-w: 40rem;
 
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -481,25 +483,32 @@ select { max-width: 100%; }
 .field:first-of-type { border-top: 0; }
 .field-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); margin-bottom: var(--sp-1); }
 .field-label { font-weight: 600; }
-.field input[type="text"], .field input[type="number"], .field select, .field textarea { width: 100%; max-width: 32rem; }
+.field > * { max-width: var(--form-w); }
+.field input[type="text"], .field input[type="number"], .field select, .field textarea { width: 100%; }
 .field textarea { font-family: var(--font-mono); }
-/* Size classes from fieldView.Width(): short for a number, duration or size,
-   wide for a text that may be long. Same specificity as the rule above, so
-   they come after it. */
-.field input.input--short { width: 11rem; max-width: 100%; }
-.field input.input--wide, .field textarea.input--wide { max-width: none; }
 .field-help, .field-hint, .field-note, .field-meta, .field-presets-text { margin: var(--sp-1) 0 0; color: var(--muted); font-size: var(--fs-sm); }
-.field-help { max-width: 70ch; }
 .field-meta { font-size: var(--fs-xs); }
 .field-error { margin: var(--sp-1) 0 0; color: var(--error); font-weight: 600; }
 .field.has-error input, .field.has-error select, .field.has-error textarea { border-color: var(--error); }
 .field-clear { display: inline-block; margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .field.changed { border-left: 4px solid var(--accent); padding-left: var(--sp-3); background: var(--changed-bg); }
 
-/* Number input with its unit as a suffix; preset chips under a number,
+/* Number input with its unit attached at the end; preset chips under a number,
    duration or size input (script only, see .js-only). */
-.control-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.unit { color: var(--muted); font-size: var(--fs-sm); }
+.control-row { display: flex; align-items: stretch; }
+.control-row input { flex: 1 1 auto; min-width: 0; }
+.control-row input:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.unit {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
 .chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-2); }
 .chip {
   min-height: calc(var(--ctl-h) - var(--sp-2));
@@ -513,7 +522,7 @@ button.chip[aria-pressed="true"]:hover:not(:disabled) { background: var(--accent
 
 /* Ordered checklist of a list setting: checkbox + name + reason, then either
    the position select (no script) or the move buttons (script). */
-.checklist { list-style: none; margin: var(--sp-1) 0 0; padding: 0; max-width: 32rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.checklist { list-style: none; margin: var(--sp-1) 0 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .checklist-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-height: var(--ctl-h); padding: var(--sp-1) var(--sp-3); }
 .checklist-row + .checklist-row { border-top: 1px solid var(--border); }
 .checklist-item { display: inline-flex; align-items: center; gap: var(--sp-2); flex: 1 1 auto; cursor: pointer; }
@@ -632,6 +641,7 @@ button.chip[aria-pressed="true"]:hover:not(:disabled) { background: var(--accent
  *   <div class="card-grid"> <section class="card status [card--wide]"> ... </div>
  *   <dl class="facts [facts--cols]">  one fixed label column (--facts-label);
  *                                      facts--cols flows two label/value pairs per row
+ *   <div class="facts-groups"><div><h3>..</h3><dl class="facts">..</dl></div>...</div>
  *   <a class="edit-link">value<span class="edit-mark" aria-hidden>✎</span><span class="visually-hidden">...</span></a>
  */
 
@@ -670,10 +680,10 @@ a.tile--link:hover { border-color: var(--accent); background: var(--hover-bg); }
 .status-warnings { margin: 0; padding-left: var(--sp-5); }
 .status-warnings li { margin-bottom: var(--sp-1); }
 
-/* Cards share rows; a wide card takes a whole row. */
-.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: var(--sp-4); align-items: start; }
-.card-grid > .card { margin-bottom: 0; min-width: 0; scroll-margin-top: var(--sp-4); }
-.card--wide { grid-column: 1 / -1; }
+/* Cards share rows and always fill them; a wide card takes a whole row. */
+.card-grid { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.card-grid > .card { flex: 1 1 min(20rem, 100%); margin-bottom: 0; min-width: 0; scroll-margin-top: var(--sp-4); }
+.card-grid > .card--wide { flex-basis: 100%; }
 .status h2 { font-size: var(--fs-lg); margin: 0 0 var(--sp-2); }
 .status p { margin: var(--sp-1) 0; }
 
@@ -684,6 +694,9 @@ a.tile--link:hover { border-color: var(--accent); background: var(--hover-bg); }
 @media (min-width: 56rem) {
   .facts--cols { grid-template-columns: var(--facts-label) minmax(0, 1fr) var(--facts-label) minmax(0, 1fr); column-gap: var(--sp-4); }
 }
+/* Groups of facts, each under its own small heading. */
+.facts-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: var(--sp-4) var(--sp-5); }
+.facts-groups h3 { margin: 0 0 var(--sp-2); padding-bottom: var(--sp-1); border-bottom: 1px solid var(--border); font-size: var(--fs-md); }
 .status .table { margin-bottom: var(--sp-2); }
 .status dl + .scroll-x { margin-top: var(--sp-3); }
 
@@ -829,15 +842,18 @@ h1 + .subtext { margin: 0 0 var(--sp-3); }
 /* ===== 17. Backup ===== */
 /*
  * Markup contract: <form class="backup-form"> stacks labelled controls
- * (each <label> wraps its text and one input) at a readable width;
+ * (each <label> wraps its text and one input); <section class="card
+ * card--form"> keeps the text, callouts and controls of a card to --form-w;
  * <label class="check-row"> puts a checkbox next to its text. <ul
  * class="problems"> lists what is wrong with an uploaded file.
  */
-.backup-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); max-width: 32rem; }
+.card--form > * { max-width: var(--form-w); }
+.backup-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
 .backup-form label { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; }
 .backup-form .check-row { flex-direction: row; align-items: center; gap: var(--sp-2); }
 .backup-form input[type="password"], .backup-form input[type="file"] { width: 100%; }
 .backup-form .flash, .backup-form p { margin: 0; }
+.backup-form .flash { width: 100%; }
 .problems { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); color: var(--error); overflow-wrap: anywhere; }
 
 /* ===== 18. Audit log ===== */
@@ -912,4 +928,4 @@ html:not(.js) .js-only { display: none; }
 .sticker-field label { font-weight: 600; }
 .sticker-field .check-row { display: flex; align-items: center; gap: var(--sp-2); font-weight: 500; }
 .sticker-field p { margin: 0; font-size: var(--fs-sm); }
-.sticker-field input[type="text"] { width: 100%; max-width: 32rem; }
+.sticker-field input[type="text"] { width: 100%; max-width: var(--form-w); }

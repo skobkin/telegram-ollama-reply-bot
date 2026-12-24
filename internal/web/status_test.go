@@ -488,15 +488,19 @@ func TestStatusShowsTheLiveHistoryAndAlertsBlocks(t *testing.T) {
 	requireTile(t, body, "History", "", "paused", "error")
 	requireTile(t, body, "History", "", "remote · unavailable", "")
 	requireTile(t, body, "Alerts", "", "1 open", "error")
-	requireRegexp(t, body, `Backend</dt><dd>remote</dd>`)
-	requireRegexp(t, body, `Availability</dt><dd>unavailable since 2026-01-02 03:00:00 UTC</dd>`)
-	requireRegexp(t, body, `Conversations</dt><dd>not read: unavailable</dd>`)
-	requireRegexp(t, body, `Image cache</dt><dd>3 entries, about 2 KiB; 5 hits, 1 misses, 0 evictions</dd>`)
-	requireRegexp(t, body, `Daemon</dt><dd>not read: unavailable</dd>`)
-	requireRegexp(t, body, `Daemon epoch</dt><dd>abcdef12</dd>`)
-	requireRegexp(t, body, `Pauses</dt><dd>1, 4m0s in total; paused since 2026-01-02 03:00:00 UTC</dd>`)
-	requireRegexp(t, body, `Write outbox</dt><dd>2 waiting \(512 B\); 7 queued, 5 flushed, 0 dropped, 0 lost</dd>`)
-	requireRegexp(t, body, `Old messages not answered</dt><dd>9</dd>`)
+
+	history := cardHTML(t, body, "status-history")
+	requireContains(t, historyGroup(t, history, "Storage"),
+		`Backend</dt><dd>remote</dd>`, `Availability</dt><dd>unavailable</dd>`, `Since</dt><dd>2026-01-02 03:00:00 UTC</dd>`)
+	requireContains(t, historyGroup(t, history, "Conversations"), `State</dt><dd>not read: unavailable</dd>`)
+	requireContains(t, historyGroup(t, history, "Image cache"), `Entries</dt><dd>3</dd>`, `Size</dt><dd>about 2 KiB</dd>`)
+	daemon := historyGroup(t, history, "Daemon")
+	requireContains(t, daemon, `State</dt><dd>not read: unavailable</dd>`, `Epoch</dt><dd>abcdef12</dd>`)
+	requireAbsent(t, daemon, "Version", "Uptime")
+	requireContains(t, historyGroup(t, history, "Incoming updates"),
+		`Paused since</dt><dd>2026-01-02 03:00:00 UTC</dd>`, `Pauses</dt><dd>1</dd>`, `Paused in total</dt><dd>4m0s</dd>`,
+		`Old messages not answered</dt><dd>9</dd>`)
+	requireContains(t, historyGroup(t, history, "Write outbox"), `Waiting</dt><dd>2 (512 B)</dd>`, `Queued</dt><dd>7</dd>`)
 	requireRegexp(t, body, `<code>historyd.unavailable</code></th><td>2026-01-02 03:00:00 UTC</td><td>yes</td><td>open</td>`)
 	requireRegexp(t, body, `Messages sent</dt><dd>2</dd>`)
 }
@@ -523,9 +527,10 @@ func TestStatusLiveBlocksForTheMemoryBackend(t *testing.T) {
 	requireTile(t, body, "History", "", "ok", "ok")
 	requireTile(t, body, "Alerts", "", "0 open", "ok")
 	requireRegexp(t, body, `Availability</dt><dd>available</dd>`)
-	requireRegexp(t, body, `Conversations</dt><dd>2 streams, 40 messages, about 3 MiB</dd>`)
+	requireContains(t, historyGroup(t, cardHTML(t, body, "status-history"), "Conversations"),
+		`Streams</dt><dd>2</dd>`, `Messages</dt><dd>40</dd>`, `Size</dt><dd>about 3 MiB</dd>`)
 	requireContains(t, body, "History storage", "Admin alerts", "No open alerts.")
-	requireAbsent(t, body, "Daemon epoch", "Pauses", "Write outbox")
+	requireAbsent(t, body, "<h3>Daemon</h3>", "Pauses", "Write outbox")
 }
 
 func TestStatusWithoutLiveStatusLeavesTheBlocksOut(t *testing.T) {
@@ -669,7 +674,7 @@ func TestStatusCardLayout(t *testing.T) {
 	requireRegexp(t, quiet, `<section class="card status" id="status-alerts"`)
 	requireRegexp(t, quiet, `<section class="card status" id="status-models"`)
 	requireRegexp(t, quiet, `<section class="card status" id="status-images"`)
-	requireContains(t, quiet, `<dl class="facts facts--cols">`)
+	requireContains(t, cardHTML(t, quiet, "status-history"), `<div class="facts-groups">`)
 	// Cards live in the grid, the summary strip precedes them, and the retired cards are gone.
 	requireRegexp(t, quiet, `(?s)class="tiles".*class="card-grid".*id="status-models"`)
 	requireAbsent(t, quiet, "Build</h2>", `id="status-build"`, `id="status-access"`, "<h2 id=\"status-warnings\">")
@@ -790,14 +795,15 @@ func TestStatusAnswersWhilePausedAndShowsOnlyErrorKinds(t *testing.T) {
 
 	requireTile(t, body, "History", "", "paused", "error")
 	requireTile(t, body, "History", "", "remote · unavailable", "")
-	requireContains(t, body,
-		`Conversations</dt><dd>not read: timeout</dd>`,
-		`Image cache</dt><dd>not read: unavailable</dd>`,
-		`paused since 2026-01-02 03:00:00 UTC</dd>`)
+
+	history := cardHTML(t, body, "status-history")
+	requireContains(t, historyGroup(t, history, "Conversations"), `State</dt><dd>not read: timeout</dd>`)
+	requireContains(t, historyGroup(t, history, "Image cache"), `State</dt><dd>not read: unavailable</dd>`)
+	requireContains(t, historyGroup(t, history, "Incoming updates"), `Paused since</dt><dd>2026-01-02 03:00:00 UTC</dd>`)
 }
 
-// TestStatusAssetGuards pins two small asset rules: the card grid never
-// forces a column wider than a narrow viewport, and the scrollspy page-bottom
+// TestStatusAssetGuards pins small asset rules: the cards of a row always fill
+// it and never get wider than a narrow viewport, and the scrollspy page-bottom
 // rule does not fire on a page that does not scroll.
 func TestStatusAssetGuards(t *testing.T) {
 	t.Parallel()
@@ -807,7 +813,10 @@ func TestStatusAssetGuards(t *testing.T) {
 		t.Fatalf("read app.css: %v", err)
 	}
 
-	requireContains(t, string(css), "repeat(auto-fit, minmax(min(20rem, 100%), 1fr))")
+	requireContains(t, string(css),
+		".card-grid { display: flex; flex-wrap: wrap;",
+		".card-grid > .card { flex: 1 1 min(20rem, 100%);",
+		".card-grid > .card--wide { flex-basis: 100%; }")
 
 	js, err := os.ReadFile("ui/static/app.js")
 	if err != nil {

@@ -5,7 +5,7 @@
 <p class="muted">Save the configuration to one file, or restore it from one. A restore <strong>replaces</strong> the whole
 configuration with the file's content, after a review that shows every change.</p>
 
-<section class="card" id="export">
+<section class="card card--form" id="export">
   <h2>Export</h2>
   {{template "backup-contents"}}
   <p class="flash flash-warn" role="note">The file lists chat IDs, including private chats, and the prompts and instructions you
@@ -32,7 +32,7 @@ configuration with the file's content, after a review that shows every change.</
   </form>
 </section>
 
-<section class="card" id="import">
+<section class="card card--form" id="import">
   <h2>Import</h2>
   <p>Choose a backup file (at most {{.MaxFileKiB}} KiB). Nothing changes until you have reviewed the differences and
   confirmed.</p>

@@ -24,11 +24,17 @@ type statusLive struct {
 	HistoryBackend string
 	HistoryState   string
 	HistoryPaused  bool
-	History        []statusRow
+	History        []statusGroup
 	// HasAlerts is false when the provider gave no alerts block.
 	HasAlerts  bool
 	Alerts     []statusRow
 	OpenAlerts []statusAlert
+}
+
+// statusGroup is a titled group of facts about one part of the history storage.
+type statusGroup struct {
+	Title string
+	Rows  []statusRow
 }
 
 // statusAlert is one open admin alert.
@@ -53,7 +59,7 @@ func (s *Server) buildStatusLive(ctx context.Context) *statusLive {
 		view.HistoryBackend = live.History.Backend
 		view.HistoryState = live.History.Availability.State
 		view.HistoryPaused = live.History.Gate != nil && !live.History.Gate.ClosedSince.IsZero()
-		view.History = statusHistoryRows(*live.History)
+		view.History = statusHistoryGroups(*live.History)
 	}
 	if live.Alerts != nil {
 		view.HasAlerts = true
@@ -63,68 +69,126 @@ func (s *Server) buildStatusLive(ctx context.Context) *statusLive {
 	return view
 }
 
-func statusHistoryRows(h statistics.HistoryStatus) []statusRow {
-	rows := []statusRow{
+// statusHistoryGroups lists the history figures one per row, grouped by the
+// part they belong to; a part the backend does not have is left out.
+func statusHistoryGroups(h statistics.HistoryStatus) []statusGroup {
+	storage := []statusRow{
 		{Label: "Backend", Value: h.Backend},
-		{Label: "Availability", Value: withSince(h.Availability.State, h.Availability.Since)},
+		{Label: "Availability", Value: h.Availability.State},
+	}
+	if !h.Availability.Since.IsZero() {
+		storage = append(storage, statusRow{Label: "Since", Value: formatStatusTime(h.Availability.Since)})
 	}
 
-	switch {
-	case h.Conversations != nil:
-		c := h.Conversations
-		rows = append(rows,
-			statusRow{Label: "Conversations", Value: fmt.Sprintf("%d streams, %d messages, about %s",
-				c.Streams, c.Messages, adminconfig.FormatBytes(c.ApproxBytes))},
-			statusRow{Label: "Trimmed", Value: fmt.Sprintf("%d messages trimmed, %d streams evicted",
-				c.TrimmedMessages, c.StreamEvictions)},
-			statusRow{Label: "Summaries", Value: fmt.Sprintf("%d committed, %d rejected",
-				c.SummaryCommits, c.SummaryRejections)},
-		)
-	case h.ConversationsError != "":
-		rows = append(rows, statusRow{Label: "Conversations", Value: "not read: " + h.ConversationsError})
-	}
-
-	switch {
-	case h.ImageCache != nil:
-		i := h.ImageCache
-		rows = append(rows, statusRow{Label: "Image cache", Value: fmt.Sprintf(
-			"%d entries, about %s; %d hits, %d misses, %d evictions",
-			i.Entries, adminconfig.FormatBytes(i.ApproxBytes), i.Hits, i.Misses, i.Evictions)})
-	case h.ImageCacheError != "":
-		rows = append(rows, statusRow{Label: "Image cache", Value: "not read: " + h.ImageCacheError})
-	}
-
-	if d := h.Daemon; d != nil {
-		daemon := "not read: " + d.Error
-		if d.Error == "" {
-			daemon = fmt.Sprintf("version %s, up %s", orUnknown(d.BuildVersion), orUnknown(d.Uptime))
+	groups := []statusGroup{{Title: "Storage", Rows: storage}}
+	add := func(title string, rows []statusRow) {
+		if len(rows) > 0 {
+			groups = append(groups, statusGroup{Title: title, Rows: rows})
 		}
-		rows = append(rows,
-			statusRow{Label: "Daemon", Value: daemon},
-			statusRow{Label: "Daemon epoch", Value: orUnknown(d.Epoch)},
-			statusRow{Label: "Daemon restarts seen", Value: fmt.Sprintf("%d", d.EpochChanges)},
-			statusRow{Label: "Failed daemon calls", Value: fmt.Sprintf("%d", d.ObservedFailures)},
-		)
 	}
 
-	if g := h.Gate; g != nil {
-		pauses := fmt.Sprintf("%d, %s in total", g.Closures, g.ClosedTotal)
-		if !g.ClosedSince.IsZero() {
-			pauses += "; paused since " + g.ClosedSince.UTC().Format(statusTimeFormat)
+	add("Conversations", statusConversationRows(h.Conversations, h.ConversationsError))
+	add("Image cache", statusImageCacheRows(h.ImageCache, h.ImageCacheError))
+	add("Daemon", statusDaemonRows(h.Daemon))
+	add("Incoming updates", append(statusGateRows(h.Gate), countRow("Old messages not answered", h.OldMessagesSkipped)))
+	add("Write outbox", statusOutboxRows(h.Outbox))
+
+	return groups
+}
+
+func statusConversationRows(c *statistics.ConversationTotals, readError string) []statusRow {
+	if c == nil {
+		return notReadRows(readError)
+	}
+
+	return []statusRow{
+		countRow("Streams", c.Streams),
+		countRow("Messages", c.Messages),
+		{Label: "Size", Value: "about " + adminconfig.FormatBytes(c.ApproxBytes)},
+		countRow("Messages trimmed", c.TrimmedMessages),
+		countRow("Streams evicted", c.StreamEvictions),
+		countRow("Summaries committed", c.SummaryCommits),
+		countRow("Summaries rejected", c.SummaryRejections),
+	}
+}
+
+func statusImageCacheRows(i *statistics.ImageCacheTotals, readError string) []statusRow {
+	if i == nil {
+		return notReadRows(readError)
+	}
+
+	return []statusRow{
+		countRow("Entries", i.Entries),
+		{Label: "Size", Value: "about " + adminconfig.FormatBytes(i.ApproxBytes)},
+		countRow("Hits", i.Hits),
+		countRow("Misses", i.Misses),
+		countRow("Evictions", i.Evictions),
+	}
+}
+
+func statusDaemonRows(d *statistics.DaemonStatus) []statusRow {
+	if d == nil {
+		return nil
+	}
+
+	rows := notReadRows(d.Error)
+	if d.Error == "" {
+		rows = []statusRow{
+			{Label: "Version", Value: orUnknown(d.BuildVersion)},
+			{Label: "Uptime", Value: orUnknown(d.Uptime)},
 		}
-		rows = append(rows,
-			statusRow{Label: "Pauses", Value: pauses},
-			statusRow{Label: "Updates released one by one after a pause", Value: fmt.Sprintf("%d", g.CatchUpUpdates)},
-		)
 	}
 
-	if o := h.Outbox; o != nil {
-		rows = append(rows, statusRow{Label: "Write outbox", Value: fmt.Sprintf(
-			"%d waiting (%s); %d queued, %d flushed, %d dropped, %d lost",
-			o.Depth, adminconfig.FormatBytes(o.Bytes), o.Queued, o.Flushed, o.Dropped, o.Lost)})
+	return append(rows,
+		statusRow{Label: "Epoch", Value: orUnknown(d.Epoch)},
+		countRow("Restarts seen", d.EpochChanges),
+		countRow("Failed calls", d.ObservedFailures),
+	)
+}
+
+func statusGateRows(g *statistics.GateTotals) []statusRow {
+	if g == nil {
+		return nil
 	}
 
-	return append(rows, statusRow{Label: "Old messages not answered", Value: fmt.Sprintf("%d", h.OldMessagesSkipped)})
+	var rows []statusRow
+	if !g.ClosedSince.IsZero() {
+		rows = append(rows, statusRow{Label: "Paused since", Value: formatStatusTime(g.ClosedSince)})
+	}
+
+	return append(rows,
+		countRow("Pauses", g.Closures),
+		statusRow{Label: "Paused in total", Value: orUnknown(g.ClosedTotal)},
+		countRow("Released one by one after a pause", g.CatchUpUpdates),
+	)
+}
+
+func statusOutboxRows(o *statistics.OutboxTotals) []statusRow {
+	if o == nil {
+		return nil
+	}
+
+	return []statusRow{
+		{Label: "Waiting", Value: fmt.Sprintf("%d (%s)", o.Depth, adminconfig.FormatBytes(o.Bytes))},
+		countRow("Queued", o.Queued),
+		countRow("Flushed", o.Flushed),
+		countRow("Dropped", o.Dropped),
+		countRow("Lost", o.Lost),
+	}
+}
+
+// notReadRows says why a part could not be read; readError is an error kind,
+// empty when the backend does not have the part at all.
+func notReadRows(readError string) []statusRow {
+	if readError == "" {
+		return nil
+	}
+
+	return []statusRow{{Label: "State", Value: "not read: " + readError}}
+}
+
+func countRow[T int | int64 | uint64](label string, n T) statusRow {
+	return statusRow{Label: label, Value: fmt.Sprintf("%d", n)}
 }
 
 func statusAlertsView(a statistics.AlertsStatus) ([]statusRow, []statusAlert) {
@@ -141,7 +205,7 @@ func statusAlertsView(a statistics.AlertsStatus) ([]statusRow, []statusAlert) {
 	for _, alert := range a.Open {
 		view := statusAlert{
 			Key:      alert.Key,
-			Since:    alert.Since.UTC().Format(statusTimeFormat),
+			Since:    formatStatusTime(alert.Since),
 			Notified: "no",
 			State:    "open",
 		}
@@ -157,12 +221,8 @@ func statusAlertsView(a statistics.AlertsStatus) ([]statusRow, []statusAlert) {
 	return rows, open
 }
 
-func withSince(value string, since time.Time) string {
-	if since.IsZero() {
-		return value
-	}
-
-	return value + " since " + since.UTC().Format(statusTimeFormat)
+func formatStatusTime(t time.Time) string {
+	return t.UTC().Format(statusTimeFormat)
 }
 
 func orUnknown(value string) string {

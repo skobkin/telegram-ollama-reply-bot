@@ -334,13 +334,14 @@ A dense page of counters and states, in three layers.
    warnings the Telegram dashboard shows (no generation model, debug logging, an interactive profile without a
    decision model) and the shortfall of the processing timeout against image generation, with a link to the setting.
    There is no Warnings card when there are none.
-3. **Card grid**: small cards share rows. Models (generation, summarize and System One decision models) and Images
+3. **Card grid**: small cards share rows and always fill them. Models (generation, summarize and System One decision models) and Images
    (the recognizer state and the image recognition and generation models); each model appears in exactly one card and
    its value links to the setting on the global settings page. Wide cards take a whole row: Web search (the on/off
    state and a provider table with the position in the selected order or a dash, and an availability pill with the
-   reason in muted text), History storage (facts in at most two columns), Admin alerts (wide while alerts are open,
-   a compact "No open alerts" card with the counters otherwise) and the unread ENV variables (names only). All fact
-   lists share one label column width so values line up across cards.
+   reason in muted text), History storage (one figure per row, in titled groups: Storage, Conversations, Image cache,
+   Daemon, Incoming updates, Write outbox; a group the backend does not have is left out), Admin alerts (wide while
+   alerts are open, a compact "No open alerts" card with the counters otherwise) and the unread ENV variables (names
+   only). All fact lists share one label column width so values line up across cards.
 
 Counters and states only: no chat, user or message data; read errors show only their kind. The history and alerts
 figures are the same as the `history` and `alerts` blocks of `/stats` (`history_service_integration.md` §8), from the
@@ -357,8 +358,9 @@ paused.
   section named by the URL fragment wins there). The links work without the script.
 - Each field shows its control by kind, help text, and one compact line under it: the constraints (range, or the
   default) and, in a chat, the global value. A whole-number setting is a number input bounded by the catalogue range
-  with its unit as a suffix; a duration or byte size is typed text (`1m`, `2 MiB`). Number, duration and size controls
-  have preset chips beneath them. A chip fills the input and the chip equal to the value is pressed; without the script the chips are replaced by a plain
+  with its unit attached at the end; a duration or byte size is typed text (`1m`, `2 MiB`). All controls and help
+  texts of a form end at one shared width. Number, duration and size controls have preset chips beneath them. A chip
+  fills the input and the chip equal to the value is pressed; without the script the chips are replaced by a plain
   "Presets:" line. Options that cannot be used in this deployment are disabled with the reason. In a chat each field is
   marked inherited (with the global value) or overridden. A clearable field has its Clear slot directly under the
   control, in the same place in both scopes: "Clear (unset)" globally, "Use the global value" in a chat. A model
