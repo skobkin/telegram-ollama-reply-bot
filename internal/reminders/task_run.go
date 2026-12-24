@@ -35,6 +35,9 @@ var (
 	ErrRunInProgress = errors.New("scheduled task run is still in progress")
 	// ErrTasksDisabled reports that scheduled tasks are disabled for the chat.
 	ErrTasksDisabled = errors.New("scheduled tasks are disabled for the chat")
+	// ErrRetryStale reports a RetryFailed for a failure that is not the task's
+	// last outcome any more: a later run replaced it.
+	ErrRetryStale = errors.New("the failed run to retry is no longer the task's last one")
 )
 
 // RunResult is what became of one task run, with what the bot needs to compose
@@ -118,10 +121,32 @@ func (f *runFault) Error() string { return f.message }
 // error wraps ErrRunInProgress; a context error without it means nothing was
 // started.
 func (s *Service) RunNow(ctx context.Context, taskID string, actorID int64) (RunResult, error) {
+	return s.runManually(ctx, taskID, actorID, nil)
+}
+
+// RetryFailed is RunNow for the Retry of a failure notice: it also requires,
+// as part of the claim, that the task's last outcome is still the failure the
+// notice reported (stamp, see Reminder.FailureStamp), and refuses with
+// ErrRetryStale otherwise. So of two presses of one button, only one runs. A
+// busy task answers ErrTaskBusy whatever the stamp, and a refusal leaves the
+// stamp good for a later press.
+func (s *Service) RetryFailed(ctx context.Context, taskID string, actorID int64, stamp string) (RunResult, error) {
+	return s.runManually(ctx, taskID, actorID, func(task Reminder) error {
+		if task.LastOutcome != OutcomeFailed || task.FailureStamp() != stamp {
+			return ErrRetryStale
+		}
+
+		return nil
+	})
+}
+
+// runManually claims and runs a task for RunNow and RetryFailed; require, when
+// set, is an extra condition on the task that the claim checks.
+func (s *Service) runManually(ctx context.Context, taskID string, actorID int64, require func(Reminder) error) (RunResult, error) {
 	if err := s.lockWrite(ctx); err != nil {
 		return RunResult{}, err
 	}
-	task, info, runner, lifecycle, err := s.claimManualRun(ctx, taskID)
+	task, info, runner, lifecycle, err := s.claimManualRun(ctx, taskID, require)
 	if err == nil && slices.Contains(s.adminIDs, actorID) {
 		// Recorded once the run is accepted, still under the write lock, so
 		// the record follows commit order; a refusal records nothing. Only an
@@ -152,7 +177,7 @@ func (s *Service) RunNow(ctx context.Context, taskID string, actorID int64) (Run
 // guard cannot be taken twice. The run goroutine is counted here, under mu and
 // before the stopping flag can be set: Run waits for the group only after it
 // has set that flag, so the Add never races the Wait.
-func (s *Service) claimManualRun(ctx context.Context, taskID string) (Reminder, runInfo, TaskRunner, context.Context, error) {
+func (s *Service) claimManualRun(ctx context.Context, taskID string, require func(Reminder) error) (Reminder, runInfo, TaskRunner, context.Context, error) {
 	task, ok, err := s.store.GetReminder(ctx, taskID)
 	if err != nil {
 		return Reminder{}, runInfo{}, nil, nil, err
@@ -171,6 +196,13 @@ func (s *Service) claimManualRun(ctx context.Context, taskID string) (Reminder, 
 	}
 	if task.Kind.OrDefault() != KindTask {
 		return Reminder{}, runInfo{}, nil, nil, ErrNotATask
+	}
+	// Judged on the row just read: a run's outcome is stored before its
+	// in-flight mark is cleared, so an idle task's row has its last outcome.
+	if require != nil {
+		if err := require(task); err != nil {
+			return Reminder{}, runInfo{}, nil, nil, err
+		}
 	}
 
 	runner, gate, settings, err := s.manualRunGates(taskID)

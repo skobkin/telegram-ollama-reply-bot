@@ -116,8 +116,10 @@ failed.` plus `Next run: <time in the task's zone>.` for a recurring task, or th
 carries error text and is posted to the task's chat and topic with an inline **Retry** button (`sched:retry:<id>:<stamp>`).
 The notice is a status message, not conversation: it is not recorded in history.
 
-- **Retry** runs the task once, outside the schedule (`RunNow`): the next due time is unchanged, the same in-flight guard
-  applies. Everyone sees the button, but the handler first applies the chat access policy (a chat the bot may not work
+- **Retry** runs the task once, outside the schedule (`RetryFailed`, otherwise the same as `RunNow`): the next due time
+  is unchanged, the same in-flight guard applies. The stamp is checked again together with the claim of the run, so of two
+  presses of one button only one runs; the other gets the busy or the stale toast. A refused claim does not use up the
+  button. Everyone sees the button, but the handler first applies the chat access policy (a chat the bot may not work
   in gets an empty answer and nothing else, as the bot stays silent there; callbacks pass the message access gate), then
   checks that the press comes from the task's own chat, that the task is still failed for **that** failure (the stamp
   `<unix seconds>.<failed count>`: the store keeps seconds, so the counter keeps two failures of one second apart; a

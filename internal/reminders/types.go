@@ -3,6 +3,7 @@ package reminders
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,6 +177,21 @@ type Reminder struct {
 	// repeated failures, as opposed to one an admin paused. Only such a task is
 	// resumed by a successful manual run. Any other change of state clears it.
 	PausedByFailures bool
+}
+
+// FailureStamp identifies the failed run a notice was posted for:
+// "<unix seconds>.<failed count>", the second its outcome was recorded in and
+// the number of failures the task has had by then. The store keeps seconds, so
+// a stamp built from a fraction would never match what is read back; the
+// counter keeps two failures of the same second apart. "0.0" when no outcome is
+// recorded.
+func (r Reminder) FailureStamp() string {
+	var seconds int64
+	if !r.LastOutcomeAt.IsZero() {
+		seconds = r.LastOutcomeAt.Unix()
+	}
+
+	return strconv.FormatInt(seconds, 10) + "." + strconv.Itoa(r.Counters.Failed)
 }
 
 type CreateRequest struct {

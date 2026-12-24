@@ -48,7 +48,7 @@ func failedTask() reminders.Reminder {
 func retryData(task reminders.Reminder) string { return scheduledRetryData(task) }
 
 // fakeScheduledTasks stands for the scheduler: it holds the tasks, decides who
-// may manage them like the real service, and runs RunNow as scripted. A failed
+// may manage them like the real service, and runs RetryFailed as scripted. A failed
 // result is reported to the bot's notifier, as the real scheduler does for
 // every failed run.
 type fakeScheduledTasks struct {
@@ -59,14 +59,15 @@ type fakeScheduledTasks struct {
 
 	result reminders.RunResult
 	err    error
-	// hold blocks RunNow until it is closed.
+	// hold blocks RetryFailed until it is closed.
 	hold chan struct{}
-	// onRun runs when RunNow is entered, before it blocks.
+	// onRun runs when RetryFailed is entered, before it blocks.
 	onRun func()
 
 	runs      []string
 	actors    []int64
 	sources   []audit.Source
+	stamps    []string
 	running   int
 	completed chan struct{}
 }
@@ -100,8 +101,9 @@ func (f *fakeScheduledTasks) CanManage(item reminders.Reminder, userID int64) bo
 	return f.auth.CanManage(item, userID)
 }
 
-func (f *fakeScheduledTasks) RunNow(ctx context.Context, id string, actorID int64) (reminders.RunResult, error) {
+func (f *fakeScheduledTasks) RetryFailed(ctx context.Context, id string, actorID int64, stamp string) (reminders.RunResult, error) {
 	f.mu.Lock()
+	f.stamps = append(f.stamps, stamp)
 	f.runs = append(f.runs, id)
 	f.actors = append(f.actors, actorID)
 	source, _ := audit.SourceFrom(ctx)
@@ -542,7 +544,7 @@ func TestDoublePressRunsTheTaskOnce(t *testing.T) {
 	close(fake.hold)
 	<-fake.completed
 	if fake.runCount() != 2 {
-		t.Fatalf("RunNow calls = %d", fake.runCount())
+		t.Fatalf("RetryFailed calls = %d", fake.runCount())
 	}
 	// The busy refusal gives no button back: another run is under way.
 	for _, edit := range s.noticeEdits(t) {
@@ -555,7 +557,7 @@ func TestDoublePressRunsTheTaskOnce(t *testing.T) {
 	}
 }
 
-// The refusals RunNow can give each get a toast without error text; a refusal
+// The refusals RetryFailed can give each get a toast without error text; a refusal
 // that may pass gives the button back.
 func TestRetryRefusalsAnswerWithAToast(t *testing.T) {
 	task := failedTask()
@@ -602,6 +604,27 @@ func TestRetryRefusalsAnswerWithAToast(t *testing.T) {
 				t.Fatalf("the handler never posts a notice, sent %d", got)
 			}
 		})
+	}
+}
+
+// The scheduler may find the notice stale only when it claims the run (an
+// earlier press's run failed in between): the press is answered as stale and
+// the button stays removed.
+func TestRetryFoundStaleByTheSchedulerKeepsTheButtonRemoved(t *testing.T) {
+	task := failedTask()
+	s, fake := newRetryBot(t, task)
+	fake.err = reminders.ErrRetryStale
+
+	toast := pressRetry(t, s, retryData(task), scheduledAdminID, scheduledChatID)
+
+	if toast != "This retry is no longer available." {
+		t.Fatalf("toast = %q", toast)
+	}
+	if len(fake.stamps) != 1 || fake.stamps[0] != "1797235205.4" {
+		t.Fatalf("stamps = %v, want the notice's", fake.stamps)
+	}
+	if edits := s.noticeEdits(t); len(edits) != 1 || !keyboardRemoved(edits[0]) {
+		t.Fatalf("the button must stay removed: %+v", edits)
 	}
 }
 
@@ -657,14 +680,14 @@ func TestFailureStampTellsSameSecondFailuresApart(t *testing.T) {
 	second.LastOutcomeAt = first.LastOutcomeAt.Add(300 * time.Millisecond)
 	second.Counters.Failed++
 
-	if failureStamp(first) == failureStamp(second) {
-		t.Fatalf("two failures of one second share the stamp %q", failureStamp(first))
+	if first.FailureStamp() == second.FailureStamp() {
+		t.Fatalf("two failures of one second share the stamp %q", first.FailureStamp())
 	}
 
 	readBack := first
 	readBack.LastOutcomeAt = first.LastOutcomeAt.Truncate(time.Second)
-	if failureStamp(first) != failureStamp(readBack) {
-		t.Fatalf("a stored time loses its fraction: %q != %q", failureStamp(first), failureStamp(readBack))
+	if first.FailureStamp() != readBack.FailureStamp() {
+		t.Fatalf("a stored time loses its fraction: %q != %q", first.FailureStamp(), readBack.FailureStamp())
 	}
 
 	if data := retryData(first); len(data) > 64 {

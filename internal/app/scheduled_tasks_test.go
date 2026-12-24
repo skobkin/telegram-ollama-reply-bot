@@ -323,11 +323,13 @@ type runningCount int
 func (r runningCount) RunningTasks() int { return int(r) }
 
 // Attaching the bot gives it the scheduler for the Retry button, and a failed
-// run (here an admin's run-now) reaches the bot as a failure to announce,
+// run (here an admin's Retry) reaches the bot as a failure to announce,
 // exactly once.
 func TestAttachedSchedulerHandsTheBotTheRetryServiceAndReportsFailures(t *testing.T) {
 	taskRunner := &taskBot{drain: time.Second, runErr: context.DeadlineExceeded}
-	service := reminders.NewService(&taskStore{task: overdueTask()}, nil, []int64{9}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	failed := overdueTask()
+	failed.LastOutcome = reminders.OutcomeFailed
+	service := reminders.NewService(&taskStore{task: failed}, nil, []int64{9}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	runtime := adminconfig.DefaultRuntimeSettings()
 	admin := adminconfig.NewService(&settingsStubStore{global: adminconfig.GlobalSettings{ScheduledTasksEnabled: true, Runtime: &runtime}}, nil, nil)
 	attachScheduledTasks(service, taskRunner, &fixedAvailability{state.Available}, admin)
@@ -346,9 +348,9 @@ func TestAttachedSchedulerHandsTheBotTheRetryServiceAndReportsFailures(t *testin
 		t.Fatal("CanManage must follow the scheduler's admin list")
 	}
 
-	result, err := tasks.RunNow(context.Background(), "task_1", 9)
+	result, err := tasks.RetryFailed(context.Background(), "task_1", 9, task.FailureStamp())
 	if err != nil || !result.Failed() {
-		t.Fatalf("RunNow = %+v, %v", result, err)
+		t.Fatalf("RetryFailed = %+v, %v", result, err)
 	}
 	taskRunner.mu.Lock()
 	defer taskRunner.mu.Unlock()

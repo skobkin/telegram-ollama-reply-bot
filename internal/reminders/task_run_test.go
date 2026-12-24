@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"telegram-ollama-reply-bot/internal/audit"
 )
 
 // failureNotifierStub records the results the scheduler reports.
@@ -365,6 +367,79 @@ func TestRunNowIsRefusedWhileTheTaskRuns(t *testing.T) {
 	if got := h.svc.RunningTasks(); got != 0 {
 		t.Fatalf("RunningTasks() = %d after both finished", got)
 	}
+}
+
+// Two Retry presses of one notice: once the first run has failed, the second
+// press's stamp is no longer the task's, so it claims nothing.
+func TestRetryFailedRefusesTheStampOfAReplacedFailure(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	spy := &auditSpy{}
+	h.svc.SetAuditRecorder(spy)
+	h.failing()
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(-time.Hour)))
+	h.scheduledRun(t)
+	stamp := h.stored("task_a").FailureStamp()
+	ran := h.runner.callCount()
+
+	result, err := h.svc.RetryFailed(context.Background(), "task_a", updateAdminID, stamp)
+	if err != nil || !result.Failed() {
+		t.Fatalf("first RetryFailed() = %+v, %v", result, err)
+	}
+	if _, err := h.svc.RetryFailed(context.Background(), "task_a", updateAdminID, stamp); !errors.Is(err, ErrRetryStale) {
+		t.Fatalf("second RetryFailed() = %v, want ErrRetryStale", err)
+	}
+
+	if got := h.runner.callCount() - ran; got != 1 {
+		t.Fatalf("the runner ran %d times for two presses, want 1", got)
+	}
+	if len(spy.events) != 1 || spy.events[0].Action != audit.ActionScheduleRun {
+		t.Fatalf("events = %+v, want one schedule.run", spy.events)
+	}
+}
+
+// A task whose last run did not fail has nothing to retry, whatever the stamp.
+func TestRetryFailedRefusesATaskThatDidNotFail(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(time.Hour)))
+
+	if _, err := h.svc.RetryFailed(context.Background(), "task_a", 99, h.stored("task_a").FailureStamp()); !errors.Is(err, ErrRetryStale) {
+		t.Fatalf("RetryFailed() = %v, want ErrRetryStale", err)
+	}
+	if h.runner.callCount() != 0 {
+		t.Fatal("a refused retry ran")
+	}
+}
+
+// A refused claim leaves the button good: the same stamp runs later. A busy
+// task answers busy before the stamp is looked at.
+func TestRetryFailedAfterARefusalStillRuns(t *testing.T) {
+	h, _ := newTaskHarness(t, &senderStub{})
+	h.failing()
+	seed(h.svc, h.store, scheduledTask("task_a", stateNow.Add(-time.Hour)))
+	h.scheduledRun(t)
+	stamp := h.stored("task_a").FailureStamp()
+	h.succeeding()
+
+	gate := &gateStub{}
+	gate.paused.Store(true)
+	h.svc.AttachTaskGates(gate, nil)
+	if _, err := h.svc.RetryFailed(context.Background(), "task_a", 99, stamp); !errors.Is(err, ErrHistoryPaused) {
+		t.Fatalf("RetryFailed() = %v, want ErrHistoryPaused", err)
+	}
+	gate.paused.Store(false)
+
+	release := make(chan struct{})
+	h.runner.gate = release
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := h.svc.RetryFailed(ctx, "task_a", 99, stamp); !errors.Is(err, ErrRunInProgress) {
+		t.Fatalf("RetryFailed() = %v, want the run accepted and still going", err)
+	}
+	if _, err := h.svc.RetryFailed(context.Background(), "task_a", 99, "0.0"); !errors.Is(err, ErrTaskBusy) {
+		t.Fatalf("RetryFailed() while running = %v, want ErrTaskBusy", err)
+	}
+	close(release)
+	h.svc.taskRuns.Wait()
 }
 
 func TestRunNowRefusals(t *testing.T) {

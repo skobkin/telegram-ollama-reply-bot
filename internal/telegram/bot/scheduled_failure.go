@@ -58,8 +58,9 @@ type ScheduledTasks interface {
 	AdminGet(ctx context.Context, id string) (reminders.Reminder, error)
 	// CanManage reports whether the user created the item or is a bot admin.
 	CanManage(item reminders.Reminder, userID int64) bool
-	// RunNow runs a task once outside its schedule and waits for the result.
-	RunNow(ctx context.Context, id string, actorID int64) (reminders.RunResult, error)
+	// RetryFailed runs a task once outside its schedule, if stamp still names
+	// its last failure, and waits for the result.
+	RetryFailed(ctx context.Context, id string, actorID int64, stamp string) (reminders.RunResult, error)
 }
 
 // SetScheduledTasks connects the Retry button to the scheduler. It must be
@@ -145,22 +146,7 @@ func formatNextRun(at time.Time, timezone string) string {
 }
 
 func scheduledRetryData(task reminders.Reminder) string {
-	return scheduledRetryPrefix + task.ID + ":" + failureStamp(task)
-}
-
-// failureStamp identifies the failed run a notice was posted for:
-// "<unix seconds>.<failed count>", the second its outcome was recorded in and
-// the number of failures the task has had by then. The store keeps seconds, so
-// a stamp built from a fraction would never match what is read back; the
-// counter keeps two failures of the same second apart. "0.0" when no outcome is
-// recorded.
-func failureStamp(task reminders.Reminder) string {
-	var seconds int64
-	if !task.LastOutcomeAt.IsZero() {
-		seconds = task.LastOutcomeAt.Unix()
-	}
-
-	return strconv.FormatInt(seconds, 10) + "." + strconv.Itoa(task.Counters.Failed)
+	return scheduledRetryPrefix + task.ID + ":" + task.FailureStamp()
 }
 
 func scheduledRetryKeyboard(data string) *t.InlineKeyboardMarkup {
@@ -191,7 +177,7 @@ func parseScheduledRetry(data string) (taskID, stamp string, ok bool) {
 	return id, stamp, true
 }
 
-// retryRun is what RunNow answered a retry with.
+// retryRun is what RetryFailed answered a retry with.
 type retryRun struct {
 	result reminders.RunResult
 	err    error
@@ -263,7 +249,7 @@ func (b *Bot) retryScheduledTask(ctx context.Context, query t.CallbackQuery) str
 		return toastRetryError
 	}
 	if task.Kind.OrDefault() != reminders.KindTask || task.Scope.ChatID != chatID || !task.State.Live() ||
-		task.LastOutcome != reminders.OutcomeFailed || failureStamp(task) != stamp {
+		task.LastOutcome != reminders.OutcomeFailed || task.FailureStamp() != stamp {
 		return toastRetryStale
 	}
 	if !b.scheduledTasks.CanManage(task, query.From.ID) {
@@ -273,12 +259,12 @@ func (b *Bot) retryScheduledTask(ctx context.Context, query t.CallbackQuery) str
 	b.setNoticeKeyboard(ctx, query, nil)
 
 	done := make(chan retryRun, 1)
-	// The run belongs to the scheduler, not to this handler: RunNow's context
-	// only bounds the wait, and ends with the bot. It carries the Telegram
-	// source so the run is audited as started from here, by the presser.
+	// The run belongs to the scheduler, not to this handler: RetryFailed's
+	// context only bounds the wait, and ends with the bot. It carries the
+	// Telegram source so the run is audited as started from here, by the presser.
 	runCtx := audit.WithSource(b.ctx, audit.SourceTelegram)
 	go func() {
-		result, err := b.scheduledTasks.RunNow(runCtx, taskID, query.From.ID)
+		result, err := b.scheduledTasks.RetryFailed(runCtx, taskID, query.From.ID, stamp)
 		done <- retryRun{result, err}
 	}()
 
@@ -320,15 +306,16 @@ func (b *Bot) restoreAfterLateRefusal(query t.CallbackQuery, done <-chan retryRu
 	}
 }
 
-// refuseRetry turns a refused or abandoned RunNow into a toast. A refusal that
-// may pass (tasks switched off, history paused, a stopping scheduler) gives the
-// button back; a task that is busy keeps it removed, as another run is under
-// way, and one that is gone has nothing to retry.
+// refuseRetry turns a refused or abandoned RetryFailed into a toast. A refusal
+// that may pass (tasks switched off, history paused, a stopping scheduler) gives
+// the button back; a task that is busy keeps it removed, as another run is under
+// way, and one that is gone or whose failure was replaced has nothing to retry.
 func (b *Bot) refuseRetry(ctx context.Context, query t.CallbackQuery, err error) string {
 	switch {
 	case errors.Is(err, reminders.ErrTaskBusy):
 		return toastRetryBusy
-	case errors.Is(err, reminders.ErrReminderNotFound), errors.Is(err, reminders.ErrNotATask):
+	case errors.Is(err, reminders.ErrReminderNotFound), errors.Is(err, reminders.ErrNotATask),
+		errors.Is(err, reminders.ErrRetryStale):
 		return toastRetryStale
 	}
 
