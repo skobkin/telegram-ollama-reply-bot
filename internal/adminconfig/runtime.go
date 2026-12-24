@@ -318,7 +318,7 @@ var runtimeFields = []runtimeField{
 
 	durationField(FieldSpec{
 		Name: "processing_timeout", Label: "Processing timeout",
-		Help: "The longest the bot works on one message, including model calls and tools, before it gives up and says so. A proactive reaction or reply gets this long from its own start, after the decision; image recognition before the decision (see Describe images before deciding) is bounded by it too, once per message.",
+		Help: "The longest the bot works on one message, including model calls and tools, before it gives up and says so. A proactive reaction or reply gets this long from its own start, after the decision; image recognition before the decision (see Describe images before deciding) is bounded by it too, once per message. For a message addressed to the bot, the images of the message and of the one it replies to are described first, and each download and each recognition gets this long on its own; raise it for a slow vision model.",
 		Min:  ms(10 * time.Second), Max: ms(15 * time.Minute), Default: "30s", Presets: []string{"30s", "1m", "1m30s", "3m"},
 	}, func(s *RuntimeSettings) *time.Duration { return &s.ProcessingTimeout }),
 	intField(FieldSpec{

@@ -86,6 +86,12 @@ Notes:
   processing timeout for the whole turn, as before. A chat's messages are
   handled one at a time, so the worst-case hold per chat is recognition +
   decision + action.
+- **Images of a request to the bot** (#222) are described before the turn's
+  processing timeout starts. The image of the message and the image of the
+  message it replies to each get one processing timeout for the download
+  (getFile and the file transfer together) and another for the recognition
+  call, so with both images uncached a request can take up to four processing
+  timeouts before the turn begins.
 - **Decision request size** applies to proactive decisions; the decision tools
   keep their own fixed budget.
 - **Search providers** lists only providers whose API key is set

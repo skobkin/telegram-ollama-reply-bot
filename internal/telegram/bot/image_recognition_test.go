@@ -63,6 +63,17 @@ func (d *fakeDescriber) Analyze(_ context.Context, recognizer string, imageData 
 func newImageTestBot(t *testing.T, fileBody []byte) (*Bot, *fakeDescriber, *statistics.Collector, *atomic.Int32) {
 	t.Helper()
 
+	return newImageTestBotServing(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(fileBody)
+	})
+}
+
+// newImageTestBotServing is newImageTestBot with the file download answered
+// by serveFile.
+func newImageTestBotServing(t *testing.T, serveFile http.HandlerFunc) (*Bot, *fakeDescriber, *statistics.Collector, *atomic.Int32) {
+	t.Helper()
+
 	var requests atomic.Int32
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,8 +84,7 @@ func newImageTestBot(t *testing.T, fileBody []byte) (*Bot, *fakeDescriber, *stat
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"ok":true,"result":{"file_id":"f","file_unique_id":"u","file_path":"photos/file_1.jpg"}}`)
 		case strings.HasPrefix(r.URL.Path, "/file/bot"):
-			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write(fileBody)
+			serveFile(w, r)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
@@ -113,7 +123,7 @@ func TestDescribeImage_AccountsUsage(t *testing.T) {
 		Usage: &llm.TokenUsage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18, Cost: 0.5},
 	}
 
-	description, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, adminconfig.RecognizerOpenAICompat)
+	description, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, hydrationImages)
 	if err != nil {
 		t.Fatalf("describeImage: %v", err)
 	}
@@ -141,7 +151,7 @@ func TestDescribeImage_NilUsageSkipsAccounting(t *testing.T) {
 	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	describer.recognition = vision.Recognition{Text: "model-free route"}
 
-	if _, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, adminconfig.RecognizerOpenAICompat); err != nil {
+	if _, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: len(jpegTestBody)}, hydrationImages); err != nil {
 		t.Fatalf("describeImage: %v", err)
 	}
 
@@ -156,7 +166,7 @@ func TestDescribeImage_FileSizePreCheckSkipsDownload(t *testing.T) {
 	b, describer, _, requests := newImageTestBot(t, jpegTestBody)
 	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 8}
 
-	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 100}, adminconfig.RecognizerOpenAICompat)
+	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 100}, hydrationImages)
 	if !errors.Is(err, ErrImageRecognition) || !errors.Is(err, vision.ErrImageTooLarge) {
 		t.Fatalf("expected joined size-bound error, got %v", err)
 	}
@@ -176,7 +186,7 @@ func TestDescribeImage_RecognizerErrorJoinsSentinel(t *testing.T) {
 	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
 	describer.describeErr = vision.ErrRecognizerUnavailable
 
-	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 10}, adminconfig.RecognizerOpenAICompat)
+	_, err := b.describeImage(context.Background(), &state.ImageMeta{FileID: "f", FileSize: 10}, hydrationImages)
 	if !errors.Is(err, ErrImageRecognition) || !errors.Is(err, vision.ErrRecognizerUnavailable) {
 		t.Fatalf("expected joined recognizer error, got %v", err)
 	}
@@ -679,7 +689,7 @@ func TestEnsureMessageImageDescription_GetFileErrorSanitized(t *testing.T) {
 	}
 
 	// Re-derive the joined error from the same path to inspect the tree.
-	_, err = b.describeImage(context.Background(), msg.ImageMeta, adminconfig.RecognizerOpenAICompat)
+	_, err = b.describeImage(context.Background(), msg.ImageMeta, hydrationImages)
 	if err == nil {
 		t.Fatalf("expected metadata error")
 	}

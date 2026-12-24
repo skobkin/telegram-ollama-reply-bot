@@ -2,6 +2,17 @@
 
 ## 0.36.0 — changes since 0.35.0
 
+### Image description limits for requests to the bot (#222)
+
+No configuration change is needed.
+
+- **Changed**: when a message addressed to the bot carries an image, or replies to one, one processing timeout used to
+  cover all of the downloads and recognitions together. Now each image gets one processing timeout
+  (`💬 Replies & history ▸ Processing timeout`, default `30s`) for its download and another for its recognition, before
+  the turn's own processing timeout starts. With two uncached images a request can therefore wait up to four processing
+  timeouts for descriptions. The recognition before a proactive decision keeps its one shared deadline.
+- A recognition still has to finish within one processing timeout: with a slow vision model, raise it.
+
 ### Scheduled tasks (#175)
 
 The database is migrated automatically (schema v24). No configuration change is needed.

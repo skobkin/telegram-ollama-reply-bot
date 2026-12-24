@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llmcontext"
@@ -380,5 +383,218 @@ func TestHydrationStopsBetweenImagesAndKeepsThePaidDescription(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "level=ERROR") {
 		t.Fatalf("a turn that ended mid-batch must not log errors per image:\n%s", logs.String())
+	}
+}
+
+// The tests below drive hydrateRequestImages, the image description of a
+// request to the bot: every download and every recognition has its own limit
+// of one processing timeout (#222). A nil handler context makes it run on the
+// bot context. None is parallel: they read the package-global
+// fileDownloadClient.
+
+// newRequestImageBot is a bot whose file downloads are answered by serveFile
+// (nil serves the test image).
+func newRequestImageBot(t *testing.T, serveFile http.HandlerFunc) (*Bot, *fakeDescriber) {
+	t.Helper()
+
+	if serveFile == nil {
+		serveFile = serveTestImage
+	}
+	b, describer, _, _ := newImageTestBotServing(t, serveFile)
+	b.imageRecognition = ImageRecognitionSettings{MaxImageBytes: 1 << 20}
+	b.imageCache = &mapImageCache{entries: map[string]string{}}
+	describer.recognition = vision.Recognition{Text: "a chart"}
+
+	return b, describer
+}
+
+func serveTestImage(w http.ResponseWriter, _ *http.Request) {
+	_, _ = w.Write(jpegTestBody)
+}
+
+// deadDownload returns a file handler that never answers its first `dead`
+// requests and serves the test image afterwards.
+func deadDownload(t *testing.T, dead int32) http.HandlerFunc {
+	t.Helper()
+
+	release := make(chan struct{})
+	var served atomic.Int32
+	// Registered before the server's own cleanup, so it runs after it: the
+	// server only closes once the client has dropped the dead connection.
+	t.Cleanup(func() { close(release) })
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		if served.Add(1) > dead {
+			serveTestImage(w, r)
+
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}
+}
+
+func requestResolved(processing time.Duration) adminconfig.ResolvedChatConfig {
+	resolved := mentionResolved(true)
+	resolved.Runtime.ProcessingTimeout = processing
+
+	return resolved
+}
+
+func replyWithImages() *state.Message {
+	msg := imageMessage("request")
+	quoted := imageMessage("quoted")
+	msg.ReplyTo = &quoted
+
+	return &msg
+}
+
+// hydrateWithin fails the test if the hydration does not end: the guard is far
+// beyond any step limit used here.
+func hydrateWithin(t *testing.T, b *Bot, msg *state.Message, processing time.Duration) {
+	t.Helper()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.hydrateRequestImages(nil, msg, requestResolved(processing))
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("image hydration did not end")
+	}
+}
+
+// deadlineDescriber records the deadline of every recognition and spends
+// delay on each.
+type deadlineDescriber struct {
+	fakeDescriber
+
+	delay     time.Duration
+	deadlines []time.Time
+}
+
+func (d *deadlineDescriber) Describe(ctx context.Context, recognizer string, imageData []byte) (vision.Recognition, error) {
+	deadline, _ := ctx.Deadline()
+	d.deadlines = append(d.deadlines, deadline)
+	time.Sleep(d.delay)
+
+	return d.fakeDescriber.Describe(ctx, recognizer, imageData)
+}
+
+// The time a slow download takes is not taken from the recognition: its limit
+// starts after the download. A shared deadline would end one processing
+// timeout after the start, however long the download took.
+func TestRecognitionLimitStartsAfterTheDownload(t *testing.T) {
+	const processing, slow = time.Minute, 100 * time.Millisecond
+
+	b, _ := newRequestImageBot(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(slow)
+		serveTestImage(w, r)
+	})
+	describer := &deadlineDescriber{}
+	describer.recognition = vision.Recognition{Text: "a chart"}
+	b.vision = describer
+	msg := imageMessage("request")
+
+	started := time.Now()
+	hydrateWithin(t, b, &msg, processing)
+
+	if msg.Image != "a chart" || len(describer.deadlines) != 1 {
+		t.Fatalf("image = %q after %d recognitions, want one description", msg.Image, len(describer.deadlines))
+	}
+	if got := describer.deadlines[0].Sub(started); got < processing+slow {
+		t.Fatalf("recognition deadline is %v after the start, want at least %v: its own limit", got, processing+slow)
+	}
+}
+
+// The replied-to image gets its own limits after a slow first image.
+func TestRepliedImageHasItsOwnLimits(t *testing.T) {
+	const processing, slow = time.Minute, 100 * time.Millisecond
+
+	b, _ := newRequestImageBot(t, nil)
+	describer := &deadlineDescriber{delay: slow}
+	describer.recognition = vision.Recognition{Text: "a chart"}
+	b.vision = describer
+	msg := replyWithImages()
+
+	started := time.Now()
+	hydrateWithin(t, b, msg, processing)
+
+	if msg.Image != "a chart" || msg.ReplyTo.Image != "a chart" || len(describer.deadlines) != 2 {
+		t.Fatalf("images = %q, %q after %d recognitions, want both described", msg.Image, msg.ReplyTo.Image, len(describer.deadlines))
+	}
+	if got := describer.deadlines[1].Sub(started); got < processing+slow {
+		t.Fatalf("second recognition deadline is %v after the start, want at least %v: its own limit", got, processing+slow)
+	}
+}
+
+// A download on a dead connection ends at its limit without a recognition
+// (#209), and the replied-to image is still described.
+func TestDeadImageDownloadIsBounded(t *testing.T) {
+	b, describer := newRequestImageBot(t, deadDownload(t, 1))
+	msg := replyWithImages()
+
+	hydrateWithin(t, b, msg, time.Second)
+
+	if msg.Image != "" {
+		t.Fatalf("image = %q, want none: its download never answered", msg.Image)
+	}
+	if msg.ReplyTo.Image != "a chart" || describer.calls != 1 {
+		t.Fatalf("replied image = %q after %d recognitions, want it alone recognized", msg.ReplyTo.Image, describer.calls)
+	}
+}
+
+// A recognition that never answers ends at its limit, for each image.
+func TestUnansweredRecognitionIsBounded(t *testing.T) {
+	b, _ := newRequestImageBot(t, nil)
+	blocked := &blockingDescriber{}
+	b.vision = blocked
+	msg := replyWithImages()
+
+	hydrateWithin(t, b, msg, time.Second)
+
+	if msg.Image != "" || msg.ReplyTo.Image != "" {
+		t.Fatalf("images = %q, %q, want none", msg.Image, msg.ReplyTo.Image)
+	}
+	if got := blocked.calls.Load(); got != 2 {
+		t.Fatalf("recognizer calls = %d, want 2: each image waits its own limit", got)
+	}
+}
+
+// signalDescriber blocks like blockingDescriber and reports that it started.
+type signalDescriber struct {
+	blockingDescriber
+
+	started chan struct{}
+}
+
+func (d *signalDescriber) Describe(ctx context.Context, recognizer string, imageData []byte) (vision.Recognition, error) {
+	close(d.started)
+
+	return d.blockingDescriber.Describe(ctx, recognizer, imageData)
+}
+
+// Shutdown cancels the work long before the step limits expire.
+func TestShutdownCancelsRequestImageHydration(t *testing.T) {
+	b, _ := newRequestImageBot(t, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b.ctx = ctx
+	describer := &signalDescriber{started: make(chan struct{})}
+	b.vision = describer
+	msg := imageMessage("request")
+	go func() {
+		<-describer.started
+		cancel()
+	}()
+
+	hydrateWithin(t, b, &msg, time.Hour)
+
+	if msg.Image != "" {
+		t.Fatalf("image = %q, want none", msg.Image)
 	}
 }

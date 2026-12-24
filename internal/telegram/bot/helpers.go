@@ -310,7 +310,7 @@ func (b *Bot) describePendingImages(ctx context.Context, pending []*state.Messag
 			return
 		}
 
-		description, ok := b.describeAndCacheImage(ctx, group[0].ImageMeta, images.Recognizer)
+		description, ok := b.describeAndCacheImage(ctx, group[0].ImageMeta, images)
 		if !ok {
 			continue
 		}
@@ -375,16 +375,16 @@ func (b *Bot) describeSingleImage(ctx context.Context, msg *state.Message, image
 		return
 	}
 
-	if description, ok := b.describeAndCacheImage(ctx, msg.ImageMeta, images.Recognizer); ok {
+	if description, ok := b.describeAndCacheImage(ctx, msg.ImageMeta, images); ok {
 		msg.Image = description
 	}
 }
 
 // describeAndCacheImage describes an image the cache did not hold with the
-// operation's recognizer and stores the description. It reports false when the
+// operation's image setting and stores the description. It reports false when the
 // image could not be described; a failed cache write is only logged.
-func (b *Bot) describeAndCacheImage(ctx context.Context, meta *state.ImageMeta, recognizer string) (string, bool) {
-	description, err := b.describeImage(ctx, meta, recognizer)
+func (b *Bot) describeAndCacheImage(ctx context.Context, meta *state.ImageMeta, images llmcontext.ImageRecognition) (string, bool) {
+	description, err := b.describeImage(ctx, meta, images)
 	switch {
 	case errors.Is(err, llm.ErrModelNotConfigured):
 		// No model selected: an operator state, not a defect.
@@ -575,9 +575,10 @@ func (b *Bot) accountRecognitionUsage(recognition vision.Recognition) {
 }
 
 // describeImage downloads a Telegram image and returns its description from
-// the named recognizer, using the shared bounded and sanitized fetch
-// pipeline.
-func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta, recognizer string) (string, error) {
+// the setting's recognizer, using the shared bounded and sanitized fetch
+// pipeline. The setting's StepTimeout limits the download and the recognition
+// separately.
+func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta, images llmcontext.ImageRecognition) (string, error) {
 	if imageMeta == nil {
 		return "", ErrImageRecognition
 	}
@@ -586,12 +587,17 @@ func (b *Bot) describeImage(ctx context.Context, imageMeta *state.ImageMeta, rec
 		ctx = b.ctx
 	}
 
-	fileBytes, err := b.fetchImageFile(ctx, imageMeta)
+	downloadCtx, cancelDownload := b.withProcessingDeadline(ctx, images.StepTimeout)
+	fileBytes, err := b.fetchImageFile(downloadCtx, imageMeta)
+	cancelDownload()
 	if err != nil {
 		return "", err
 	}
 
-	recognition, err := b.vision.Describe(ctx, recognizer, fileBytes)
+	recognitionCtx, cancelRecognition := b.withProcessingDeadline(ctx, images.StepTimeout)
+	defer cancelRecognition()
+
+	recognition, err := b.vision.Describe(recognitionCtx, images.Recognizer, fileBytes)
 	if err != nil {
 		return "", errors.Join(ErrImageRecognition, err)
 	}
@@ -738,11 +744,12 @@ func (b *Bot) getMessageDataFromRequestContextOrCreate(ctx *th.Context, message 
 	return msgData
 }
 
-// hydrateRequestImages describes the images of a triggering message under a
-// processing deadline of its own: it runs before the turn starts, and the
-// handler context has none.
+// hydrateRequestImages describes the images of a triggering message. It runs
+// before the turn starts, on the handler context, which has no deadline: each
+// download and each recognition of each image gets one processing timeout of
+// its own, so a slow step leaves the later ones their full time.
 func (b *Bot) hydrateRequestImages(ctx *th.Context, msg *state.Message, resolved adminconfig.ResolvedChatConfig) {
-	hydrationCtx, cancel := b.withProcessingDeadline(b.handlerContext(ctx), resolved.Runtime.ProcessingTimeout)
-	defer cancel()
-	b.ensureMessageImageDescription(hydrationCtx, msg, imageRecognitionOf(resolved))
+	images := imageRecognitionOf(resolved)
+	images.StepTimeout = resolved.Runtime.ProcessingTimeout
+	b.ensureMessageImageDescription(b.handlerContext(ctx), msg, images)
 }

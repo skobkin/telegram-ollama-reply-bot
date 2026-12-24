@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
@@ -35,6 +36,9 @@ type ImageRecognition struct {
 	// description is left as it is (an empty Image), so a later turn still
 	// describes it. It has no effect while Enabled is false.
 	CachedOnly bool
+	// StepTimeout, when positive, limits each download and each recognition
+	// of each image on its own. 0: only the context's deadline applies.
+	StepTimeout time.Duration
 }
 
 type ReplyInput struct {
