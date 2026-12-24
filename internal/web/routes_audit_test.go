@@ -260,6 +260,16 @@ func TestAuditChatFilterOffersGroupsByName(t *testing.T) {
 	mustContain(t, selected, fmt.Sprintf(`<option value="%d" selected>Gophers Club</option>`, groupChatID))
 }
 
+func TestAuditFilterBarHasAnApplyButtonAndNoAutoSubmit(t *testing.T) {
+	t.Parallel()
+
+	env := newAuditEnv(t)
+	body := env.page("/audit")
+
+	mustContain(t, body, `<button type="submit" class="button-primary">Apply</button>`)
+	mustNotContain(t, body, "data-autosubmit")
+}
+
 func TestAuditChatColumn(t *testing.T) {
 	t.Parallel()
 

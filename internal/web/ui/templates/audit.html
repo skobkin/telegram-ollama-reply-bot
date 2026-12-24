@@ -3,7 +3,7 @@
 {{with .Data}}
 <h1>Audit log</h1>
 <p class="muted">Who changed what, and when. Settings, prompts, access rules, interaction profiles, backups, statistics resets, schedule actions and sticker catalog edits made in the web UI or the Telegram menu. Prompt texts are never stored: only a fingerprint with the size. Times are UTC.</p>
-<form class="filter-bar" method="get" action="/audit" data-autosubmit>
+<form class="filter-bar" method="get" action="/audit">
   <div class="filter-bar-row">
     <label>Administrator <select name="admin">{{range .Admins}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <label>Chat <select name="chat">{{range .Chats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
@@ -11,7 +11,7 @@
       <option value="">All actions</option>
       {{range .Actions}}<optgroup label="{{.Label}}">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
     </select></label>
-    <button type="submit" class="button-primary" data-nojs-only>Apply</button>
+    <button type="submit" class="button-primary">Apply</button>
     {{if .Filtered}}<a href="/audit">Clear</a>{{end}}
   </div>
 </form>

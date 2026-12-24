@@ -143,14 +143,18 @@ func TestLLMViewFilterBarHasKindAndOriginNotChat(t *testing.T) {
 	form := body[start : start+strings.Index(body[start:], "</form>")]
 
 	for _, want := range []string{
-		`action="/statistics/llm"`, ` data-autosubmit>`, `<select name="kind">`, `<select name="origin">`,
+		`action="/statistics/llm"`, `<select name="kind">`, `<select name="origin">`,
 		`<option value="chat" selected>Chat</option>`, `<option value="proactive" selected>Proactive</option>`,
 		`<option value="">All kinds</option>`, `<option value="tool_turn">Tool turn</option>`, `<option value="none">None</option>`,
-		`data-nojs-only>Apply</button>`, `Clear selection`, `Showing: kind Chat, origin Proactive`,
+		`<button type="submit" class="button-primary">Apply</button>`, `Clear selection`, `Showing: kind Chat, origin Proactive`,
 	} {
 		if !strings.Contains(form, want) {
 			t.Errorf("the filter bar lacks %q:\n%s", want, form)
 		}
+	}
+
+	if strings.Contains(form, "data-autosubmit") {
+		t.Errorf("the filter bar submits on change:\n%s", form)
 	}
 
 	for _, banned := range []string{`name="chat"`, `name="profile"`, `name="model"`} {

@@ -720,9 +720,9 @@ a.tile--link:hover { border-color: var(--accent); background: var(--hover-bg); }
 .stats-tabs + h1 { margin: var(--sp-3) 0 var(--sp-1); }
 h1 + .subtext { margin: 0 0 var(--sp-3); }
 
-/* Markup contract: <form class="filter-bar" data-autosubmit> holding
+/* Markup contract: <form class="filter-bar"> holding
    .filter-bar-row (labels above small, each wrapping a select, then the
-   Apply button marked data-nojs-only and an optional link) and a .subtext
+   Apply button and an optional link) and a .subtext
    line under it. Controls keep their --ctl-h; the row aligns them at the
    bottom, so the button's height matches the selects'. No card. */
 .filter-bar { margin: 0 0 var(--sp-3); }

@@ -3,12 +3,12 @@
 {{with .Data}}
 <h1>Schedule</h1>
 <p class="muted">Scheduled reminders and tasks of every chat the bot serves. Items of private chats show no text or title here; open one to see it.</p>
-<form class="filter-bar" method="get" action="/schedule" data-autosubmit>
+<form class="filter-bar" method="get" action="/schedule">
   <div class="filter-bar-row">
     <label>Chat <select name="chat">{{range .Chats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <label>Kind <select name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <label>Status <select name="status">{{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-    <button type="submit" class="button-primary" data-nojs-only>Apply</button>
+    <button type="submit" class="button-primary">Apply</button>
     {{if .Filtered}}<a href="/schedule">Clear</a>{{end}}
   </div>
 </form>

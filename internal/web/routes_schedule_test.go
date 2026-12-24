@@ -225,10 +225,10 @@ func TestScheduleChatFilterOffersGroupsWithItemsOnly(t *testing.T) {
 	mustContain(t, body,
 		`<option value="">All chats</option>`,
 		`<option value="-1001000000001" selected>Gophers Club</option>`,
-		`data-autosubmit`, `data-nojs-only`,
+		`<button type="submit" class="button-primary">Apply</button>`,
 	)
 	// Rustaceans has no item and the private chat is never offered.
-	mustNotContain(t, body, "Rustaceans", `value="7300456"`, "Alice Smith", "Bob Builder")
+	mustNotContain(t, body, "Rustaceans", `value="7300456"`, "Alice Smith", "Bob Builder", "data-autosubmit")
 }
 
 func TestScheduleListPaging(t *testing.T) {

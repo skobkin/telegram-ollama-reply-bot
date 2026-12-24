@@ -689,7 +689,7 @@ func TestStatsTablesAreStickyFirstBaseTables(t *testing.T) {
 	}
 }
 
-func TestStatsFilterBarIsSlimAndSubmitsItself(t *testing.T) {
+func TestStatsFilterBarIsSlimWithAnApplyButton(t *testing.T) {
 	h, _ := newStatsHarness(t, nil, seedStats)
 	session := h.signIn()
 
@@ -703,14 +703,18 @@ func TestStatsFilterBarIsSlimAndSubmitsItself(t *testing.T) {
 	form := body[start : start+strings.Index(body[start:], "</form>")]
 
 	for _, want := range []string{
-		`method="get"`, ` data-autosubmit>`,
+		`method="get"`,
 		`<select name="chat">`, `<select name="profile">`, `<select name="model">`,
-		`<button type="submit" class="button-primary" data-nojs-only>Apply</button>`,
+		`<button type="submit" class="button-primary">Apply</button>`,
 		`Clear selection`, `<p class="subtext">Showing: `, `Observation period since`,
 	} {
 		if !strings.Contains(form, want) {
 			t.Errorf("the filter bar lacks %q:\n%s", want, form)
 		}
+	}
+
+	if strings.Contains(form, "data-autosubmit") {
+		t.Errorf("the filter bar submits on change:\n%s", form)
 	}
 
 	// The bar is not a card, and its note sits under the controls.

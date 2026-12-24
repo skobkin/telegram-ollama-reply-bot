@@ -91,7 +91,7 @@
 {{define "stats_subtabs"}}<nav class="stats-tabs stats-subtabs" aria-label="Variants of this view"><ul>{{range .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul></nav>{{end}}
 
 {{define "stats_scope"}}
-<form class="filter-bar" method="get" action="{{.Action}}" data-autosubmit>
+<form class="filter-bar" method="get" action="{{.Action}}">
 {{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">
 {{end}}<div class="filter-bar-row">
 {{if .Chats}}<label>Chat <select name="chat">{{range .Chats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
@@ -99,7 +99,7 @@
 {{end}}{{if .Origins}}<label>Origin <select name="origin">{{range .Origins}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 {{end}}{{if .Profiles}}<label>Profile <select name="profile">{{range .Profiles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 {{end}}{{if .Models}}<label>Decision model <select name="model">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-{{end}}<button type="submit" class="button-primary" data-nojs-only>Apply</button>{{if .Narrowed}}<a href="{{.ClearHref}}">Clear selection</a>{{end}}
+{{end}}<button type="submit" class="button-primary">Apply</button>{{if .Narrowed}}<a href="{{.ClearHref}}">Clear selection</a>{{end}}
 </div>
 <p class="subtext">Showing: {{.Label}}. Observation period since {{.PeriodStart}}; resets so far: {{.Resets}}.</p>
 </form>

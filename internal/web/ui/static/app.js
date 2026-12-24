@@ -1,16 +1,7 @@
 // Progressive enhancement only: every page works without this script.
-// The "js" class lets CSS hide [data-nojs-only] elements (a submit button
-// that the script makes redundant) once the script runs.
+// The "js" class lets CSS hide [data-nojs-only] elements (the plain fallback
+// of a scripted control) once the script runs.
 document.documentElement.classList.add("js");
-
-// --- Auto-submit: a form[data-autosubmit] is submitted when one of its
-// selects changes. Keep a submit button in the markup, marked data-nojs-only.
-document.querySelectorAll("form[data-autosubmit]").forEach(function (form) {
-  form.addEventListener("change", function (event) {
-    if (!event.target.matches("select")) { return; }
-    if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
-  });
-});
 
 // --- Preset chips: a [data-preset] button under a number, duration or size
 // input copies its value into the input and fires an input event (so the

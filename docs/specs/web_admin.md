@@ -392,9 +392,7 @@ paused.
 - The script is an enhancement only, and every part of it is optional: the unsaved-changes bar with its count,
   highlight of changed fields, a warning before leaving with unsaved changes, move buttons for checklist rows (they
   replace the position selects, and the rows keep the page order the server reads), preset chips, showing the "Other
-  model name" input only for `Other…`, the table-of-contents highlight, and auto-submit of a filter form when one of its
-  selects changes (the form's Apply button, marked for no-script use, is hidden then). Without it the forms work as they
-  are.
+  model name" input only for `Other…`, and the table-of-contents highlight. Without it the forms work as they are.
 
 ### Prompts
 
@@ -539,7 +537,7 @@ Creating and editing items stays with the model; the pages remove, pause, resume
   of a task is never in the list. Removed and completed items are not listed. The chat filter offers only group chats
   that have items, named from the catalog; private chats are never a filter choice and a `chat` value that is not an
   offered group is ignored. The kind filter is all kinds, reminders or tasks; the status filter is all, active, paused or
-  failed. The filter bar submits on change with the script and has an Apply button without it. 25 items per page with the
+  failed. The filter bar has an Apply button. 25 items per page with the
   usual pager; an empty list is an empty state, and a filter without matches says so. Each Details link has an
   `aria-label` that names the kind, chat, schedule and due time, because the link texts of all rows are alike.
 - **Private chats.** Their items show "Private chat" instead of the chat and no text or title; only the detail link tells
@@ -599,7 +597,7 @@ navigation entry, without it. Recording is separate: the web layer hands `Deps.A
   the catalog does not know it, as on the Chats pages). A private chat (positive ID) is "Private chat", never named,
   numbered or linked. The chat filter offers "all", "Global" and the catalog's group chats; its value is the group chat
   ID, as in the Chats pages' URLs, and a private chat's ID is ignored.
-- **Filters and paging.** The filter bar submits on change with the script and has an Apply button without it. A filter
+- **Filters and paging.** The filter bar has an Apply button. A filter
   value that is malformed or not one of the offered options is ignored. Paging is keyset: the "Older" link carries
   `before=<id of the last record shown>` and the filters, so records added meanwhile do not shift a page; "Newest"
   leads back. An empty log, a filter without matches and the end of the log are each an empty state.
@@ -639,8 +637,7 @@ Rules for every view:
   lines.
 - A slim filter bar on top of the interaction views (not a card): all chats or one group, profile, decision model, each
   select with its label above it and "Clear selection" when a selection is narrowed; the observation period start (UTC)
-  and the number of resets are muted text under it. With JavaScript a change of a select applies the selection;
-  without it, the Apply button does.
+  and the number of resets are muted text under it. The Apply button applies the selection.
 - A reset applies to one dataset (general, interaction, tools, llm) and is global within it, whatever the page's selection
   is, exactly as in the Telegram menu. The reset page says so, and reports whether the reset was saved durably.
 - A selection is taken as one snapshot, so a page and its numbers are one consistent copy. Unknown or malformed query
