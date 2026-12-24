@@ -450,9 +450,10 @@ pages link to `https://t.me/addstickers/<set>` instead.
 - The list shows the catalog totals and, per set, its title and name, whether it is enabled, and the numbers of active,
   incomplete, disabled, no longer in Telegram and all stickers. With no set it says how to add one.
 - A set page lists its stickers in stored order, 50 per page: number, emoji, semantic ID, description, tags, state and
-  Edit (View for a sticker no longer in Telegram). The state filter has an Apply button. Each sticker has one state: not in Telegram, incomplete, disabled, "set
-  disabled" (ready, in a disabled set; shown only under "All") or active. A disabled set says that its stickers are not
-  offered to the model. Bad `state` and `page` values fall back to the default; a page past the end shows the last one.
+  Edit (View for a sticker no longer in Telegram). The state filter has an Apply button. Each sticker has one state:
+  not in Telegram, incomplete, disabled, "set disabled" (ready, in a disabled set; shown only under "All") or active. A
+  disabled set says that its stickers are not offered to the model. Bad `state` and `page` values fall back to the
+  default; a page past the end shows the last one.
 - The editor has the semantic ID, description, tags (one input, comma separated) and the enabled checkbox, each with
   its rule. Tags whose input is left untouched are kept as stored, so a tag holding a comma (possible through YAML) is
   split only when the tags are edited. Save and Cancel lead back to the list position the editor was opened from.
