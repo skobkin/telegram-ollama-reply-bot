@@ -44,7 +44,9 @@ const (
 type Store interface {
 	// LoadCatalog returns the complete persisted catalog.
 	LoadCatalog(ctx context.Context) (State, error)
-	// ReplaceSet commits one validated import plan in a single transaction.
+	// ReplaceSet commits one validated plan in a single transaction: it writes
+	// the set row, deletes the Forgotten entries and upserts those listed in
+	// SetEntries, leaving the others.
 	ReplaceSet(ctx context.Context, plan *ImportPlan) error
 	SetEnabled(ctx context.Context, name string, enabled bool, expectedRevision int64, at time.Time) error
 	DeleteSet(ctx context.Context, name string, expectedRevision int64) error

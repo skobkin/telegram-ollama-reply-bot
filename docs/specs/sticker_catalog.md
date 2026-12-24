@@ -161,7 +161,7 @@ Out of scope in PR5: generic non-text history, history daemon, vision tagging, s
 
 - Dashboard → Stickers lists the cataloged sets with counts; a set card offers re-export, import, enable/disable and (confirmed) removal (see section 10 for the ZIP export added later); "Export YAML…" (formerly "Export set…") asks for a set name or link and replies with the template as a document; "Import YAML" asks for the edited file as a correlated reply. The admin document download is bounded by the largest per-kind limit and each kind enforces its own limit on the bytes actually read; a document declared over the bound is refused without being fetched. Everything the admin sees is plain text.
 - Operations are serialized (a second concurrent import or change gets a "busy" answer), Telegram fetches time out after 15 seconds and concurrent exports are bounded to two.
-- Catalog changes are recorded in the administrative audit log (`docs/specs/admin_audit_log.md`): import, enable/disable and removal with the administrator, the set name and counts, an edit of one sticker (section 11) with its old and new annotations. A change that leaves the catalog as it was is not recorded.
+- Catalog changes are recorded in the administrative audit log (`docs/specs/admin_audit_log.md`): import, enable/disable and removal with the administrator, the set name and counts, an edit of one sticker (section 11) with the old and new values of the annotations it changed. A change that leaves the catalog as it was is not recorded.
 
 
 ## 10. ZIP export (extension of the admin workflow)

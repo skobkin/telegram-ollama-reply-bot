@@ -262,6 +262,10 @@ func TestStickerFailedReassignmentRollsBackEverything(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected the colliding reassignment to fail")
 	}
+	// The web layer logs the cause, which must not identify the sticker's file.
+	if strings.Contains(err.Error(), "alpha/a") {
+		t.Errorf("the error carries file_unique_id: %v", err)
+	}
 
 	after, afterEntries, err := store.LoadStickerCatalog(ctx)
 	if err != nil {

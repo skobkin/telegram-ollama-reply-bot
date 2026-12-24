@@ -39,8 +39,10 @@ type ImportPlan struct {
 	// ExpectedRevision is the stored revision the write is guarded by; 0
 	// means the set does not exist yet.
 	ExpectedRevision int64
-	// SetEntries are all final entries of the set: Telegram stickers in
-	// Telegram order, then retained unavailable ones.
+	// SetEntries are the entries the store upserts; it leaves the other stored
+	// entries of the set as they are. An import lists all final entries of the
+	// set (Telegram stickers in Telegram order, then retained unavailable
+	// ones), an edit of one sticker only that one.
 	SetEntries []Entry
 	// Forgotten are file_unique_ids to delete.
 	Forgotten []string

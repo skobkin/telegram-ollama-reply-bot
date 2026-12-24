@@ -173,7 +173,8 @@ type stickerRow struct {
 	ID, Description      string
 	Tags                 []string
 	State, StateClass    string
-	Href, EditAccessible string
+	Href                 string
+	Link, LinkAccessible string
 }
 
 func telegramSetURL(set string) string { return "https://t.me/addstickers/" + url.PathEscape(set) }
@@ -223,10 +224,15 @@ func (s *Server) stickerSet(w http.ResponseWriter, r *http.Request) {
 	start := (pos.page - 1) * stickersPerPage
 	for _, e := range matching[start:min(start+stickersPerPage, len(matching))] {
 		_, label, class := stickerStateOf(e, view.Summary.Enabled)
+		// A sticker no longer in Telegram opens read-only.
+		action := "Edit"
+		if !e.Available {
+			action = "View"
+		}
 		data.Rows = append(data.Rows, stickerRow{
 			Number: e.Position, Emoji: e.Emoji, ID: e.SemanticID, Description: e.Description, Tags: e.Tags,
 			State: label, StateClass: class, Href: stickerHref(name, e.FileUniqueID) + pos.query(),
-			EditAccessible: "Edit sticker " + strconv.Itoa(e.Position),
+			Link: action, LinkAccessible: action + " sticker " + strconv.Itoa(e.Position),
 		})
 	}
 
@@ -326,8 +332,8 @@ func (s *Server) stickerEdit(w http.ResponseWriter, r *http.Request) {
 	s.page(w, r, "sticker_edit", stickerEditView(target, pos, stickerFormOf(target.entry), target.entry.Version()))
 }
 
-// stickerSave saves the editor form. Nothing is logged but the set name and
-// the outcome.
+// stickerSave saves the editor form. Nothing is logged but the set name, the
+// outcome and, for a failure, its cause, which holds no annotation or file ID.
 func (s *Server) stickerSave(w http.ResponseWriter, r *http.Request) {
 	if s.stickersOff(w, r) {
 		return
@@ -360,7 +366,12 @@ func (s *Server) stickerSave(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, stickerSetHref(set)+pos.query(), http.StatusSeeOther)
 	case errors.As(err, &invalid):
 		data := stickerEditView(target, pos, form, version)
+		// The service words a malformed ID as its regular expression.
+		idErr := stickers.ValidateSemanticID(strings.TrimSpace(form.SemanticID))
 		for _, issue := range invalid.Issues {
+			if idErr != nil && issue == idErr.Error() {
+				issue = semanticIDIssue
+			}
 			data.Errors = append(data.Errors, sentence(issue))
 		}
 		s.stickerRefused(w, r, set, "invalid", http.StatusUnprocessableEntity, data)
@@ -369,6 +380,7 @@ func (s *Server) stickerSave(w http.ResponseWriter, r *http.Request) {
 		data.Notice = "The sticker was not saved: another sticker catalog operation is running. Try again in a moment."
 		s.stickerRefused(w, r, set, "busy", http.StatusConflict, data)
 	case errors.Is(err, stickers.ErrConflict), errors.Is(err, stickers.ErrStickerUnavailable):
+		outcome := "conflict"
 		current, ok := s.resolveSticker(w, r)
 		if !ok {
 			return
@@ -376,13 +388,14 @@ func (s *Server) stickerSave(w http.ResponseWriter, r *http.Request) {
 		data := stickerEditView(current, pos, stickerFormOf(current.entry), current.entry.Version())
 		data.Notice = "This sticker was changed after you opened it, so your edits were not saved. The form now shows the saved values; make your changes again."
 		if errors.Is(err, stickers.ErrStickerUnavailable) {
+			outcome = "unavailable"
 			data.Notice = "Your edits were not saved: this sticker is no longer in Telegram."
 		}
-		s.stickerRefused(w, r, set, "conflict", http.StatusConflict, data)
+		s.stickerRefused(w, r, set, outcome, http.StatusConflict, data)
 	case errors.Is(err, stickers.ErrUnknownSet), errors.Is(err, stickers.ErrUnknownSticker):
 		s.stickerNotFound(w, r)
 	default:
-		s.logger.Error("web sticker edit", "set", set, "outcome", "failed")
+		s.logger.Error("web sticker edit", "set", set, "outcome", "failed", "error", err)
 		s.errorPage(w, r, http.StatusInternalServerError, "Something went wrong", "The request failed. The bot's log has the details.")
 	}
 }
@@ -391,6 +404,8 @@ func (s *Server) stickerRefused(w http.ResponseWriter, r *http.Request, set, out
 	s.logger.Info("web sticker edit", "set", set, "outcome", outcome)
 	s.pageStatus(w, r, status, "sticker_edit", data)
 }
+
+const semanticIDIssue = "the semantic ID needs 3 to 48 characters: lowercase letters, digits and underscores, starting with a letter"
 
 // sentence words a validation issue for the page.
 func sentence(text string) string {

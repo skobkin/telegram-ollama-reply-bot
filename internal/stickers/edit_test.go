@@ -138,8 +138,8 @@ func TestUpdateEntryCommitsOneEntryPublishesAndAudits(t *testing.T) {
 
 	want := audit.Event{
 		ActorID: 42, Action: audit.ActionStickerEntryUpdate, Scope: audit.ScopeGlobal, Target: "Kitsu/fox_new",
-		OldValue: "id id_a; on; tags happy, rock, paper; Fox a",
-		NewValue: "id fox_new; on; tags wave, hi; Waving fox",
+		OldValue: "id id_a; description Fox a; tags happy, rock, paper",
+		NewValue: "id fox_new; description Waving fox; tags wave, hi",
 	}
 	if len(spy.events) != 1 || spy.events[0] != want || spy.sources[0] != audit.SourceWeb {
 		t.Fatalf("events = %+v", spy.events)
@@ -161,18 +161,51 @@ func TestUpdateEntryBlankFieldsClearAndTargetFallsBack(t *testing.T) {
 	if _, ok := svc.Snapshot().Resolve("id_a"); ok {
 		t.Fatalf("a cleared sticker is still indexed")
 	}
-	if e := spy.events[0]; e.Target != "Kitsu/id_a" || e.NewValue != "id none; off; tags none" {
+	if e := spy.events[0]; e.Target != "Kitsu/id_a" || e.OldValue != "id id_a; on; description Fox a; tags happy, rock, paper" ||
+		e.NewValue != "id none; off; description none; tags none" {
 		t.Errorf("event = %+v", e)
 	}
 
 	if _, err := svc.UpdateEntry(ctx, "Kitsu", "c", EntryEdit{Description: "Blank one", Enabled: true}, entry(t, svc, "c").Version(), 1); err != nil {
 		t.Fatalf("UpdateEntry: %v", err)
 	}
-	if e := spy.events[1]; e.Target != "Kitsu/#3" || e.OldValue != "id none; on; tags none" {
+	if e := spy.events[1]; e.Target != "Kitsu/#3" || e.OldValue != "description none" || e.NewValue != "description Blank one" {
 		t.Errorf("event = %+v", e)
 	}
 	if store.lastPlan.Release != nil {
 		t.Errorf("an entry without an id releases nothing: %v", store.lastPlan.Release)
+	}
+}
+
+func TestUpdateEntryAuditValuesListOnlyWhatChanged(t *testing.T) {
+	long := strings.Repeat("\u00e9", MaxDescriptionRunes)
+	for _, tt := range []struct {
+		name     string
+		edit     func(*EntryEdit)
+		old, new string
+	}{
+		{"description", func(e *EntryEdit) { e.Description = long }, "description Fox a", "description " + long},
+		{"id", func(e *EntryEdit) { e.SemanticID = "fox_new" }, "id id_a", "id fox_new"},
+		{"enabled", func(e *EntryEdit) { e.Enabled = false }, "on", "off"},
+		{"tags", func(e *EntryEdit) { e.Tags = []string{"sad"} }, "tags happy, rock, paper", "tags sad"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, spy := newEditService(t, &fakeStore{state: editCatalog(t)})
+			old := entry(t, svc, "a")
+			edit := editOf(old)
+			tt.edit(&edit)
+
+			if _, err := svc.UpdateEntry(context.Background(), "Kitsu", "a", edit, old.Version(), 1); err != nil {
+				t.Fatalf("UpdateEntry: %v", err)
+			}
+			e := spy.events[0]
+			if e.OldValue != tt.old || e.NewValue != tt.new {
+				t.Fatalf("values = %q, %q; want %q, %q", e.OldValue, e.NewValue, tt.old, tt.new)
+			}
+			if audit.Truncate(e.NewValue) != e.NewValue {
+				t.Errorf("the new value does not fit: %q", e.NewValue)
+			}
+		})
 	}
 }
 
@@ -256,6 +289,10 @@ func TestUpdateEntryNoOpWritesAndRecordsNothing(t *testing.T) {
 	}
 	if store.callCount() != 0 || len(spy.events) != 0 || svc.current().Sets[0].Revision != 1 {
 		t.Fatalf("a no-op must write nothing: %v %+v", store.calls, spy.events)
+	}
+	got.Tags[0] = "changed"
+	if tags := entry(t, svc, "a").Tags; tags[0] != "happy" {
+		t.Fatalf("a caller changed the published state: %q", tags)
 	}
 }
 

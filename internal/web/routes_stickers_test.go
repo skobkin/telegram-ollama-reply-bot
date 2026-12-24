@@ -216,7 +216,9 @@ func TestStickerSetPageShowsStickersAndStates(t *testing.T) {
 		`method="get" action="/global/stickers/Foxes"`, `<button type="submit" class="button-primary">Apply</button>`,
 		"fox_wave", "&lt;script&gt;alert(1)&lt;/script&gt;", "rock, paper", "🦊",
 		`>Active</span>`, `>Incomplete</span>`, `>Disabled</span>`, `>Not in Telegram</span>`,
-		`href="/global/stickers/Foxes/uq-wave"`)
+		`href="/global/stickers/Foxes/uq-wave"`,
+		`aria-label="Edit sticker 1">Edit</a>`, `aria-label="View sticker 4">View</a>`)
+	mustNotContain(t, body, `aria-label="Edit sticker 4"`)
 	mustNotContain(t, body, "<script>alert", "data-autosubmit", "data-nojs-only", "file_id", "This set is disabled")
 
 	owls := env.page("/global/stickers/Owls")
@@ -297,7 +299,10 @@ func TestStickerEditorShowsValuesRulesAndTheWayBack(t *testing.T) {
 		`name="tags" value="hello, rock, paper"`, `name="version" value="`+entry.Version()+`"`,
 		`name="state" value="active"`, `name="page" value="1"`, `name="enabled" value="1" checked`,
 		`<a href="/global/stickers/Foxes?state=active">Cancel</a>`,
-		"3 to 48", "240 characters", "16 tags", "32 characters", "&lt;script&gt;")
+		"3 to 48", "240 characters", "16 tags", "32 characters", "&lt;script&gt;", "Commas always separate tags")
+	for _, field := range []string{"sticker-id", "sticker-description", "sticker-tags", "sticker-enabled"} {
+		mustContain(t, body, `aria-describedby="`+field+`-help"`, `id="`+field+`-help"`)
+	}
 	mustNotContain(t, body, "file_id", "<script>alert")
 
 	bad := env.page(wavePath + "?state=bogus&page=x")
@@ -319,6 +324,8 @@ func TestStickerNoLongerInTelegramIsReadOnly(t *testing.T) {
 	if env.entry("uq-gone").Description != "A vanished fox" {
 		t.Errorf("an unavailable sticker was changed")
 	}
+	mustContain(t, env.logs.String(), "outcome=unavailable")
+	mustNotContain(t, env.logs.String(), "outcome=conflict")
 }
 
 func TestStickerSaveRedirectsBackToTheList(t *testing.T) {
@@ -371,7 +378,7 @@ func TestStickerSaveRefusedKeepsInput(t *testing.T) {
 	before := env.entry("uq-wave")
 
 	for _, tc := range []struct{ id, message string }{
-		{"Bad <ID>", "Semantic id must match"},
+		{"Bad <ID>", "The semantic ID needs 3 to 48 characters: lowercase letters, digits and underscores, starting with a letter."},
 		{"owl_nod", "already used by a sticker in set Owls"},
 	} {
 		rec := env.postForm(wavePath, env.form("uq-wave", func(f url.Values) {
@@ -385,7 +392,7 @@ func TestStickerSaveRefusedKeepsInput(t *testing.T) {
 		}
 		body := rec.Body.String()
 		mustContain(t, body, tc.message, "typed text", `value="one, two"`, `name="version" value="`+before.Version()+`"`)
-		mustNotContain(t, body, `value="1" checked`, "uq-owl", "<ID>")
+		mustNotContain(t, body, `value="1" checked`, "uq-owl", "<ID>", "[a-z]")
 		if env.entry("uq-wave").Version() != before.Version() {
 			t.Fatalf("a refused save changed the sticker")
 		}
@@ -444,7 +451,10 @@ func TestStickerSaveBusyAndGone(t *testing.T) {
 		if errors.Is(tc.err, stickers.ErrBusy) {
 			mustContain(t, rec.Body.String(), "typed text")
 		}
-		mustNotContain(t, env.logs.String(), "typed text", "uq-wave", "disk on fire")
+		mustNotContain(t, env.logs.String(), "typed text", "uq-wave")
+		if tc.status == http.StatusInternalServerError {
+			mustContain(t, env.logs.String(), "outcome=failed", `error="disk on fire"`)
+		}
 	}
 }
 

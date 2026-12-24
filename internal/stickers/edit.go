@@ -100,6 +100,8 @@ func (s *Service) UpdateEntry(ctx context.Context, set, fileUniqueID string, edi
 	updated.Enabled = edit.Enabled
 	if updated.SemanticID == old.SemanticID && updated.Description == old.Description &&
 		sameTags(updated.Tags, old.Tags) && updated.Enabled == old.Enabled {
+		old.Tags = slices.Clone(old.Tags)
+
 		return old, nil
 	}
 	if err := validateEdit(state, updated); err != nil {
@@ -125,9 +127,10 @@ func (s *Service) UpdateEntry(ctx context.Context, set, fileUniqueID string, edi
 	}
 	s.publish(next, idx)
 	s.logger.Info("sticker edited", "set", set, "active", idx.Len())
+	oldValue, newValue := changedValues(old, updated)
 	s.recordEvent(ctx, actorID, audit.Event{
 		Action: audit.ActionStickerEntryUpdate, Target: set + "/" + entryName(updated, old),
-		OldValue: entrySummary(old), NewValue: entrySummary(updated),
+		OldValue: oldValue, NewValue: newValue,
 	})
 
 	updated.Tags = slices.Clone(updated.Tags)
@@ -174,22 +177,34 @@ func entryName(updated, old Entry) string {
 	}
 }
 
-// entrySummary is the compact audit value of an entry's editable content.
-func entrySummary(e Entry) string {
-	id, enabled, tags := e.SemanticID, "off", strings.Join(e.Tags, ", ")
-	if id == "" {
-		id = "none"
+// changedValues are the old and new audit values of an edit. They list only
+// what changed, so that the log's length cut cannot hide a change behind fields
+// that stayed: a description changed alone always fits.
+func changedValues(old, updated Entry) (string, string) {
+	var before, after []string
+	add := func(changed bool, value func(Entry) string) {
+		if changed {
+			before, after = append(before, value(old)), append(after, value(updated))
+		}
 	}
-	if e.Enabled {
-		enabled = "on"
-	}
-	if tags == "" {
-		tags = "none"
-	}
-	out := fmt.Sprintf("id %s; %s; tags %s", id, enabled, tags)
-	if e.Description != "" {
-		out += "; " + e.Description
+	add(old.SemanticID != updated.SemanticID, func(e Entry) string { return "id " + orNone(e.SemanticID) })
+	add(old.Enabled != updated.Enabled, func(e Entry) string {
+		if e.Enabled {
+			return "on"
+		}
+
+		return "off"
+	})
+	add(old.Description != updated.Description, func(e Entry) string { return "description " + orNone(e.Description) })
+	add(!sameTags(old.Tags, updated.Tags), func(e Entry) string { return "tags " + orNone(strings.Join(e.Tags, ", ")) })
+
+	return strings.Join(before, "; "), strings.Join(after, "; ")
+}
+
+func orNone(value string) string {
+	if value == "" {
+		return "none"
 	}
 
-	return out
+	return value
 }

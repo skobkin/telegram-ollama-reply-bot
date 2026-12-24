@@ -450,7 +450,7 @@ pages link to `https://t.me/addstickers/<set>` instead.
 - The list shows the catalog totals and, per set, its title and name, whether it is enabled, and the numbers of active,
   incomplete, disabled, no longer in Telegram and all stickers. With no set it says how to add one.
 - A set page lists its stickers in stored order, 50 per page: number, emoji, semantic ID, description, tags, state and
-  Edit. The state filter has an Apply button. Each sticker has one state: not in Telegram, incomplete, disabled, "set
+  Edit (View for a sticker no longer in Telegram). The state filter has an Apply button. Each sticker has one state: not in Telegram, incomplete, disabled, "set
   disabled" (ready, in a disabled set; shown only under "All") or active. A disabled set says that its stickers are not
   offered to the model. Bad `state` and `page` values fall back to the default; a page past the end shows the last one.
 - The editor has the semantic ID, description, tags (one input, comma separated) and the enabled checkbox, each with
@@ -461,7 +461,7 @@ pages link to `https://t.me/addstickers/<set>` instead.
   with another operation gives 409 with the input kept. An unknown set or sticker is a 404 that does not echo the path.
 - A sticker no longer in Telegram is shown read-only.
 - Edits are audited (`sticker.entry.update`; `admin_audit_log.md`). The web log lines carry the set name and the
-  outcome only.
+  outcome, and a failed save also its cause, which holds no annotation or file ID.
 
 ### Backup
 

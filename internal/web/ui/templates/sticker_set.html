@@ -26,7 +26,7 @@
         <td class="sticker-description">{{.Description}}</td>
         <td>{{range .Tags}}<span class="tag">{{.}}</span> {{end}}</td>
         <td><span class="pill {{.StateClass}}">{{.State}}</span></td>
-        <td><a href="{{.Href}}" aria-label="{{.EditAccessible}}">Edit</a></td>
+        <td><a href="{{.Href}}" aria-label="{{.LinkAccessible}}">{{.Link}}</a></td>
       </tr>
       {{end}}
     </tbody>

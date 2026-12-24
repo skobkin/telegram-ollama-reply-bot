@@ -87,7 +87,7 @@ The database is migrated automatically (schema v22). No configuration change is 
   by their position in `BOT__ADMIN_IDS`, and never shows their IDs. There is no Telegram screen for it. A failed audit
   write is logged and never undoes the change. Sticker catalog edits are recorded too: template imports that change
   the catalog (with counts), enabling, disabling and removing a set (never descriptions or file IDs), and edits of one
-  sticker with its old and new annotations.
+  sticker with the old and new values of what changed.
 - **New setting**: `Audit log retention` (`⚙ System`, and the web global settings page), 180 days by default; `0` keeps
   records forever. Older records are deleted at start and once a day. The log starts empty.
 - **Behavior change**: a write that equals the stored value is now skipped entirely: no database write, no `updated_by`
@@ -138,6 +138,14 @@ No configuration change and no database migration are needed.
   shown at `Statistics ▸ LLM`, with a JSON download and a confirmed reset; the Telegram menu has no screen for it.
 - **Downgrade**: nothing to undo. An older version ignores the `llm_requests` row and leaves it in place; upgrading
   again picks it up.
+
+### Sticker pages in the web admin UI (#244)
+
+No configuration change and no database migration are needed. Only with `WEB__ENABLED=true`.
+
+- **New**: `Settings ▸ Stickers` lists the cataloged sticker sets and their stickers, and edits a sticker's semantic ID,
+  description, tags and enabled flag. The edits are recorded in the audit log. Adding, refreshing, exporting, importing,
+  enabling, disabling and removing sets stay in the Telegram menu.
 
 ## 0.35.0 — changes since 0.34.0
 
@@ -388,9 +396,7 @@ No database change is needed. Nothing changes until you set one of the new varia
 - **Web admin UI (new, off by default)**: the bot can serve a web admin UI next to the Telegram `/admin` menu, which is
   unchanged. It offers the settings of the menu on one page with a review step before saving, prompts with a diff,
   chats and an overrides overview, access, a status page and statistics views for the browser. Both UIs read the same
-  settings catalogue, so a setting changed in one shows in the other. Under `Settings ▸ Stickers` it browses the sticker
-  sets and edits a sticker's ID, description, tags and enabled flag; adding, importing, exporting, enabling and removing
-  sets stay in the Telegram menu. Administrators sign in with Telegram and are the
+  settings catalogue, so a setting changed in one shows in the other. Administrators sign in with Telegram and are the
   users in `BOT__ADMIN_IDS`; sessions are kept in memory and end when the bot restarts. There is no database change
   and no new stored data. See `docs/specs/web_admin.md`.
 - **Web admin UI variables**: `WEB__ENABLED` (default `false`), `WEB__PUBLIC_URL` (an `https://` origin without a

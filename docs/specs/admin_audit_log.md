@@ -79,7 +79,7 @@ stages add codes (scheduled-item runs).
 | `sticker.import` | global | set name | detail `added: N, updated: N, reset: N, forgotten: N, no longer in Telegram: N`; recorded only for a new set or when a sticker was added, forgotten, or changed in ID, description, tags, enabled or availability |
 | `sticker.set.enable`, `sticker.set.disable` | global | set name | — |
 | `sticker.set.remove` | global | set name | detail `stickers: N` |
-| `sticker.entry.update` | global | `<set>/<semantic ID>` (the new ID, else the old one, else `#<position>`) | old and new value as a compact summary `id <id or none>; on\|off; tags a, b; <description>`, shortened like any value; a save that changes nothing records nothing. No file ID or emoji is recorded for any sticker action |
+| `sticker.entry.update` | global | `<set>/<semantic ID>` (the new ID, else the old one, else `#<position>`) | old and new value list only the fields that changed, as `id <id or none>; on\|off; description <text or none>; tags <a, b or none>`, shortened like any value, so a description changed alone is kept whole; a save that changes nothing records nothing. No file ID or emoji is recorded for any sticker action |
 
 A settings save that changes several fields records one event per changed field. The secrets of the deployment (tokens,
 keys, endpoints) are not runtime settings and never pass through the log.

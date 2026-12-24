@@ -236,7 +236,8 @@ ON CONFLICT(set_name, file_unique_id) DO UPDATE SET
 		setName, e.FileUniqueID, e.FileID, semantic, e.Description, string(encodedTags), e.Emoji, e.Format, e.Position,
 		boolToSQLite(e.Available), boolToSQLite(e.Enabled), formatSQLiteTime(e.SyncedAt), formatSQLiteTime(e.UpdatedAt),
 	); err != nil {
-		return fmt.Errorf("upsert sticker %s/%s: %w", setName, e.FileUniqueID, err)
+		// The position, not file_unique_id: callers log this error.
+		return fmt.Errorf("upsert sticker %d of set %s: %w", e.Position, setName, err)
 	}
 
 	return nil

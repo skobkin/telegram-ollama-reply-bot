@@ -15,8 +15,8 @@ import (
 // follow commit order. Recording is best-effort: a failure is logged and never
 // undoes or fails the write. The interface comes from the context
 // (audit.WithSource). Events never carry file IDs or emoji. Those of a whole
-// set carry its name and counts; an edit of one sticker carries its old and new
-// annotations.
+// set carry its name and counts; an edit of one sticker carries the old and new
+// values of the annotations it changed.
 func (s *Service) SetAuditRecorder(recorder audit.Recorder) {
 	s.auditor = recorder
 }
