@@ -714,8 +714,12 @@ func (r *Runtime) executeToolCall(ctx context.Context, emitter runEmitter, run *
 	var retryable bool
 	if result.Error != nil {
 		errorCode, errorClass, retryable = result.Error.Code, result.Error.Class, result.Error.Retryable
-		logger.Warn("tool call failed", "tool_name", definition.Name, "tool_call_id", call.ID,
-			"error_code", errorCode, "error_class", errorClass, "retryable", retryable)
+		fields := []any{"tool_name", definition.Name, "tool_call_id", call.ID,
+			"error_code", errorCode, "error_class", errorClass, "retryable", retryable}
+		if errorClass == ErrorArguments {
+			fields = append(fields, argumentLogFields(definition.Parameters, call.Arguments)...)
+		}
+		logger.Warn("tool call failed", fields...)
 	}
 	sideEffectOutcome := "none"
 	if definition.SideEffecting {
