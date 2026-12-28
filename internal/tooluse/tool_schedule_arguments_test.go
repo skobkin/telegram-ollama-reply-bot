@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const unknownScheduleFieldPrefix = "Unknown field or wrong value type. Use only "
+const unknownScheduleFieldPrefix = "Bad JSON, unknown field or wrong type. Use only "
 
 type scheduleArgumentsCase struct {
 	tool    string
@@ -95,9 +95,15 @@ func assertRejectedArguments(t *testing.T, tc scheduleArgumentsCase, extra map[s
 		t.Fatal(err)
 	}
 
+	assertRefusedRawArguments(t, tc, raw)
+}
+
+func assertRefusedRawArguments(t *testing.T, tc scheduleArgumentsCase, raw json.RawMessage) {
+	t.Helper()
+
 	runtime, store := tc.runtime()
 	before := maps.Clone(store.items)
-	_, err = tc.handler(runtime)(context.Background(), taskCall(1, 5), raw)
+	_, err := tc.handler(runtime)(context.Background(), taskCall(1, 5), raw)
 
 	var toolErr *ToolError
 	if !errors.As(err, &toolErr) {
@@ -123,12 +129,12 @@ func assertRejectedArguments(t *testing.T, tc scheduleArgumentsCase, extra map[s
 	if _, shortened := normalizeResultReport(ErrorResult(toolErr)); shortened {
 		t.Fatalf("message (%d) or hint (%d) is shortened: %+v", len(toolErr.Message), len(toolErr.RecoveryHint), toolErr)
 	}
+	wantHint := "reminder_id is a string."
 	if _, ok := properties["schedule_type"]; ok {
-		for _, part := range []string{"interval_value and day_of_month are integers", "weekdays is an array", "strings"} {
-			if !strings.Contains(toolErr.RecoveryHint, part) {
-				t.Fatalf("hint = %q, want %q", toolErr.RecoveryHint, part)
-			}
-		}
+		wantHint = "interval_value and day_of_month are integers, weekdays is an array of strings, the rest are strings."
+	}
+	if toolErr.RecoveryHint != wantHint {
+		t.Fatalf("hint = %q, want %q", toolErr.RecoveryHint, wantHint)
 	}
 }
 
@@ -203,6 +209,62 @@ func TestScheduleToolsAcceptEveryDeclaredArgument(t *testing.T) {
 			if err != nil && strings.HasPrefix(err.Error(), unknownScheduleFieldPrefix) {
 				t.Fatalf("declared arguments %s rejected: %v", raw, err)
 			}
+		})
+	}
+}
+
+func TestScheduleToolsRejectMalformedArguments(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range scheduleArgumentsCases() {
+		t.Run(tc.tool, func(t *testing.T) {
+			t.Parallel()
+
+			valid, err := json.Marshal(tc.valid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRefusedRawArguments(t, tc, valid[:len(valid)-1])
+			assertRefusedRawArguments(t, tc, json.RawMessage(""))
+		})
+	}
+}
+
+func TestScheduleToolsCheckAccessBeforeDecoding(t *testing.T) {
+	t.Parallel()
+
+	proactive := taskCall(1, 5)
+	proactive.run.proactive = true
+	disabled := taskCall(1, 5)
+	disabled.run.scheduledTasksEnabled = false
+
+	for _, tc := range scheduleArgumentsCases() {
+		t.Run(tc.tool, func(t *testing.T) {
+			t.Parallel()
+
+			args := maps.Clone(tc.valid)
+			args["time"] = "18:00"
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(runtime *Runtime, call CallContext, want string) {
+				t.Helper()
+
+				_, err := tc.handler(runtime)(context.Background(), call, raw)
+				if got := toolErrorCode(t, err); got != want {
+					t.Fatalf("code = %q, want %q", got, want)
+				}
+			}
+
+			check(&Runtime{}, taskCall(1, 5), "tool_unavailable")
+			runtime, _ := tc.runtime()
+			if tc.tool == addScheduledTaskToolName {
+				check(runtime, disabled, "tool_unavailable")
+
+				return
+			}
+			check(runtime, proactive, "explicit_request_required")
 		})
 	}
 }

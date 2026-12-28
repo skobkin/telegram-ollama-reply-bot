@@ -9,17 +9,17 @@ import (
 	"telegram-ollama-reply-bot/internal/reminders"
 )
 
-// The schedule tools decode strictly: an ignored misnamed field would report
-// success while the old schedule stays. The field lists name what each schema
+// The tools that change the schedule decode strictly: an ignored misnamed field
+// would report success while the old schedule stays. The field lists name what each schema
 // declares (a test keeps them in step).
 const (
 	scheduleFieldNames = "schedule_type, run_at, timezone, interval_value, weekdays, day_of_month, time_of_day"
-	scheduleFieldTypes = "interval_value and day_of_month are integers, weekdays is an array, the rest are strings."
+	scheduleFieldTypes = "interval_value and day_of_month are integers, weekdays is an array of strings, the rest are strings."
 )
 
 // refusedScheduleArguments answers arguments the strict decoder refused.
 func refusedScheduleArguments(fields, hint string) error {
-	return NewToolError("invalid_arguments", ErrorArguments, "Unknown field or wrong value type. Use only "+fields+".", true, hint)
+	return NewToolError("invalid_arguments", ErrorArguments, "Bad JSON, unknown field or wrong type. Use only "+fields+".", true, hint)
 }
 
 func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ json.RawMessage) (toolResult, error) {
