@@ -71,7 +71,8 @@ tool is neither advertised nor dispatchable in a chat with tasks disabled or on 
 The schema sent to the model is an adjusted copy of the registered one
 (`internal/tooluse/model_schema.go`), for built-in and MCP tools alike. For a
 root object with non-empty `properties`, `additionalProperties` that is absent or
-`false` becomes `true` and root `anyOf`/`oneOf` are removed; a schema-valued
+`false` becomes `true` and root `anyOf`/`oneOf` are removed, after the fields that
+only their alternatives declare are added to `properties` as optional ones; a schema-valued
 `additionalProperties`, property order and tools without properties are left as
 they are. The registry definition is never changed.
 
@@ -92,8 +93,9 @@ Limits of the adjustment:
   `decision_assess` does for its `questions` items; MCP ones are sent as they are.
 - The open object helps ordering only in the Gemma 4 grammar. Other llama.cpp
   grammars keep declared names in order.
-- Removing a root `anyOf`/`oneOf` also removes any fields or requirements
-  declared only there, so for MCP tools the model no longer sees them.
+- Removing a root `anyOf`/`oneOf` also removes the requirements stated there, and
+  fields its alternatives declare through a `$ref` or a deeper `anyOf`/`oneOf`, so
+  for MCP tools the model no longer sees them.
 
 When a call fails with class `invalid_arguments`, the `tool call failed` warning
 also carries `argument_names` (sorted, only names declared in the root

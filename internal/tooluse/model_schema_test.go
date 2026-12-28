@@ -36,6 +36,11 @@ func TestModelToolSchema(t *testing.T) {
 			want: `{"additionalProperties":true,"properties":{"a":{"anyOf":[{"type":"string"},{"type":"null"}]}},"type":"object"}`,
 		},
 		{
+			name: "fields only the alternatives declare move to the root",
+			in:   `{"type":"object","properties":{"z":{"type":"string"},"action":{"type":"string"}},"required":["action"],"oneOf":[{"properties":{"action":{"const":"create"},"title":{"type":"string"},"ref":{"type":"string"}},"required":["title"]},{"properties":{"action":{"const":"close"},"id":{"type":"integer"},"ref":{"type":"integer"}},"required":["id"]},{"properties":{"action":{"const":"open"},"id":{"type":"integer"},"note":false}},{"$ref":"#/$defs/x"},true]}`,
+			want: `{"additionalProperties":true,"properties":{"z":{"type":"string"},"action":{"type":"string"},"id":{"type":"integer"},"ref":{"anyOf":[{"type":"string"},{"type":"integer"}]},"title":{"type":"string"}},"required":["action"],"type":"object"}`,
+		},
+		{
 			name: "property order is kept",
 			in:   `{"type":"object","properties":{"z":{"type":"string"},"a":{"type":"string","enum":["y","b"]}},"additionalProperties":true}`,
 			want: `{"additionalProperties":true,"properties":{"z":{"type":"string"},"a":{"type":"string","enum":["y","b"]}},"type":"object"}`,
