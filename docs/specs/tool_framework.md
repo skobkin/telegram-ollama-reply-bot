@@ -66,6 +66,30 @@ creator, and errors are silent (the scheduler reports a failed run). `add_schedu
 tool is neither advertised nor dispatchable in a chat with tasks disabled or on a proactive turn; the same hook keeps
 `add_schedule_item` and `update_schedule_item` off proactive turns.
 
+## Model-facing argument schema
+
+The schema sent to the model is an adjusted copy of the registered one
+(`internal/tooluse/model_schema.go`), for built-in and MCP tools alike. For a
+root object with non-empty `properties`, `additionalProperties` that is absent or
+`false` becomes `true` and root `anyOf`/`oneOf` are removed; a schema-valued
+`additionalProperties`, property order and tools without properties are left as
+they are. The registry definition is never changed.
+
+This works around llama.cpp: its Gemma 4 tool grammar accepts argument keys only
+in alphabetical order, so a model writing `operation` first could not add
+`hours` afterwards ([#35022](https://github.com/ggml-org/llama.cpp/issues/35022),
+fix pending in PR 35198), and builds before b13043 drop `properties` that sit
+beside a root `anyOf`/`oneOf`. The adjustment can be removed once fixed builds
+are the norm. Until then the grammar does not block invented argument names:
+handlers that decode strictly still reject them, the others ignore them, and MCP
+servers validate their own input. State conditional requirements in the tool
+description and in argument errors, not only in the schema.
+
+When a call fails with class `invalid_arguments`, the `tool call failed` warning
+also carries `argument_names` (sorted, only names declared in the root
+`properties` of the tool's schema) and `unknown_argument_count`. Argument values
+and undeclared names are model-written text and are never logged.
+
 ## Errors, results and authoritative execution
 
 Model-facing errors use `code`, `class`, `message`, `retryable`, optional
