@@ -16,7 +16,8 @@ type datetimeFormatInput struct {
 func datetimeFormatHandler(_ context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var input datetimeFormatInput
 	if !decodeToolJSON(args, &input) {
-		result := datetimeErrorResult("invalid_arguments", "Provide a JSON object matching the tool schema")
+		result := datetimeErrorResult("invalid_arguments",
+			"send an object with only timestamp, style, target_timezone, locale; all are strings")
 		logToolResult(callCtx, result)
 
 		return result, nil

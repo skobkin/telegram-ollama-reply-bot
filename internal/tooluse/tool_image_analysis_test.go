@@ -492,6 +492,21 @@ func TestAnalyzeImage_PromptValidation(t *testing.T) {
 	}
 }
 
+func TestAnalyzeImage_InventedFieldErrorNamesTheFields(t *testing.T) {
+	t.Parallel()
+
+	runtime, analyzer, _ := newImageToolsRuntime(t)
+	callCtx := imageCallContext(state.ConversationScope{ChatID: 7}, state.Message{ChatID: 7})
+
+	_, err := runtime.analyzeImage(context.Background(), callCtx, json.RawMessage(`{"message_id":1,"prompt":"p","question":"q"}`))
+	if err == nil || !strings.Contains(err.Error(), "message_id") || !strings.Contains(err.Error(), "prompt") {
+		t.Fatalf("expected an error naming the accepted fields, got %v", err)
+	}
+	if analyzer.calls != 0 {
+		t.Fatalf("a rejected call must not reach the analyzer, got %d calls", analyzer.calls)
+	}
+}
+
 func TestAnalyzeImage_ErrorCodeMapping(t *testing.T) {
 	t.Parallel()
 

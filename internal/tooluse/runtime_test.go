@@ -1701,6 +1701,13 @@ func TestDatetimeFormatHandler(t *testing.T) {
 			},
 		},
 		{
+			name:         "invented field",
+			args:         `{"timestamp":"2026-04-20T10:00:00+03:00","style":"short","timezone":"Europe/Moscow"}`,
+			wantStatus:   "error",
+			wantError:    "invalid_arguments",
+			wantErrorMsg: "send an object with only timestamp, style, target_timezone, locale; all are strings",
+		},
+		{
 			name:         "invalid style",
 			args:         `{"timestamp":"2026-04-20T10:00:00+03:00","style":"fancy"}`,
 			wantStatus:   "error",

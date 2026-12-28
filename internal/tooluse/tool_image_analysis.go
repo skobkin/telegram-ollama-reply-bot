@@ -223,7 +223,7 @@ func (r *Runtime) analyzeImage(ctx context.Context, callCtx CallContext, args js
 		Prompt    string `json:"prompt"`
 	}
 	if !decodeToolJSON(args, &payload) {
-		return toolResult{}, invalidArguments("invalid arguments")
+		return toolResult{}, invalidArguments("Provide an object with only message_id (a positive integer) and prompt (a string).")
 	}
 	if payload.MessageID < 1 {
 		return toolResult{}, invalidArguments("message_id must be a positive integer")
