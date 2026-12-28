@@ -101,10 +101,12 @@ func (r *Runtime) AttachDecisionTools(client decisionExecutor) {
 		Visibility:       VisibilityStandard,
 		Handler:          r.decisionChoose,
 	})
+	// The question items stay open so that "levels" can follow "type" on
+	// Gemma 4; modelToolSchema explains why and adjusts only the root.
 	r.registry.Register(Definition{
 		Name:             decisionAssessToolName,
 		Description:      "Delegate a small batch of semantic assessments to the decision model over the self-contained state you provide: noul yes/no probabilities or ordered score questions. Returns typed answers keyed by question id. The backend sees only the arguments you pass; question identifiers must match [A-Za-z0-9_-]{1,32}.",
-		Parameters:       json.RawMessage(`{"type":"object","properties":{"state":{"type":"string","minLength":1,"maxLength":8000,"description":"Self-contained state and context for the assessments."},"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$","description":"Question identifier, returned with the answer."},"type":{"type":"string","enum":["noul","score"]},"instructions":{"type":"string","minLength":1,"maxLength":1000,"description":"What this question asks."},"levels":{"type":"array","minItems":2,"maxItems":10,"items":{"type":"string","maxLength":200},"description":"Ordered level descriptions, lowest first; required for score questions."}},"required":["id","type","instructions"],"additionalProperties":false}}},"required":["state","questions"],"additionalProperties":false}`),
+		Parameters:       json.RawMessage(`{"type":"object","properties":{"state":{"type":"string","minLength":1,"maxLength":8000,"description":"Self-contained state and context for the assessments."},"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$","description":"Question identifier, returned with the answer."},"type":{"type":"string","enum":["noul","score"]},"instructions":{"type":"string","minLength":1,"maxLength":1000,"description":"What this question asks."},"levels":{"type":"array","minItems":2,"maxItems":10,"items":{"type":"string","maxLength":200},"description":"Ordered level descriptions, lowest first; required for score questions."}},"required":["id","type","instructions"],"additionalProperties":true}}},"required":["state","questions"],"additionalProperties":false}`),
 		InvocationPolicy: InvocationPolicyDiscretionary,
 		ResultCharBudget: decisionAssessResultCharBudget,
 		Visibility:       VisibilityStandard,

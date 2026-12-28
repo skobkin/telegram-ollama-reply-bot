@@ -760,3 +760,30 @@ func runeID(index int) string {
 
 	return string(alphabet[index%len(alphabet)])
 }
+
+// Gemma's grammar writes keys alphabetically, so the optional "levels" must be
+// able to follow the required "type": the nested item object has to stay open.
+func TestDecisionAssessQuestionSchemaStaysOpen(t *testing.T) {
+	runtime := newRegistryForTest(t)
+	runtime.AttachDecisionTools(&systemone.Client{})
+	definition, ok := runtime.registry.Lookup(decisionAssessToolName)
+	if !ok {
+		t.Fatal("decision_assess is not registered")
+	}
+
+	var schema struct {
+		Properties struct {
+			Questions struct {
+				Items struct {
+					AdditionalProperties bool `json:"additionalProperties"`
+				} `json:"items"`
+			} `json:"questions"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(modelToolSchema(definition.Parameters), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !schema.Properties.Questions.Items.AdditionalProperties {
+		t.Fatalf("question items are closed: %s", definition.Parameters)
+	}
+}
