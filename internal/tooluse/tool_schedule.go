@@ -9,6 +9,19 @@ import (
 	"telegram-ollama-reply-bot/internal/reminders"
 )
 
+// The schedule tools decode strictly: an ignored misnamed field would report
+// success while the old schedule stays. The field lists name what each schema
+// declares (a test keeps them in step).
+const (
+	scheduleFieldNames = "schedule_type, run_at, timezone, interval_value, weekdays, day_of_month, time_of_day"
+	scheduleFieldTypes = "interval_value and day_of_month are integers, weekdays is an array, the rest are strings."
+)
+
+// refusedScheduleArguments answers arguments the strict decoder refused.
+func refusedScheduleArguments(fields, hint string) error {
+	return NewToolError("invalid_arguments", ErrorArguments, "Unknown field or wrong value type. Use only "+fields+".", true, hint)
+}
+
 func (r *Runtime) listChatSchedule(ctx context.Context, callCtx CallContext, _ json.RawMessage) (toolResult, error) {
 	if r.reminders == nil {
 		return toolResult{}, NewToolError("tool_unavailable", ErrorUnavailable, "The reminder service is unavailable.", false, "")
@@ -53,8 +66,8 @@ func (r *Runtime) addScheduleItem(ctx context.Context, callCtx CallContext, args
 	}
 
 	var payload reminders.CreateRequest
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
+	if !decodeToolJSON(args, &payload) {
+		return toolResult{}, refusedScheduleArguments("text, "+scheduleFieldNames, scheduleFieldTypes)
 	}
 
 	reminder, err := r.reminders.AddReminder(ctx, callCtx.Scope, requesterUserID(callCtx), payload)
@@ -95,8 +108,8 @@ func (r *Runtime) removeScheduleItem(ctx context.Context, callCtx CallContext, a
 	var payload struct {
 		ReminderID string `json:"reminder_id"`
 	}
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
+	if !decodeToolJSON(args, &payload) {
+		return toolResult{}, refusedScheduleArguments("reminder_id", "reminder_id is a string.")
 	}
 	if payload.ReminderID == "" {
 		return toolResult{}, invalidArguments("reminder_id is required")
@@ -141,8 +154,8 @@ func (r *Runtime) updateScheduleItem(ctx context.Context, callCtx CallContext, a
 		ReminderID string `json:"reminder_id"`
 		reminders.UpdateRequest
 	}
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
+	if !decodeToolJSON(args, &payload) {
+		return toolResult{}, refusedScheduleArguments("reminder_id, text, "+scheduleFieldNames, scheduleFieldTypes)
 	}
 	if payload.ReminderID == "" {
 		return toolResult{}, invalidArguments("reminder_id is required")

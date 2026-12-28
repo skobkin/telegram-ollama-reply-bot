@@ -72,9 +72,12 @@ func (r *Runtime) addScheduledTask(ctx context.Context, callCtx CallContext, arg
 		Title  string `json:"title"`
 		Prompt string `json:"prompt"`
 		reminders.CreateRequest
+		// Shadows CreateRequest.Text, which this tool does not declare and
+		// would otherwise accept and drop.
+		Text json.RawMessage `json:"text"`
 	}
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return toolResult{}, invalidArguments("Provide a JSON object matching the tool schema.")
+	if !decodeToolJSON(args, &payload) || payload.Text != nil {
+		return toolResult{}, refusedScheduleArguments("title, prompt, "+scheduleFieldNames, scheduleFieldTypes)
 	}
 
 	limit := callCtx.run.runtime.ScheduledTasksMaxPerChat

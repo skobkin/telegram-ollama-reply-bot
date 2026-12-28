@@ -83,7 +83,8 @@ fix pending in PR 35198), and builds before b13043 drop `properties` that sit
 beside a root `anyOf`/`oneOf`. The adjustment can be removed once fixed builds
 are the norm. Until then the grammar does not block invented argument names:
 handlers that decode strictly still reject them, the others ignore them, and MCP
-servers validate their own input. State conditional requirements in the tool
+servers validate their own input. The schedule tools decode strictly, so a
+mistaken name cannot report success while keeping the old schedule. State conditional requirements in the tool
 description and in argument errors, not only in the schema.
 
 Limits of the adjustment:
