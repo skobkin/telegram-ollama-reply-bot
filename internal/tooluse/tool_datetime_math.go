@@ -25,7 +25,11 @@ type datetimeMathInput struct {
 func datetimeMathHandler(_ context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var input datetimeMathInput
 	if !decodeToolJSON(args, &input) {
-		result := datetimeErrorResult("invalid_arguments", "Provide a JSON object matching the tool schema")
+		// The schema sent to the model is open (see modelToolSchema), so an
+		// invented name reaches this point and needs the valid ones spelled out.
+		result := datetimeErrorResult("invalid_arguments",
+			"send an object with only operation, timestamp, left, right, target_timezone, "+
+				"years, months, days, hours, minutes, seconds; shift amounts are whole numbers")
 		logToolResult(callCtx, result)
 
 		return result, nil
@@ -61,8 +65,10 @@ func datetimeMathHandler(_ context.Context, callCtx CallContext, args json.RawMe
 }
 
 // checkRequiredFields reports everything the operation needs and all that is
-// missing at once, so that a single retry is enough. The messages must stay
-// within the 160 characters a model-facing error keeps.
+// missing at once, to save retries. Presence is checked before formats, so a
+// present but malformed timestamp is reported only after the missing fields are
+// filled in. The messages must stay within the 160 characters a model-facing
+// error keeps.
 func (input datetimeMathInput) checkRequiredFields() *toolResult {
 	var requirement string
 	var missing []string
@@ -94,7 +100,7 @@ func (input datetimeMathInput) checkRequiredFields() *toolResult {
 		if len(missing) == 0 {
 			code = "empty_shift"
 		}
-		missing = append(missing, "at least one delta")
+		missing = append(missing, "a shift amount such as hours")
 	}
 	if len(missing) == 0 {
 		return nil
