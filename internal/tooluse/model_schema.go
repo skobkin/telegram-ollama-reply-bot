@@ -14,6 +14,13 @@ import "encoding/json"
 //   - builds before b13043 drop "properties" that sit beside a root
 //     anyOf/oneOf.
 //
+// Only the root is adjusted. Nested objects can still hit the ordering problem:
+// built-in schemas have to handle that themselves (as decision_assess does),
+// MCP ones are left as sent. The open object helps ordering only in the Gemma 4
+// grammar; other llama.cpp grammars keep declared names in order. Fields or
+// requirements declared only inside a root anyOf/oneOf are removed with it, so
+// the model no longer sees them.
+//
 // Only the root is decoded, so the order inside "properties" is kept. Schemas
 // without properties, and ones that cannot be read, are returned unchanged.
 func modelToolSchema(parameters json.RawMessage) json.RawMessage {

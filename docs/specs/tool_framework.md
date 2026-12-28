@@ -85,9 +85,19 @@ handlers that decode strictly still reject them, the others ignore them, and MCP
 servers validate their own input. State conditional requirements in the tool
 description and in argument errors, not only in the schema.
 
+Limits of the adjustment:
+
+- Only the root is adjusted, so nested objects can still hit the ordering
+  problem. Built-in nested schemas must handle it themselves, as
+  `decision_assess` does for its `questions` items; MCP ones are sent as they are.
+- The open object helps ordering only in the Gemma 4 grammar. Other llama.cpp
+  grammars keep declared names in order.
+- Removing a root `anyOf`/`oneOf` also removes any fields or requirements
+  declared only there, so for MCP tools the model no longer sees them.
+
 When a call fails with class `invalid_arguments`, the `tool call failed` warning
 also carries `argument_names` (sorted, only names declared in the root
-`properties` of the tool's schema) and `unknown_argument_count`. Argument values
+`properties` of the tool's schema, matched without case and logged as declared) and `unknown_argument_count`. Argument values
 and undeclared names are model-written text and are never logged.
 
 ## Errors, results and authoritative execution
