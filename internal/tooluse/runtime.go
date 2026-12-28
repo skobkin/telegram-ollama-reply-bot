@@ -816,7 +816,7 @@ func toLLMToolDefinitions(definitions []Definition) []llm.ToolDefinition {
 		result = append(result, llm.ToolDefinition{
 			Name:        definition.Name,
 			Description: definition.Description,
-			Parameters:  definition.Parameters,
+			Parameters:  modelToolSchema(definition.Parameters),
 		})
 	}
 
