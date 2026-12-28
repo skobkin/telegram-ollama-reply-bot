@@ -1526,7 +1526,56 @@ func TestDatetimeMathHandler(t *testing.T) {
 			args:         `{"operation":"shift","timestamp":"2026-04-20T12:00:00+03:00"}`,
 			wantStatus:   "error",
 			wantError:    "empty_shift",
-			wantErrorMsg: "shift requires at least one shift field",
+			wantErrorMsg: "shift needs timestamp and at least one of years, months, days, hours, minutes, seconds; missing: at least one delta",
+		},
+		{
+			name:         "shift without anything",
+			args:         `{"operation":"shift"}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "shift needs timestamp and at least one of years, months, days, hours, minutes, seconds; missing: timestamp, at least one delta",
+		},
+		{
+			name:         "shift without timestamp",
+			args:         `{"operation":"shift","hours":2}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "shift needs timestamp and at least one of years, months, days, hours, minutes, seconds; missing: timestamp",
+		},
+		{
+			name:         "empty arguments",
+			args:         `{}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "set operation: diff(left,right), shift(timestamp + years/months/days/hours/minutes/seconds), weekday(timestamp), convert_timezone(timestamp,target_timezone)",
+		},
+		{
+			name:         "diff without left",
+			args:         `{"operation":"diff","right":"2026-04-20T12:00:00+03:00"}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "diff needs left and right; missing: left",
+		},
+		{
+			name:         "diff without both",
+			args:         `{"operation":"diff"}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "diff needs left and right; missing: left, right",
+		},
+		{
+			name:         "weekday without timestamp",
+			args:         `{"operation":"weekday"}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "weekday needs timestamp; missing: timestamp",
+		},
+		{
+			name:         "convert without both",
+			args:         `{"operation":"convert_timezone"}`,
+			wantStatus:   "error",
+			wantError:    "missing_required_field",
+			wantErrorMsg: "convert_timezone needs timestamp and target_timezone; missing: timestamp, target_timezone",
 		},
 		{
 			name:         "invalid timestamp",
@@ -1563,6 +1612,9 @@ func TestDatetimeMathHandler(t *testing.T) {
 
 			if tc.wantStatus == "error" {
 				assertToolError(t, result, tc.wantError, tc.wantErrorMsg)
+				if normalizeResult(result).Truncated {
+					t.Fatalf("message exceeds the model-facing bound: %q", result.Error.Message)
+				}
 
 				return
 			}

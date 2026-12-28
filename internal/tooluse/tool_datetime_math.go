@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -30,6 +31,12 @@ func datetimeMathHandler(_ context.Context, callCtx CallContext, args json.RawMe
 		return result, nil
 	}
 
+	if invalid := input.checkRequiredFields(); invalid != nil {
+		logToolResult(callCtx, *invalid)
+
+		return *invalid, nil
+	}
+
 	var result toolResult
 	switch input.Operation {
 	case "diff":
@@ -41,7 +48,9 @@ func datetimeMathHandler(_ context.Context, callCtx CallContext, args json.RawMe
 	case "convert_timezone":
 		result = datetimeMathConvertTimezone(input)
 	case "":
-		result = datetimeErrorResult("missing_required_field", "operation is required")
+		result = datetimeErrorResult("missing_required_field",
+			"set operation: diff(left,right), shift(timestamp + years/months/days/hours/minutes/seconds), "+
+				"weekday(timestamp), convert_timezone(timestamp,target_timezone)")
 	default:
 		result = datetimeErrorResult("invalid_operation", "operation must be one of diff, shift, weekday, convert_timezone")
 	}
@@ -49,6 +58,51 @@ func datetimeMathHandler(_ context.Context, callCtx CallContext, args json.RawMe
 	logToolResult(callCtx, result, "data", result.Data)
 
 	return result, nil
+}
+
+// checkRequiredFields reports everything the operation needs and all that is
+// missing at once, so that a single retry is enough. The messages must stay
+// within the 160 characters a model-facing error keeps.
+func (input datetimeMathInput) checkRequiredFields() *toolResult {
+	var requirement string
+	var missing []string
+	require := func(name, value string) {
+		if value == "" {
+			missing = append(missing, name)
+		}
+	}
+
+	switch input.Operation {
+	case "diff":
+		requirement = "diff needs left and right"
+		require("left", input.Left)
+		require("right", input.Right)
+	case "shift":
+		requirement = "shift needs timestamp and at least one of years, months, days, hours, minutes, seconds"
+		require("timestamp", input.Timestamp)
+	case "weekday":
+		requirement = "weekday needs timestamp"
+		require("timestamp", input.Timestamp)
+	case "convert_timezone":
+		requirement = "convert_timezone needs timestamp and target_timezone"
+		require("timestamp", input.Timestamp)
+		require("target_timezone", input.TargetTimezone)
+	}
+
+	code := "missing_required_field"
+	if input.Operation == "shift" && !input.hasShiftFields() {
+		if len(missing) == 0 {
+			code = "empty_shift"
+		}
+		missing = append(missing, "at least one delta")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
+	result := datetimeErrorResult(code, requirement+"; missing: "+strings.Join(missing, ", "))
+
+	return &result
 }
 
 func datetimeMathDiff(input datetimeMathInput) toolResult {
@@ -93,10 +147,6 @@ func datetimeMathShift(input datetimeMathInput) toolResult {
 	sourceTime, invalid := parseRequiredRFC3339(input.Timestamp, "timestamp")
 	if invalid != nil {
 		return *invalid
-	}
-
-	if !input.hasShiftFields() {
-		return datetimeErrorResult("empty_shift", "shift requires at least one shift field")
 	}
 
 	shifted := sourceTime.AddDate(input.shiftValue(input.Years), input.shiftValue(input.Months), input.shiftValue(input.Days))
