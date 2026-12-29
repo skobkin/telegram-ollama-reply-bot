@@ -103,8 +103,9 @@ func (b *openAICompatBackend) Generate(ctx context.Context, req Request) (Respon
 		CompletionTokens: resp.Usage.CompletionTokens,
 		TotalTokens:      resp.Usage.TotalTokens,
 	}
-	// Backends without a prompt cache report no details at all: that is
-	// "unknown", not 0.
+	// No details at all means "unknown", not 0. A details object that lacks
+	// cached_tokens (audio or image counts only) cannot be told apart from a
+	// reported 0: the library decodes the field into a plain int.
 	if details := resp.Usage.PromptTokensDetails; details != nil {
 		usage.CachedPromptTokens = details.CachedTokens
 		usage.HasCachedPromptTokens = true

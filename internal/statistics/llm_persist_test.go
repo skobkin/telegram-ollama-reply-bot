@@ -379,6 +379,21 @@ func TestLLMRestoreAcceptsVersion1WithoutCacheSums(t *testing.T) {
 		t.Fatalf("tokens = %+v", got)
 	}
 
+	// The restored row is saved as version 2 with its old sums.
+	c.ObserveLLM(llmObs(LLMKindChat, LLMOriginExplicit, "m", LLMOutcomeOK, time.Second))
+	saved, raw := capturePayloadOf(t, c.LLMDataset())
+	if v := c.LLMDataset().FormatVersion(); v != 2 {
+		t.Fatalf("saved as version %d", v)
+	}
+	again := newLLMCollector()
+	if err := again.LLMDataset().Restore(2, saved, raw); err != nil {
+		t.Fatalf("restore as version 2: %v", err)
+	}
+	row2 := llmRowOf(t, again.LLMSnapshot(LLMFilter{}), LLMKindChat, LLMOriginExplicit, "m")
+	if row2.Requests != 2 || row2.Tokens.PromptTokens != 100 || row2.Tokens.CompletionTokens != 20 || row2.Tokens.UsageRequests != 1 {
+		t.Fatalf("after the round trip: %+v", row2.LLMStats)
+	}
+
 	// Any one of the version 2 fields, and all of them consistently.
 	for _, extra := range []string{
 		`,"cached_prompt_tokens":1`,
