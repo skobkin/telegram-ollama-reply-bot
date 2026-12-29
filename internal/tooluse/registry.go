@@ -159,11 +159,13 @@ type runState struct {
 	scheduled bool
 	// stickerAttempted is set immediately before a sticker send is
 	// dispatched, so a failed or ambiguous attempt also uses up the turn's
-	// single sticker send. stickerMisses counts unknown or malformed sticker
-	// ids; they never consume the attempt but are bounded. Only the
-	// runtime's sequential calls mutate them.
-	stickerAttempted bool
-	stickerMisses    int
+	// single sticker send. stickerMisses counts calls that named no single
+	// sticker; they never consume the attempt but are bounded, and the first
+	// refusal for that bound sets stickerLookupRefused, which hides the tool.
+	// Only the runtime's sequential calls mutate them.
+	stickerAttempted     bool
+	stickerMisses        int
+	stickerLookupRefused bool
 	// runtime is the run's runtime settings snapshot (tool rounds, sticker
 	// cooldown, …), pinned like webSearchEnabled.
 	runtime adminconfig.RuntimeSettings

@@ -1,10 +1,13 @@
 package tooluse
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,7 +155,7 @@ func TestSendStickerRejectsBadArgumentsNamingTheField(tst *testing.T) {
 }
 
 func TestSendStickerByMoodOrEmojiSendsOnlyAClearMatch(tst *testing.T) {
-	for _, query := range []string{"sticker_02", "STICKER_02", "crying", "sad fox"} {
+	for _, query := range []string{"sticker_02", "STICKER_02", "`sticker_02`.", "fox crying", "sad fox"} {
 		sender := sentOK()
 		r, _ := directSticker(tst, sender)
 
@@ -730,5 +733,112 @@ func TestStickerChoiceIsNotASideEffect(tst *testing.T) {
 	first, second := result.ToolCalls[0], result.ToolCalls[1]
 	if first.ErrorCode != "sticker_choice_needed" || first.SideEffectOutcome != "not_applied" || second.SideEffectOutcome != "confirmed" {
 		tst.Fatalf("unexpected records: %+v / %+v", first, second)
+	}
+}
+
+// A model that repeats the same bad call must run out of the tool instead of
+// running out of tool rounds.
+func TestRepeatedBadStickerCallsHideTheTool(tst *testing.T) {
+	for _, query := range []string{"dragon", "fox"} {
+		tst.Run(query, func(tst *testing.T) {
+			sender := sentOK()
+			r, m := fullStickerRuntime(tst, sender)
+			for range stickerMissLimit + 1 {
+				m.responses = append(m.responses, toolBatch(sendCall("again", query)))
+			}
+			m.responses = append(m.responses, llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "done")})
+
+			result, err := r.ReplyWithTools(context.Background(), stickerRunRequest(false))
+			if err != nil || result.Reply != "done" || len(result.ToolCalls) != stickerMissLimit+1 {
+				tst.Fatalf("result=%+v err=%v", result, err)
+			}
+			if got := result.ToolCalls[stickerMissLimit].ErrorCode; got != "sticker_lookup_limit" {
+				tst.Fatalf("the call after the limit must be refused, got %q", got)
+			}
+			offered := func(round int) bool {
+				return slices.ContainsFunc(m.buildTools[round], func(d llm.ToolDefinition) bool { return d.Name == sendStickerToolName })
+			}
+			if !offered(stickerMissLimit) || offered(stickerMissLimit+1) {
+				tst.Fatalf("the tool stays for one more call after the limit and goes after the refusal")
+			}
+		})
+	}
+}
+
+func TestLastStickerMissAsksForAnExactIDOnly(tst *testing.T) {
+	for _, query := range []string{"dragon", "fox"} {
+		r, _ := directSticker(tst, sentOK())
+		call := stickerCall(5, 0, false)
+		var result toolResult
+		for range stickerMissLimit {
+			result = sendStickerID(tst, r, call, query)
+		}
+		hint := result.Error.RecoveryHint
+		if !strings.Contains(hint, "exact") || !strings.Contains(hint, "without a sticker") || strings.Contains(hint, "mood") {
+			tst.Errorf("%q: unexpected hint: %q", query, hint)
+		}
+		if _, preparation := prepareResult(result, sendStickerResultCharBudget); preparation != ResultPreparationComplete {
+			tst.Errorf("%q: the hint must not be shortened", query)
+		}
+	}
+}
+
+func TestSendStickerSchemaLimits(tst *testing.T) {
+	r, _ := directSticker(tst, sentOK())
+	definition, _ := r.registry.Lookup(sendStickerToolName)
+	var schema struct {
+		Properties map[string]struct {
+			MinLength int `json:"minLength"`
+			MaxLength int `json:"maxLength"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(definition.Parameters, &schema); err != nil {
+		tst.Fatal(err)
+	}
+	field := schema.Properties["sticker"]
+	if len(schema.Properties) != 1 || field.MinLength != 1 || field.MaxLength != 100 || !slices.Equal(schema.Required, []string{"sticker"}) {
+		tst.Fatalf("unexpected schema: %s", definition.Parameters)
+	}
+}
+
+func TestSendStickerLogsTheMatchTypeAndNeverTheQuery(tst *testing.T) {
+	proactive := func() CallContext { return stickerCall(5, 0, true) }
+	spent := stickerCall(5, 0, false)
+	spent.run.stickerMisses = stickerMissLimit
+	cooling := func(r *Runtime) { r.stickerCooldown.admit(5, false, r.stickerClock(), testStickerCooldown) }
+
+	cases := map[string]struct {
+		sender *stubActionSender
+		call   CallContext
+		setup  func(*Runtime)
+		query  string
+		match  string
+	}{
+		"none":         {sentOK(), proactive(), nil, "secretword", "none"},
+		"choice":       {sentOK(), proactive(), nil, "fox secretword", "choice"},
+		"sent":         {sentOK(), proactive(), nil, "fox waving", "clear"},
+		"lookup limit": {sentOK(), spent, nil, "secretword", "none"},
+		"cooldown":     {sentOK(), proactive(), cooling, "fox waving", "clear"},
+		"failed":       {&stubActionSender{stickerErr: errors.New("lost")}, proactive(), nil, "fox waving", "clear"},
+		"unconfirmed":  {&stubActionSender{}, proactive(), nil, "fox waving", "clear"},
+	}
+	for name, tc := range cases {
+		tst.Run(name, func(tst *testing.T) {
+			r, _ := directSticker(tst, tc.sender)
+			if tc.setup != nil {
+				tc.setup(r)
+			}
+			var logs bytes.Buffer
+			tc.call.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			sendStickerID(tst, r, tc.call, tc.query)
+			if !strings.Contains(logs.String(), "match="+tc.match) {
+				tst.Fatalf("the log must name the match type: %s", logs.String())
+			}
+			if strings.Contains(logs.String(), tc.query) || strings.Contains(logs.String(), "secretword") {
+				tst.Fatalf("the query must never be logged: %s", logs.String())
+			}
+		})
 	}
 }

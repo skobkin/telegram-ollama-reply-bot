@@ -4,5 +4,6 @@
 //
 // The package has no Telegram or SQLite dependency. The catalog is
 // administrator-managed durable data (separate from the volatile conversation
-// history); the model can only search it and send by semantic ID.
+// history); the model can only search it and send its active entries, named by semantic ID,
+// mood or emoji.
 package stickers

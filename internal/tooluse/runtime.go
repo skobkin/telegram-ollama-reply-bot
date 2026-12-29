@@ -883,7 +883,7 @@ func buildToolPolicy(definitions []Definition, fetchPolicy adminconfig.URLFetchP
 		sections = append(sections, "To find the feed of a site, call find_feeds with a page's address.")
 	}
 	if advertised(sendStickerToolName) {
-		sections = append(sections, "To send a sticker, call send_sticker directly with a mood or emoji. Never write a description or a bracketed placeholder in your text as if it sent a sticker: that sends nothing. You may still describe a sticker when asked to.")
+		sections = append(sections, "To send a sticker, call send_sticker directly with an emoji or short English mood, or an id from its candidates. Never write a description or a bracketed placeholder in your text as if it sent a sticker: that sends nothing. You may still describe a sticker when asked to.")
 	}
 
 	return strings.Join(sections, "\n\n")

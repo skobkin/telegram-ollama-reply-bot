@@ -3,7 +3,6 @@ package stickers
 import (
 	"slices"
 	"strings"
-	"unicode"
 
 	"golang.org/x/text/cases"
 )
@@ -31,90 +30,115 @@ type MatchResult struct {
 	Candidates []Hit
 }
 
-// Match picks the one sticker a query means: an id (as written or
-// case-folded), otherwise the top Search result, but only when no other result
-// scores the same and it fits every word and emoji of the query. A score
-// threshold would not do: filler words add up. A query shaped like an id (with
-// "_") that names no sticker never picks by ranking.
+// idWrapping is the punctuation models put around an id.
+const idWrapping = "`'\"«»“”‘’„.,!?:;()[]<>*"
+
+// Match picks the one sticker a query means: an id, otherwise the top ranked
+// result, but only when no other result scores the same and it covers the
+// whole query (see covers). A score threshold would not do: filler words add
+// up. A query shaped like an id (with "_") that names no sticker never picks by
+// ranking. Unlike in Search, a part of a multi-word tag counts for nothing: it
+// can say the opposite of the tag ("не люблю").
 func (x *Index) Match(query string, limit int) MatchResult {
 	none := MatchResult{Kind: MatchNone}
 	query = strings.TrimSpace(query)
 	if x == nil || query == "" {
 		return none
 	}
-	for _, id := range []string{query, cases.Fold().String(query)} {
-		if entry, ok := x.Resolve(id); ok {
-			return MatchResult{Kind: MatchExactID, Entry: entry}
-		}
+	q := x.parse(query)
+	if entry, ok := x.resolveWritten(query, q); ok {
+		return MatchResult{Kind: MatchExactID, Entry: entry}
 	}
 
-	ranked := x.rank(query, nil)
+	ranked := x.rank(nil, q.matchScore)
 	if len(ranked) == 0 {
 		return none
 	}
 	unique := len(ranked) == 1 || ranked[0].score > ranked[1].score
-	if top := x.items[ranked[0].pos]; unique && !strings.Contains(query, "_") && x.covers(top, query) {
+	if top := x.items[ranked[0].pos]; unique && !strings.Contains(query, "_") && q.covers(top) {
 		return MatchResult{Kind: MatchClear, Entry: top.entry}
 	}
 
 	return MatchResult{Kind: MatchChoice, Candidates: x.hits(ranked, limit)}
 }
 
-// covers reports whether it fits the whole query: every word is a tag, a word
-// of a tag, an id token or a description word, and every emoji is the
-// sticker's. A field is an emoji if it holds an emoji symbol or is the emoji of
-// some sticker, so plain punctuation asks for nothing. A query with neither
-// words nor emoji fits nothing.
-func (x *Index) covers(it indexed, query string) bool {
-	asked := false
-	for _, field := range strings.Fields(cases.Fold().String(query)) {
-		words := tokenList(field)
-		if x.isEmoji(field) {
-			asked = true
-			if !emojiEquals(field, it.emoji) {
-				return false
-			}
-			// The digit of a keycap emoji is not a word.
-			if !strings.ContainsFunc(field, unicode.IsLetter) {
-				continue
-			}
-		}
-		for _, word := range words {
-			asked = true
-			if !it.hasWord(word) {
-				return false
+// resolveWritten resolves an id as a model may write it: in any letter case,
+// wrapped in punctuation, or followed by an emoji. The last only for ids with
+// "_", so that a mood with an emoji is not taken for an id.
+func (x *Index) resolveWritten(query string, q parsedQuery) (Entry, bool) {
+	forms := []string{query, strings.Trim(query, idWrapping)}
+	if rest := strings.Trim(q.rest, idWrapping); len(q.emoji) > 0 && strings.Contains(rest, "_") {
+		forms = append(forms, rest)
+	}
+	for _, form := range forms {
+		for _, id := range []string{form, cases.Fold().String(form)} {
+			if entry, ok := x.Resolve(id); ok {
+				return entry, true
 			}
 		}
 	}
 
-	return asked
+	return Entry{}, false
 }
 
-func (x *Index) isEmoji(field string) bool {
-	if strings.ContainsFunc(field, func(r rune) bool {
-		// Symbols, the emoji variation selector and the keycap mark.
-		return unicode.Is(unicode.So, r) || r == '\uFE0F' || r == '\u20E3'
-	}) {
-		return true
+// wholeTag reports whether the query holds every word of the tag.
+func (q parsedQuery) wholeTag(tag []string) bool {
+	return len(tag) > 0 && !slices.ContainsFunc(tag, func(word string) bool { return !slices.Contains(q.words, word) })
+}
+
+func (q parsedQuery) matchScore(it indexed) int {
+	score := 0
+	for _, tag := range it.tagTokens {
+		if q.wholeTag(tag) {
+			score += scoreTag
+		}
 	}
-
-	return slices.ContainsFunc(x.items, func(it indexed) bool { return emojiEquals(field, it.emoji) })
-}
-
-func (it indexed) hasWord(word string) bool {
-	for _, set := range []map[string]struct{}{it.tagsFold, it.tagWords, it.idTokens, it.descWords} {
-		if _, ok := set[word]; ok {
-			return true
+	if it.emoji != "" && slices.Contains(q.emoji, it.emoji) {
+		score += scoreEmoji
+	}
+	for _, word := range q.words {
+		if _, ok := it.idTokens[word]; ok {
+			score += scoreIDToken
+		}
+		if _, ok := it.descWords[word]; ok {
+			score += scoreWord
 		}
 	}
 
-	return false
+	return score
 }
 
-// emojiEquals compares a query field with a sticker's emoji, also without
-// surrounding punctuation ("😢!"). Some emoji are punctuation themselves, so
-// the field as written is tried first.
-func emojiEquals(field, emoji string) bool {
-	return emoji != "" &&
-		(normalizeEmoji(field) == emoji || normalizeEmoji(strings.TrimFunc(field, unicode.IsPunct)) == emoji)
+// covers reports whether it is surely meant: every emoji is the sticker's,
+// every word is in a whole tag, the id or the description, and the evidence is
+// more than a single word of the description. A query with neither words nor
+// emoji covers nothing.
+func (q parsedQuery) covers(it indexed) bool {
+	if slices.ContainsFunc(q.emoji, func(emoji string) bool { return emoji != it.emoji }) {
+		return false
+	}
+	strong := len(q.emoji) > 0
+	tagged := map[string]struct{}{}
+	for _, tag := range it.tagTokens {
+		if q.wholeTag(tag) {
+			strong = true
+			for _, word := range tag {
+				tagged[word] = struct{}{}
+			}
+		}
+	}
+	described := 0
+	for _, word := range q.words {
+		_, inTag := tagged[word]
+		_, inID := it.idTokens[word]
+		_, inDesc := it.descWords[word]
+		if !inTag && !inID && !inDesc {
+			return false
+		}
+		strong = strong || inID
+		if inDesc {
+			described++
+		}
+	}
+
+	return strong || described >= 2
 }

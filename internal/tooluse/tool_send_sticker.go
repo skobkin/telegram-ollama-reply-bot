@@ -35,10 +35,11 @@ func (r *Runtime) stickerClock() time.Time {
 }
 
 // canSendSticker reports whether the run may still dispatch a sticker send:
-// one admitted attempt per turn (failed and ambiguous ones included). Misses
-// do not count here, as an exact id is accepted after any number of them.
+// one admitted attempt per turn (failed and ambiguous ones included). After the
+// miss limit it stays for one more call, as an exact id still works; a refusal
+// ends that, so a model cannot repeat a bad call until the tool rounds run out.
 func (s *runState) canSendSticker() bool {
-	return s != nil && !s.stickerAttempted
+	return s != nil && !s.stickerAttempted && !s.stickerLookupRefused
 }
 
 // unsolicited reports whether nobody asked for this run's output: a proactive
@@ -59,7 +60,8 @@ func (r *Runtime) proactivelyCooling(call CallContext) bool {
 }
 
 // sendStickerPresentation hides send_sticker whenever calling it cannot
-// succeed: nothing active, the turn's attempt used up, or a proactive turn inside the cooldown.
+// succeed: nothing active, the turn's attempt used up, a lookup refused for too
+// many misses, or a proactive turn inside the cooldown.
 func (r *Runtime) sendStickerPresentation(call CallContext, p Presentation) (Presentation, bool) {
 	if p, ok := r.stickersPresentation(call, p); !ok {
 		return p, false
@@ -89,8 +91,12 @@ type stickerCandidate struct {
 
 // stickerChoiceResult offers the candidates of an unclear query. Descriptions
 // are shortened until all candidates fit the result budget.
-func stickerChoiceResult(hits []stickers.Hit) toolResult {
-	result := stickerSendError("sticker_choice_needed", "No single sticker clearly matches, so nothing was sent.", "Call send_sticker again with one candidate id.", ErrorNotFound, true)
+func stickerChoiceResult(hits []stickers.Hit, lastMiss bool) toolResult {
+	hint := "Call send_sticker again with one candidate id."
+	if lastMiss {
+		hint = "Only an exact candidate id still works now; otherwise reply without a sticker."
+	}
+	result := stickerSendError("sticker_choice_needed", "No single sticker clearly matches, so nothing was sent.", hint, ErrorNotFound, true)
 	for _, limit := range []int{80, stickerReducedDescriptionRunes, 24, 0} {
 		candidates := make([]stickerCandidate, 0, len(hits))
 		for _, hit := range hits {
@@ -116,7 +122,7 @@ func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args jso
 	decoded := decodeToolJSON(args, &payload)
 	query := strings.TrimSpace(payload.Sticker)
 	if !decoded || query == "" || utf8.RuneCountInString(query) > stickerQueryMaxRunes {
-		return toolResult{}, invalidArguments(fmt.Sprintf(`Provide a JSON object with one "sticker" field of 1 to %d characters: an id, a short mood or an emoji.`, stickerQueryMaxRunes))
+		return toolResult{}, invalidArguments(fmt.Sprintf(`Provide a JSON object with one "sticker" field of 1 to %d characters: an id, an emoji or a short English mood.`, stickerQueryMaxRunes))
 	}
 	run := callCtx.run
 	if run == nil {
@@ -134,18 +140,26 @@ func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args jso
 	}
 	match := index.Match(query, stickerCandidateMax)
 	if match.Kind != stickers.MatchExactID && run.stickerMisses >= stickerMissLimit {
-		return stickerSendError("sticker_lookup_limit", "Too many unclear sticker requests in this turn.", "Use an exact id from list_stickers or reply without a sticker.", ErrorPermanent, false), nil
+		run.stickerLookupRefused = true
+		result := stickerSendError("sticker_lookup_limit", "Too many unclear sticker requests in this turn.", "Reply without a sticker.", ErrorPermanent, false)
+		logToolResult(callCtx, result, "match", match.Kind)
+
+		return result, nil
 	}
 	switch match.Kind {
 	case stickers.MatchNone:
 		run.stickerMisses++
-		result := stickerSendError("unknown_sticker", "No active sticker matches.", "Try another mood or emoji, or use list_stickers.", ErrorNotFound, true)
+		hint := "Try another emoji or English mood, or use list_stickers."
+		if run.stickerMisses >= stickerMissLimit {
+			hint = "Only an exact sticker id still works now; otherwise reply without a sticker."
+		}
+		result := stickerSendError("unknown_sticker", "No active sticker matches.", hint, ErrorNotFound, true)
 		logToolResult(callCtx, result, "match", match.Kind)
 
 		return result, nil
 	case stickers.MatchChoice:
 		run.stickerMisses++
-		result := stickerChoiceResult(match.Candidates)
+		result := stickerChoiceResult(match.Candidates, run.stickerMisses >= stickerMissLimit)
 		logToolResult(callCtx, result, "match", match.Kind, "candidates", len(match.Candidates))
 
 		return result, nil
@@ -165,7 +179,10 @@ func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args jso
 		declined := NewToolError("sticker_cooldown", ErrorRateLimited, "A sticker was sent in this chat moments ago.", false, "Reply with text or say nothing instead.")
 		declined.RetryAfterSeconds = int((wait + time.Second - 1) / time.Second)
 
-		return ErrorResult(declined), nil
+		result := ErrorResult(declined)
+		logToolResult(callCtx, result, "match", match.Kind)
+
+		return result, nil
 	}
 
 	params := tu.Sticker(tu.ID(callCtx.Scope.ChatID), tu.FileFromID(entry.FileID))
@@ -179,14 +196,14 @@ func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args jso
 		classified := ClassifyError(err, true)
 		classified.Retryable = false
 		result := ErrorResult(classified)
-		logToolResult(callCtx, result, "sticker_set_known", true)
+		logToolResult(callCtx, result, "sticker_set_known", true, "match", match.Kind)
 
 		return result, nil
 	}
 	if message == nil || message.MessageID <= 0 {
 		// A "successful" response without a message id confirms nothing.
 		result := stickerSendError("invalid_send_response", "Telegram's answer did not confirm the sticker.", "Do not repeat the send without verifying its outcome.", ErrorAmbiguous, false)
-		logToolResult(callCtx, result)
+		logToolResult(callCtx, result, "match", match.Kind)
 
 		return result, nil
 	}

@@ -1,6 +1,7 @@
 package stickers
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -33,6 +34,7 @@ type indexed struct {
 	descWords map[string]struct{}
 	tagsFold  map[string]struct{}
 	tagWords  map[string]struct{} // single words of the tags
+	tagTokens [][]string          // the words of each tag
 	emoji     string
 }
 
@@ -63,6 +65,7 @@ func BuildIndex(s State) *Index {
 		}
 		for _, tag := range e.Tags {
 			item.tagsFold[fold.String(tag)] = struct{}{}
+			item.tagTokens = append(item.tagTokens, tokenList(fold.String(tag)))
 		}
 		idx.items = append(idx.items, item)
 	}
@@ -116,7 +119,8 @@ func (x *Index) Resolve(id string) (Entry, bool) {
 //	word of a longer tag    5   (only when the token is no whole tag)
 //	description word        3
 //
-// An emoji field also counts without surrounding punctuation.
+// Emoji are compared normalized (see normalizeEmoji), glued to a word or
+// followed by punctuation too.
 //
 // With a non-empty query only entries scoring > 0 match. The tags filter is a
 // hard AND: every filter tag must equal one of the entry's tags
@@ -144,7 +148,21 @@ func (x *Index) Search(query string, tags []string, limit int) ([]Hit, int) {
 		limit = MaxSearchLimit
 	}
 
-	matches := x.rank(query, tags)
+	fold := cases.Fold()
+	foldedQuery := strings.TrimSpace(fold.String(query))
+	tokens := uniqueTokens(foldedQuery)
+	emoji := x.parse(query).emoji
+	filter := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if t := strings.TrimSpace(fold.String(tag)); t != "" {
+			filter = append(filter, t)
+		}
+	}
+	var score func(indexed) int
+	if foldedQuery != "" {
+		score = func(it indexed) int { return it.score(foldedQuery, tokens, emoji) }
+	}
+	matches := x.rank(filter, score)
 
 	return x.hits(matches, limit), len(matches)
 }
@@ -153,33 +171,22 @@ type scored struct {
 	pos, score int
 }
 
-// rank returns every match, best first.
-func (x *Index) rank(query string, tags []string) []scored {
-	fold := cases.Fold()
-	foldedQuery := strings.TrimSpace(fold.String(query))
-	tokens := uniqueTokens(foldedQuery)
-	fields := strings.Fields(query)
-	filter := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		if t := strings.TrimSpace(fold.String(tag)); t != "" {
-			filter = append(filter, t)
-		}
-	}
-	hasQuery := foldedQuery != ""
-
+// rank returns the entries with every filter tag and a score above zero, best
+// first; a nil score keeps them all.
+func (x *Index) rank(filter []string, score func(indexed) int) []scored {
 	var matches []scored
 	for i, item := range x.items {
 		if !hasAllTags(item, filter) {
 			continue
 		}
-		score := 0
-		if hasQuery {
-			score = item.score(foldedQuery, tokens, fields)
-			if score == 0 {
+		points := 0
+		if score != nil {
+			points = score(item)
+			if points == 0 {
 				continue
 			}
 		}
-		matches = append(matches, scored{i, score})
+		matches = append(matches, scored{i, points})
 	}
 	// items are already in stable order, so a stable sort by score keeps
 	// the set/position/id tie-break.
@@ -205,7 +212,7 @@ func (x *Index) hits(matches []scored, limit int) []Hit {
 	return hits
 }
 
-func (it indexed) score(foldedQuery string, tokens, fields []string) int {
+func (it indexed) score(foldedQuery string, tokens, emoji []string) int {
 	score := 0
 	if foldedQuery == strings.ToLower(it.entry.SemanticID) {
 		score += scoreExactID
@@ -223,14 +230,8 @@ func (it indexed) score(foldedQuery string, tokens, fields []string) int {
 			score += scoreWord
 		}
 	}
-	if it.emoji != "" {
-		for _, field := range fields {
-			if emojiEquals(field, it.emoji) {
-				score += scoreEmoji
-
-				break
-			}
-		}
+	if it.emoji != "" && slices.Contains(emoji, it.emoji) {
+		score += scoreEmoji
 	}
 
 	return score
@@ -270,15 +271,4 @@ func tokenSet(s string) map[string]struct{} {
 	}
 
 	return out
-}
-
-// normalizeEmoji drops variation selectors so "❤" and "❤️" compare equal.
-func normalizeEmoji(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '️' || r == '︎' {
-			return -1
-		}
-
-		return r
-	}, strings.TrimSpace(s))
 }

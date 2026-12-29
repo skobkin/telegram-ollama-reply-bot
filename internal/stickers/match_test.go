@@ -34,7 +34,20 @@ func TestMatch(t *testing.T) {
 	}{
 		{query: "kitsu_sad", kind: MatchExactID, id: "kitsu_sad"},
 		{query: " KITSU_Sad ", kind: MatchExactID, id: "kitsu_sad"},
-		{query: "crying", kind: MatchClear, id: "kitsu_sad"},
+		{query: "sad crying", kind: MatchClear, id: "kitsu_sad"},
+		{query: "fox crying", kind: MatchClear, id: "kitsu_sad"},
+		// One word found only in a description is not enough.
+		{query: "crying", kind: MatchChoice, candidates: "kitsu_sad"},
+		{query: "crying crying", kind: MatchChoice, candidates: "kitsu_sad"},
+		{query: "sad😢", kind: MatchClear, id: "kitsu_sad"},
+		// A part of a multi-word tag is no evidence.
+		{query: "thank", kind: MatchNone},
+		// Ids with the punctuation models wrap them in, or an emoji after.
+		{query: "`kitsu_sad`", kind: MatchExactID, id: "kitsu_sad"},
+		{query: `"Kitsu_sad".`, kind: MatchExactID, id: "kitsu_sad"},
+		{query: "«kitsu_sad»", kind: MatchExactID, id: "kitsu_sad"},
+		{query: "kitsu_sad 😢", kind: MatchExactID, id: "kitsu_sad"},
+		{query: "`kitsu_sad` 🔥", kind: MatchExactID, id: "kitsu_sad"},
 		{query: "happy fox", kind: MatchClear, id: "kitsu_happy"},
 		{query: "thank you", kind: MatchClear, id: "kitsu_happy"},
 		{query: "well done", kind: MatchClear, id: "kitsu_love"},
@@ -52,7 +65,7 @@ func TestMatch(t *testing.T) {
 		{query: "a very sad fox please", kind: MatchChoice},
 		{query: "crying dragon", kind: MatchChoice, candidates: "kitsu_sad"},
 		{query: "sad 🦊", kind: MatchChoice},
-		{query: "crying😴", kind: MatchChoice, candidates: "kitsu_sad"},
+		{query: "crying😴", kind: MatchChoice, candidates: "kitsu_sleep,kitsu_nap,kitsu_sad"},
 		{query: "crying 🔥", kind: MatchChoice, candidates: "kitsu_sad"},
 		// An invented id never sends by ranking.
 		{query: "kitsu_crying", kind: MatchChoice},
@@ -96,5 +109,96 @@ func TestSearchFindsWordsOfMultiWordTags(t *testing.T) {
 	}
 	if hits, _ := idx.Search("", []string{"thank you"}, 10); ids(hits) != "kitsu_happy" {
 		t.Fatalf("the tag filter matches the whole tag, got %q", ids(hits))
+	}
+}
+
+func TestMatchNeedsTheWholeTagOrMoreThanOneDescriptionWord(t *testing.T) {
+	e := func(unique, id, desc string, pos int, tags ...string) Entry {
+		x := annotated(unique, id, desc, tags...)
+		x.Position = pos
+
+		return x
+	}
+	idx := BuildIndex(stateFrom(t,
+		e("u1", "no_love", "Кот отворачивается", 1, "не люблю"),
+		e("u2", "no_work", "Кот лежит на диване", 2, "не хочу работать"),
+		e("u3", "cake", "A cake with candles", 3, "happy birthday"),
+		e("u4", "jump", "Happy fox jumping", 4),
+		e("u5", "dislike", "Пёс говорит, что не одобряет это", 5),
+	))
+
+	cases := []struct {
+		query string
+		kind  MatchKind
+		id    string
+	}{
+		{query: "люблю", kind: MatchNone},
+		{query: "работать", kind: MatchNone},
+		{query: "хочу работать", kind: MatchNone},
+		{query: "не люблю", kind: MatchClear, id: "no_love"},
+		{query: "Я не люблю", kind: MatchChoice},
+		{query: "не хочу работать", kind: MatchClear, id: "no_work"},
+		{query: "работать не хочу", kind: MatchClear, id: "no_work"},
+		{query: "birthday", kind: MatchNone},
+		{query: "happy birthday", kind: MatchClear, id: "cake"},
+		{query: "happy", kind: MatchChoice},
+		{query: "happy fox", kind: MatchClear, id: "jump"},
+		{query: "одобряет", kind: MatchChoice},
+		{query: "не одобряет", kind: MatchClear, id: "dislike"},
+	}
+	for _, tc := range cases {
+		got := idx.Match(tc.query, 5)
+		if got.Kind != tc.kind || got.Entry.SemanticID != tc.id {
+			t.Errorf("%q: got %s %q (candidates %s), want %s %q", tc.query, got.Kind, got.Entry.SemanticID, ids(got.Candidates), tc.kind, tc.id)
+		}
+	}
+	// Browsing still finds the fragment.
+	if hits, _ := idx.Search("люблю", nil, 10); ids(hits) != "no_love" {
+		t.Errorf("Search keeps the fragment score, got %q", ids(hits))
+	}
+}
+
+func TestMatchEmojiForms(t *testing.T) {
+	entries := []struct{ id, emoji string }{
+		{"shrug", "🤷\u200d♀️"},
+		{"thumb", "👍"},
+		{"laugh", "😂"},
+		{"family", "👨\u200d👩\u200d👧"},
+		{"flag_ru", "🇷🇺"},
+		{"flag_ss", "🇸🇸"},
+		{"info", "ℹ️"},
+		{"metro", "Ⓜ️"},
+	}
+	all := make([]Entry, len(entries))
+	for i, entry := range entries {
+		all[i] = annotated(entry.id, entry.id, "Picture "+entry.id, entry.id)
+		all[i].Emoji, all[i].Position = entry.emoji, i+1
+	}
+	idx := BuildIndex(stateFrom(t, all...))
+
+	for query, id := range map[string]string{
+		"🤷":               "shrug",
+		"🤷\u200d♂️":       "shrug",
+		"🤷🏽\u200d♀️":      "shrug",
+		"👍🏿":              "thumb",
+		"😂😂😂":             "laugh",
+		"laugh😂":          "laugh",
+		"😂 laugh":         "laugh",
+		"ℹ️":              "info",
+		"ℹ":               "info",
+		"Ⓜ️":              "metro",
+		"👨\u200d👩\u200d👧": "family",
+		"🇷🇺":              "flag_ru",
+		"🇸🇸🇸🇸":            "flag_ss",
+	} {
+		if got := idx.Match(query, 5); got.Kind != MatchClear || got.Entry.SemanticID != id {
+			t.Errorf("%q: got %s %q (candidates %s), want %q", query, got.Kind, got.Entry.SemanticID, ids(got.Candidates), id)
+		}
+	}
+	// Other sequences and flags stay distinct.
+	for _, query := range []string{"👨👩👧", "👨\u200d👩\u200d👦", "🇺🇷", "🇸", "😂👍", "cry😂"} {
+		if got := idx.Match(query, 5); got.Kind == MatchClear || got.Kind == MatchExactID {
+			t.Errorf("%q must not send, got %q", query, got.Entry.SemanticID)
+		}
 	}
 }

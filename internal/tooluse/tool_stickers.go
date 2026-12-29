@@ -29,7 +29,7 @@ func (r *Runtime) AttachStickerCatalog(catalog StickerCatalog) {
 
 	r.registry.Register(Definition{
 		Name:             listStickersToolName,
-		Description:      "Search the curated sticker catalog. Sticker descriptions are written mostly in English, so translate the user's intent (whatever language they use) into short English search terms for the query; tags may be in other languages, so a tag in the user's own language can also match. Results are ranked deterministically and carry a stable sticker id, a description, emoji and tags. Never invent an id. send_sticker takes an id from here, or a mood or emoji directly.",
+		Description:      "Search the curated sticker catalog. Sticker descriptions are written mostly in English, so translate the user's intent (whatever language they use) into short English search terms for the query; tags may be in other languages, so a tag in the user's own language can also match. Results are ranked deterministically and carry a stable sticker id, a description, emoji and tags. Never invent an id. send_sticker takes an id from here, or an emoji or short English mood directly.",
 		Parameters:       json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","maxLength":200,"description":"Optional free-text query matched against ids, descriptions, tags and emoji. Empty lists the catalog in a stable order."},"tags":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":32},"description":"Optional tags; every given tag must match."},"limit":{"type":"integer","minimum":1,"maximum":20,"description":"Maximum stickers to return. Defaults to 10."}},"additionalProperties":false}`),
 		InvocationPolicy: InvocationPolicyDiscretionary,
 		Visibility:       VisibilityStandard,
@@ -39,8 +39,8 @@ func (r *Runtime) AttachStickerCatalog(catalog StickerCatalog) {
 	})
 	r.registry.Register(Definition{
 		Name:             sendStickerToolName,
-		Description:      "Send one sticker from the curated catalog into the current conversation, chosen by id, short English mood or description, or emoji. Use it when a sticker suits the moment. If the result lists candidates, nothing was sent: call again with one of their ids. The sticker goes out as its own message, before your text reply; it cannot be placed inside the text, and writing or describing a sticker in text (for example \"[Sticker: …]\") sends nothing. A turn gets a single send attempt, and a sticker can be the whole reply (follow it with say_nothing instead of extra text).",
-		Parameters:       json.RawMessage(`{"type":"object","properties":{"sticker":{"type":"string","minLength":1,"maxLength":100,"description":"Sticker id, short mood or description, or emoji."}},"required":["sticker"],"additionalProperties":false}`),
+		Description:      "Send one sticker from the curated catalog into the current conversation, chosen by id, emoji or short English mood. Use it when a sticker suits the moment. If the result lists candidates, nothing was sent: call again with one of their ids. The sticker goes out as its own message, before your text reply; it cannot be placed inside the text, and writing or describing a sticker in text (for example \"[Sticker: …]\") sends nothing. A turn gets a single send attempt, and a sticker can be the whole reply (follow it with say_nothing instead of extra text).",
+		Parameters:       json.RawMessage(`{"type":"object","properties":{"sticker":{"type":"string","minLength":1,"maxLength":100,"description":"Sticker id, emoji or short English mood."}},"required":["sticker"],"additionalProperties":false}`),
 		InvocationPolicy: InvocationPolicyDiscretionary,
 		Visibility:       VisibilityStandard,
 		ResultCharBudget: sendStickerResultCharBudget,
