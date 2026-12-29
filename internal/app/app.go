@@ -250,6 +250,15 @@ func verifySearcherAuth(ctx context.Context, searcher search.Searcher, logger *s
 // pollingMonitorInterval is how often a stuck Telegram poll is looked for.
 const pollingMonitorInterval = time.Minute
 
+// contentFetchOptions maps the fetch configuration to the fetcher's options.
+func contentFetchOptions(cfg config.ContentFetchConfig) fetch.Options {
+	return fetch.Options{
+		DenyDomains:          cfg.DenyDomains,
+		DenyCIDRs:            cfg.DenyCIDRs,
+		DisableProxyDNSCheck: !cfg.ProxyDNSCheck,
+	}
+}
+
 func Run(ctx context.Context) (runErr error) {
 	// Bootstrap scrubbing: a failed config.Load returns before the full
 	// registry exists, and main prints the escaping error to plain stderr.
@@ -568,12 +577,7 @@ func Run(ctx context.Context) (runErr error) {
 
 	// The fetch limits and extractor order are runtime settings applied per
 	// request; only the network policy is fixed here.
-	contentFetcher, err := fetch.New(fetch.Options{
-		DenyDomains: cfg.Content.Fetch.DenyDomains,
-		DenyCIDRs:   cfg.Content.Fetch.DenyCIDRs,
-
-		DisableProxyDNSCheck: !cfg.Content.Fetch.ProxyDNSCheck,
-	}, logManager.Logger("content/fetch"))
+	contentFetcher, err := fetch.New(contentFetchOptions(cfg.Content.Fetch), logManager.Logger("content/fetch"))
 	if err != nil {
 		logger.Error("failed to initialize content fetcher", "error", err)
 		sentry.CaptureException(err)

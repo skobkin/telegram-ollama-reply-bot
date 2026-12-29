@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -391,5 +392,23 @@ func TestVerifyTelegramIdentitySanitizesFailures(t *testing.T) {
 	}
 	if !errors.Is(err, ErrTelegramConnect) {
 		t.Fatalf("failure must identify the telegram connection: %v", err)
+	}
+}
+
+// The configuration switch is positive and the fetcher option negative.
+func TestContentFetchOptions(t *testing.T) {
+	for _, check := range []bool{true, false} {
+		opts := contentFetchOptions(config.ContentFetchConfig{
+			DenyDomains:   []string{"denied.example"},
+			DenyCIDRs:     []string{"203.0.113.0/24"},
+			ProxyDNSCheck: check,
+		})
+
+		if opts.DisableProxyDNSCheck == check {
+			t.Errorf("ProxyDNSCheck=%t: DisableProxyDNSCheck=%t", check, opts.DisableProxyDNSCheck)
+		}
+		if !slices.Equal(opts.DenyDomains, []string{"denied.example"}) || !slices.Equal(opts.DenyCIDRs, []string{"203.0.113.0/24"}) {
+			t.Errorf("deny lists not passed on: %+v", opts)
+		}
 	}
 }
