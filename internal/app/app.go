@@ -567,10 +567,12 @@ func Run(ctx context.Context) (runErr error) {
 	}
 
 	// The fetch limits and extractor order are runtime settings applied per
-	// request; only the deny lists are fixed here.
+	// request; only the network policy is fixed here.
 	contentFetcher, err := fetch.New(fetch.Options{
 		DenyDomains: cfg.Content.Fetch.DenyDomains,
 		DenyCIDRs:   cfg.Content.Fetch.DenyCIDRs,
+
+		DisableProxyDNSCheck: !cfg.Content.Fetch.ProxyDNSCheck,
 	}, logManager.Logger("content/fetch"))
 	if err != nil {
 		logger.Error("failed to initialize content fetcher", "error", err)

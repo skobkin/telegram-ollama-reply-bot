@@ -1011,6 +1011,22 @@ func TestLoadUsesExplicitContentConfig(t *testing.T) {
 	}
 }
 
+func TestLoadProxyDNSCheck(t *testing.T) {
+	t.Setenv("LLM__BACKENDS__OPENAI_COMPAT__BASE_URL", "http://openai-compat.internal/v1")
+
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		t.Setenv("CONTENT__FETCH__PROXY_DNS_CHECK", value)
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("load with %q: %v", value, err)
+		}
+		if cfg.Content.Fetch.ProxyDNSCheck != want {
+			t.Fatalf("CONTENT__FETCH__PROXY_DNS_CHECK=%q: got %t, want %t", value, cfg.Content.Fetch.ProxyDNSCheck, want)
+		}
+	}
+}
+
 func TestLoadRejectsInvalidContentConfig(t *testing.T) {
 	cases := []struct {
 		name string

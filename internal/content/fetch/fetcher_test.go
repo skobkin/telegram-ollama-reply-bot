@@ -520,6 +520,8 @@ func TestFetchProxyRouting(t *testing.T) {
 		}),
 	}
 
+	f.resolver = &stubResolver{}
+
 	page, err := f.Fetch(context.Background(), "http://public.example/page", Limits{})
 	if err != nil {
 		t.Fatalf("Fetch through proxy returned error: %v", err)

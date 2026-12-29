@@ -138,6 +138,10 @@ type ContentFetchConfig struct {
 	// DenyCIDRs blocks IPv4/IPv6 addresses or ranges in addition to the
 	// built-in policy.
 	DenyCIDRs []string `koanf:"deny_cidrs"`
+	// ProxyDNSCheck resolves a destination before it is requested through a
+	// proxy and refuses denied addresses. Default true; meant to be turned off
+	// where only the proxy has working DNS.
+	ProxyDNSCheck bool `koanf:"proxy_dns_check"`
 }
 
 // Validate checks the content section for semantic problems so a mistyped
@@ -610,6 +614,7 @@ func applyDefaults(k *koanf.Koanf) error {
 		"persistent.store_path":            "/data/db.sqlite",
 		"systemone.max_response_bytes":     int64(4 << 20),
 		"image_generation.max_image_bytes": int64(10_000_000),
+		"content.fetch.proxy_dns_check":    true,
 	}
 	for key, value := range defaults {
 		if err := k.Set(key, value); err != nil {

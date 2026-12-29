@@ -23,8 +23,7 @@ type policy struct {
 
 // defaultDeniedRanges returns the built-in blocked ranges. Everything listed
 // here is unreachable for fetched URLs even when DNS or a redirect points at
-// it, unless a proxy carries the connection (see fetcher.go for the proxy
-// tradeoff and its follow-up issue).
+// it. Behind a proxy the check is weaker (see the package docs in fetcher.go).
 func defaultDeniedRanges() []*net.IPNet {
 	cidrs := []string{
 		// IPv4 loopback, private (RFC 1918), link-local (RFC 3927, includes

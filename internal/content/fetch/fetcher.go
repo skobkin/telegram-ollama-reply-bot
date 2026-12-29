@@ -11,14 +11,19 @@
 //     the host resolves to is checked against the policy before connecting,
 //     which closes DNS-rebinding windows (a resolution that later flips, or a
 //     record set mixing public and private addresses, is rejected).
+//   - Every URL and redirect hop is checked by name, without any lookup:
+//     local-only and numeric host forms and denied domains are refused.
 //   - When an operator configures HTTP_PROXY/HTTPS_PROXY (NO_PROXY honored),
 //     the connection to the proxy itself is exempt from the IP policy — proxy
 //     endpoints are operator infrastructure and frequently live on private
-//     networks. Destination protection then degrades to the request level:
-//     scheme and deny-domain checks are enforced on every hop, while IP/CIDR
-//     validation of the destination is delegated to the proxy. This is a
-//     documented gap tracked in the issue tracker (proxied destination IP
-//     validation).
+//     networks. Before a hop goes to the proxy, its host is resolved here and
+//     refused if any answer is denied (switchable, on by default). A lookup
+//     that fails does not refuse the hop, as some setups can resolve public
+//     names only on the proxy.
+//   - Residual risk behind a proxy: the proxy resolves the name again and may
+//     get another answer (split DNS, DNS rebinding), and hosts this side
+//     cannot resolve are passed on unchecked. Only the proxy's own egress
+//     rules are a hard guarantee.
 //   - Redirects are re-validated per hop, and the hop budget fails the fetch
 //     with an error instead of returning the last response.
 package fetch
@@ -35,6 +40,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/html/charset"
@@ -49,6 +55,10 @@ const (
 	DefaultMaxRedirects = 5
 	DefaultUserAgent    = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 )
+
+// defaultProxyLookupTimeout bounds the lookup made before a hop is handed to a
+// proxy; it is part of the fetch's own budget.
+const defaultProxyLookupTimeout = 2 * time.Second
 
 // Sentinel errors. Callers (and the LLM tool path) see only these wrapped,
 // sanitized messages: the underlying causes — resolved addresses, redirect
@@ -77,6 +87,9 @@ var (
 type Options struct {
 	DenyDomains []string
 	DenyCIDRs   []string
+	// DisableProxyDNSCheck turns off the lookup that refuses proxied
+	// destinations resolving to a denied address.
+	DisableProxyDNSCheck bool
 }
 
 // Limits bounds one fetch. They come from the caller's settings snapshot, so
@@ -115,6 +128,11 @@ func limitsFromRequest(req *http.Request) Limits {
 	return Limits{}.withDefaults()
 }
 
+// lookupTimedOutKey carries a per-fetch *atomic.Bool on the request context,
+// shared by its redirect hops: once a proxy-side lookup has timed out, the
+// remaining hops do not spend the fetch's time on more.
+type lookupTimedOutKey struct{}
+
 // Page is the result of a successful fetch: the document plus the context
 // needed to interpret it.
 type Page struct {
@@ -147,6 +165,9 @@ type Fetcher struct {
 	resolver   ipResolver
 	proxyAddrs map[string]struct{}
 
+	proxyDNSCheck      bool
+	proxyLookupTimeout time.Duration
+
 	logger *slog.Logger
 }
 
@@ -176,6 +197,9 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 		},
 		resolver: net.DefaultResolver,
 		logger:   logger,
+
+		proxyDNSCheck:      !opts.DisableProxyDNSCheck,
+		proxyLookupTimeout: defaultProxyLookupTimeout,
 	}
 
 	proxyConfig := httpproxy.FromEnvironment()
@@ -214,8 +238,18 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 	f.proxyAddrs = proxyAddrs
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// The transport asks for the proxy of every request, redirect hops
+	// included, and gets none for NO_PROXY destinations.
 	transport.Proxy = func(req *http.Request) (*url.URL, error) {
-		return proxyFunc(req.URL)
+		proxyURL, err := proxyFunc(req.URL)
+		if err != nil || proxyURL == nil || !f.proxyDNSCheck {
+			return proxyURL, err
+		}
+		if err := f.checkProxiedDestination(req.Context(), req.URL.Hostname()); err != nil {
+			return nil, err
+		}
+
+		return proxyURL, nil
 	}
 	transport.DialContext = f.dialContext
 
@@ -300,6 +334,7 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, limits Limits, kind 
 	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
 	ctx = context.WithValue(ctx, requestLimitsKey{}, limits)
+	ctx = context.WithValue(ctx, lookupTimedOutKey{}, new(atomic.Bool))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -460,7 +495,7 @@ func validateURLShape(rawURL string) (*url.URL, error) {
 // checkHopURL validates one request destination (initial URL or redirect
 // hop) against the policy: shape rules plus the hostname deny list. It is
 // the URL-level half of the policy; resolved IP addresses are gated in
-// dialContext. Errors are sanitized sentinels — the reason for a refusal
+// dialContext, or in checkProxiedDestination behind a proxy. Errors are sanitized sentinels — the reason for a refusal
 // must not leak target details to callers.
 func (f *Fetcher) checkHopURL(u *url.URL) error {
 	if u == nil {
@@ -491,6 +526,51 @@ func (f *Fetcher) checkRedirect(req *http.Request, via []*http.Request) error {
 	}
 
 	return f.checkHopURL(req.URL)
+}
+
+// checkProxiedDestination resolves a host that is about to be requested
+// through a proxy and refuses it with ErrBlocked if any answer is denied, the
+// rule dialContext applies to direct connections. A failed lookup allows the
+// request (see the package docs); the end of the fetch's own context does not.
+func (f *Fetcher) checkProxiedDestination(ctx context.Context, host string) error {
+	host, ok := asciiHostname(host)
+	// checkHopURL has already refused hosts that do not convert and judged
+	// address literals: neither needs a lookup.
+	if !ok || net.ParseIP(host) != nil {
+		return nil
+	}
+
+	timedOut, _ := ctx.Value(lookupTimedOutKey{}).(*atomic.Bool)
+	if timedOut != nil && timedOut.Load() {
+		return nil
+	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, f.proxyLookupTimeout)
+	defer cancel()
+
+	addrs, err := f.resolver.LookupIPAddr(lookupCtx, host)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil {
+		var netErr net.Error
+		if timedOut != nil && (lookupCtx.Err() != nil || errors.As(err, &netErr) && netErr.Timeout()) {
+			timedOut.Store(true)
+		}
+		f.logger.DebugContext(ctx, "proxied destination not checked, lookup failed", "host", host, "error", err)
+
+		return nil
+	}
+
+	for _, candidate := range addrs {
+		if !f.policy.allowedIP(candidate.IP) {
+			f.logger.DebugContext(ctx, "proxied destination resolves to a denied address", "host", host)
+
+			return ErrBlocked
+		}
+	}
+
+	return nil
 }
 
 // dialContext is the transport's DialContext. Addresses matching a configured
