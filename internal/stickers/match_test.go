@@ -240,6 +240,11 @@ func TestMatchNeverSendsAnUnaskedNegation(t *testing.T) {
 		{id: "fox_care", desc: "Fox doesn’t care", query: "doesn't care", kind: MatchClear},
 		{id: "fox_care", desc: "Fox doesn't care", query: "doesn't", kind: MatchChoice},
 		{id: "fox_care", desc: "Fox never cares", query: "not cares", kind: MatchChoice},
+		// A negation of something else does not answer the one in the query.
+		{id: "fox_cheer", desc: "Do not worry", tags: []string{"happy"}, query: "not happy", kind: MatchChoice},
+		{id: "fox_cheer", desc: "Don't worry, be happy", query: "don't be happy", kind: MatchChoice},
+		{id: "fox_cheer", desc: "Do not worry", tags: []string{"happy"}, query: "not worry", kind: MatchClear},
+		{id: "fox_no", desc: "Fox shaking its head", query: "no no no", kind: MatchClear},
 		// A whole tag is a label: the description does not overrule it.
 		{id: "fox_dunno", desc: "Fox shrugging, doesn't know", tags: []string{"shrug", "не знаю"}, query: "shrug", kind: MatchClear},
 		{id: "fox_dunno", desc: "Fox shrugging, doesn't know", tags: []string{"shrug", "не знаю"}, query: "не знаю", kind: MatchClear},

@@ -115,7 +115,7 @@ func (q parsedQuery) matchScore(it indexed) int {
 }
 
 // negations are the words that turn a meaning around, written without
-// apostrophes (see negationsIn).
+// apostrophes (see plainWords).
 var negations = map[string]bool{
 	"not": true, "no": true, "never": true, "dont": true, "doesnt": true, "isnt": true, "cant": true, "wont": true,
 	"не": true, "нет": true, "ни": true, "никогда": true,
@@ -123,12 +123,15 @@ var negations = map[string]bool{
 
 var apostrophes = strings.NewReplacer("'", "", "’", "", "‘", "", "ʼ", "")
 
-// negationsIn returns the negation words of s. Apostrophes go first, as the
-// tokenizer would split "don't" into "don" and "t".
-func negationsIn(s string) []string {
-	words := tokenList(cases.Fold().String(apostrophes.Replace(s)))
+// plainWords returns the case-folded words of s in order. Apostrophes go first,
+// as the tokenizer would split "don't" into "don" and "t".
+func plainWords(s string) []string {
+	return tokenList(cases.Fold().String(apostrophes.Replace(s)))
+}
 
-	return slices.DeleteFunc(words, func(word string) bool { return !negations[word] })
+// negationsIn returns the negation words of s.
+func negationsIn(s string) []string {
+	return slices.DeleteFunc(plainWords(s), func(word string) bool { return !negations[word] })
 }
 
 // unaskedNegation reports whether the sticker's id, description or a tag that
@@ -148,10 +151,45 @@ func (q parsedQuery) unaskedNegation(it indexed) bool {
 	})
 }
 
+// unansweredNegation reports whether the query negates a word that the
+// sticker's id, description and tags do not negate the same way: the sticker's
+// negation is then about something else ("not happy" and "do not worry" with
+// the tag "happy").
+func (q parsedQuery) unansweredNegation(it indexed) bool {
+	texts := [][]string{plainWords(it.entry.SemanticID), plainWords(it.entry.Description)}
+	for _, tag := range it.entry.Tags {
+		texts = append(texts, plainWords(tag))
+	}
+	asked := plainWords(q.rest)
+	for i := 0; i+1 < len(asked); i++ {
+		negation, negated := asked[i], asked[i+1]
+		// A repeated one ("no no") negates nothing.
+		if !negations[negation] || negated == negation {
+			continue
+		}
+		if !slices.ContainsFunc(texts, func(words []string) bool { return hasPair(words, negation, negated) }) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// hasPair reports whether second directly follows first in words.
+func hasPair(words []string, first, second string) bool {
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] == first && words[i+1] == second {
+			return true
+		}
+	}
+
+	return false
+}
+
 // covers reports whether it is surely meant: every emoji is the sticker's,
 // every word is in a whole tag, the id or the description, no word that rests on
-// the id or the description is negated unasked (tags and emoji are labels that
-// stand on their own), and the evidence is more than a single word of the description
+// the id or the description is negated unasked or asked negated in vain (tags and
+// emoji are labels that stand on their own), and the evidence is more than a single word of the description
 // (one-letter words do not count). A query with neither words nor emoji covers
 // nothing.
 func (q parsedQuery) covers(it indexed) bool {
@@ -183,5 +221,5 @@ func (q parsedQuery) covers(it indexed) bool {
 		}
 	}
 
-	return (strong || described >= 2) && (!untagged || !q.unaskedNegation(it))
+	return (strong || described >= 2) && (!untagged || (!q.unaskedNegation(it) && !q.unansweredNegation(it)))
 }
