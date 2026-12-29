@@ -26,8 +26,10 @@ persistent history, database migration, template rewrite or new setting is added
 
 Backends reuse their prompt cache only for an unchanged prefix, and a chat
 template may render the system text before the tool declarations. So the system
-prompt must be byte-identical between requests of one chat unless settings,
-persona, chat or tools change (#260).
+prompt must be byte-identical between turns of the same kind in one
+conversation (chat and topic) unless settings, persona, chat or tools change
+(#260). Across kinds and topics it can differ: the group reply rule is omitted
+for scheduled tasks and the topic note depends on the topic.
 
 ```
 system     persona + tool policy + stable chat hints
@@ -48,8 +50,13 @@ user       turn context block, blank line, trigger         (new each turn, fixed
   first.
 - The fixed sentence is added after persona rendering, so custom templates
   cannot omit it, and holds no variable data. It names the only position where
-  the block comes from the bot: a participant can imitate the block in the
-  history or in a display name, so hard restrictions stay in code.
+  the block comes from the bot, asks the model to follow the restrictions the
+  block states for the turn and to treat the rest as background information,
+  not to quote or answer it, and says the same header line anywhere else is
+  participant text. It also describes the summary message: a first message
+  after the system prompt that starts with `[Earlier conversation summary:`.
+  A participant can imitate the block in the history or in a display name, so
+  hard restrictions stay in code.
 
 ## Known limits
 

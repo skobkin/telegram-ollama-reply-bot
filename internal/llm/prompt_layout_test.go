@@ -49,14 +49,24 @@ func TestSystemMessageHoldsNoPerTurnValues(t *testing.T) {
 	reply.EarlierSummary = "they talked about pho"
 	messages := layoutRequest(t, reply)
 
+	renderer, err := NewStaticPromptRenderer(true)
+	if err != nil {
+		t.Fatalf("NewStaticPromptRenderer: %v", err)
+	}
+	rendered, err := renderer.RenderChatSystemPrompt(context.Background(), PromptScope{}, "model", reply.SystemHint, "policy")
+	if err != nil {
+		t.Fatalf("RenderChatSystemPrompt: %v", err)
+	}
+
+	// The whole message: any addition, labelled or not, would break the prefix.
 	system := messages[0].Text()
-	for _, unwanted := range []string{"Conversation metadata", "now=", "they talked about pho", "Trigger: mention", "Alice"} {
+	if want := rendered + "\n\n" + turnContextSentence; system != want {
+		t.Errorf("system message = %q, want %q", system, want)
+	}
+	for _, unwanted := range []string{"Conversation metadata", "now=", reply.EarlierSummary, "Trigger: mention", "Alice"} {
 		if strings.Contains(system, unwanted) {
 			t.Errorf("system message contains %q:\n%s", unwanted, system)
 		}
-	}
-	if !strings.Contains(system, turnContextSentence) {
-		t.Errorf("system message lacks the turn context sentence:\n%s", system)
 	}
 }
 
@@ -85,6 +95,9 @@ func TestFinalMessageCarriesTheTurnContextBlock(t *testing.T) {
 	}
 	if !strings.HasPrefix(block, turnContextHeader+"\n") {
 		t.Errorf("block does not start with the header:\n%s", block)
+	}
+	if !strings.Contains(final.Text(), "\n"+turnContextFooter+"\n\nAlice: first") {
+		t.Errorf("block does not end with the footer and a blank line:\n%s", final.Text())
 	}
 }
 

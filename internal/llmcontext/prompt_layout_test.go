@@ -45,6 +45,9 @@ func TestSystemHintDoesNotDependOnTheTurn(t *testing.T) {
 	if first.SystemHint != second.SystemHint {
 		t.Fatalf("system hint depends on the turn:\n%s\n---\n%s", first.SystemHint, second.SystemHint)
 	}
+	if !strings.Contains(first.SystemHint, "In group chats, reply only to the addressed user and current topic.") {
+		t.Errorf("system hint lacks the group reply rule:\n%s", first.SystemHint)
+	}
 	for _, want := range []string{"Trigger: proactive.", "Reaction-only run", "User profile", `First name: "Bob".`, "Username: @bob."} {
 		if !strings.Contains(second.TurnHint, want) {
 			t.Errorf("turn hint lacks %q:\n%s", want, second.TurnHint)
