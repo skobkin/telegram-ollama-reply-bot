@@ -231,3 +231,67 @@ func TestPolicyIPHostsAndGarbage(t *testing.T) {
 		t.Error("expected host with spaces to be denied (fail closed)")
 	}
 }
+
+// Names and number forms that lead to local destinations are refused without
+// any lookup, whoever resolves them later.
+func TestPolicyLocalHostnames(t *testing.T) {
+	t.Parallel()
+
+	p := &policy{deniedRanges: defaultDeniedRanges()}
+
+	denied := []string{
+		// Full-width and ideographic forms that IDNA maps to a local address.
+		"１２７.０.０.１",
+		"127。0。0。1",
+		// Numeric last label without being a canonical address.
+		"127.1",
+		"10.1",
+		"2130706433",
+		"0x7f000001",
+		"0X7F.0.0.0X1",
+		"127.0.0.01",
+		"0177.0.0.1",
+		"host.example.123",
+		"host.example.0x",
+		"１２７.１",
+		// Single-label names.
+		"localhost",
+		"LocalHost.",
+		"router",
+		"metadata..",
+		// Local-only suffixes, in any case and with trailing dots.
+		"foo.localhost",
+		"printer.local",
+		"PRINTER.LOCAL.",
+		"printer.local..",
+		"metadata.google.internal",
+		"nas.Home.Arpa",
+		"home.arpa",
+		"ｐｒｉｎｔｅｒ.ｌｏｃａｌ",
+	}
+	for _, host := range denied {
+		if p.allowedHostname(host) {
+			t.Errorf("expected %q to be denied", host)
+		}
+	}
+
+	allowed := []string{
+		"example.com",
+		"example.com.",
+		"1.2.3.4.nip.io",
+		"123.example.com",
+		"example.0xg",
+		"example.a1",
+		"local.example.com",
+		"example.localdomain.org",
+		"notlocal.example",
+		"mylocal.dev",
+		"８.８.８.８",
+		"93.184.216.34.",
+	}
+	for _, host := range allowed {
+		if !p.allowedHostname(host) {
+			t.Errorf("expected %q to be allowed", host)
+		}
+	}
+}

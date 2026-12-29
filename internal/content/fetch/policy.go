@@ -159,28 +159,34 @@ func embeddedIPv4(ip net.IP) net.IP {
 // nat64Prefix is the 96-bit well-known NAT64 prefix.
 var nat64Prefix = []byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}
 
-// allowedHostname reports whether a URL host may be requested. IP-literal
-// hosts are checked against the IP ranges; names are lowercased, converted to
-// their ASCII form (IDN), and matched against the configured deny list on
-// domain boundaries ("example.org" denies "sub.example.org" but not
-// "notexample.org"). Hostnames that cannot be converted are denied (fail
-// closed).
+// allowedHostname reports whether a URL host may be requested, without any
+// DNS lookup. IP-literal hosts are checked against the IP ranges, also after
+// IDNA mapping (full-width digits). Names are lowercased, converted to their
+// ASCII form, and refused when they can only mean something local (see
+// localHostname) or match the configured deny list on domain boundaries
+// ("example.org" denies "sub.example.org" but not "notexample.org").
+// Hostnames that cannot be converted are denied (fail closed).
 func (p *policy) allowedHostname(host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
 		return false
 	}
 
-	// IP literals never reach the domain list.
+	// IP literals never reach the name rules.
 	if ip := net.ParseIP(host); ip != nil {
 		return p.allowedIP(ip)
 	}
 
-	ascii, err := idna.Lookup.ToASCII(host)
-	if err != nil || ascii == "" {
+	host, ok := asciiHostname(host)
+	if !ok {
 		return false
 	}
-	host = strings.TrimSuffix(strings.ToLower(ascii), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		return p.allowedIP(ip)
+	}
+	if localHostname(host) {
+		return false
+	}
 
 	for _, denied := range p.denyDomains {
 		denied = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(denied)), ".")
@@ -199,4 +205,53 @@ func (p *policy) allowedHostname(host string) bool {
 	}
 
 	return true
+}
+
+// asciiHostname maps a host to the lowercase ASCII form without trailing dots
+// that it is dialed or looked up as.
+func asciiHostname(host string) (string, bool) {
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return "", false
+	}
+	ascii = strings.TrimRight(strings.ToLower(ascii), ".")
+
+	return ascii, ascii != ""
+}
+
+// localSuffixes are the domains reserved for names that only exist on the
+// local host or network.
+var localSuffixes = []string{"localhost", "local", "internal", "home.arpa"}
+
+// localHostname reports whether a normalized, non-IP host name can only lead
+// to a local destination: a single label (completed by the resolver's search
+// domains), a local-only suffix, or a numeric last label, which resolvers may
+// read as a shorthand, octal or hexadecimal IPv4 address ("127.1").
+func localHostname(host string) bool {
+	lastDot := strings.LastIndexByte(host, '.')
+	if lastDot < 0 || numericLabel(host[lastDot+1:]) {
+		return true
+	}
+
+	for _, suffix := range localSuffixes {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// numericLabel reports whether a lowercase label is a decimal number or a
+// 0x-prefixed hexadecimal one.
+func numericLabel(label string) bool {
+	digits := "0123456789"
+	if hex, ok := strings.CutPrefix(label, "0x"); ok {
+		label, digits = hex, digits+"abcdef"
+		if label == "" {
+			return true
+		}
+	}
+
+	return label != "" && strings.Trim(label, digits) == ""
 }
