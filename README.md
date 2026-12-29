@@ -9,7 +9,7 @@
 - Optional per-chat auto-summarizer mode: linked long-form articles in ordinary chat messages are summarized automatically
 - Reactions to the bot's messages are recorded in conversation history and shown to the model as per-user feedback
 - The model can react to a user's message with an emoji (`set_reaction` tool) instead of, or alongside, a text reply
-- An administrator-curated sticker catalog: the model searches it and sends stickers by semantic ID (`list_stickers`, `send_sticker`); the catalog is built from regular Telegram sticker sets through an admin YAML export/import and persists in SQLite
+- An administrator-curated sticker catalog: the model sends stickers by semantic ID, emoji or short English mood (`send_sticker`; `list_stickers` to browse); the catalog is built from regular Telegram sticker sets through an admin YAML export/import and persists in SQLite
 - Optional image generation: the model can create a picture on an explicit request and send it to the chat (`generate_image`); the first backend is OpenAI-compatible (for example MiniMax `MiniMax-H3-Image`) and more can be added behind the same interface
 - Optional live tool-execution previews while a reply is being generated (temporary message in groups, message draft in private chats), with a collapsible tool-history section appended to the final reply
 - Image recognition and description
@@ -26,7 +26,8 @@
 - `decision_choose` / `decision_assess` tools delegating small semantic decisions to the configured System One decision model
 - Privacy-preserving, persistent aggregate statistics: System One interaction outcomes and tool usage (advertisement, calls, errors, recovery, latency per tool), kept in the SQLite database across restarts and exported from the admin UI as versioned JSON documents with PNG reports
 - Named custom interaction profiles: copies of a built-in profile with their own actions and thresholds, created and edited in the web admin UI and assigned globally or per chat
-- Optional web admin UI (off by default): settings review and save, prompts with a diff, interaction profiles, browsing and editing of cataloged stickers, chats, access, a schedule page for reminders and scheduled tasks, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
+- Optional web admin UI (off by default): settings review and save, prompts with diffs and a preview before saving, interaction profiles, browsing and editing of cataloged stickers, chats, access, a schedule page for reminders and scheduled tasks, status, audit log and statistics views in the browser (including LLM request latency, failures and token use by request kind and model), with Telegram sign-in
+- Emergency alerts by direct message to the users in `BOT__ADMIN_IDS` (each has to press Start in the bot's private chat once): history daemon problems, a failing chat model or database, reminders Telegram refuses, a stopped reminder scheduler and rejected search keys (see [admin alerts](docs/specs/admin_alerts.md))
 - Optional `historyd` daemon that keeps conversation history and image descriptions in RAM across bot restarts and updates (see [External history daemon](docs/external_history.md))
 - Optional [Model Context Protocol](https://modelcontextprotocol.io) (MCP) servers that publish additional tools at startup (Streamable HTTP transport)
 
@@ -62,6 +63,7 @@ under its prefixes that it does not read.
 | `STATE__REMOTE__TIMEOUT`                            | Time budget of one daemon operation, retries included. Accepts Go duration strings.                               | No       | `5s`                     |
 | `CONTENT__FETCH__DENY_DOMAINS`                      | Comma-separated domains (with subdomains, IDN supported) blocked in addition to the built-in SSRF policy.          | No       | empty                    |
 | `CONTENT__FETCH__DENY_CIDRS`                        | Comma-separated IPv4/IPv6 addresses or CIDR ranges blocked in addition to the built-in SSRF policy.               | No       | empty                    |
+| `CONTENT__FETCH__PROXY_DNS_CHECK`                   | Behind `HTTP_PROXY`/`HTTPS_PROXY`, look a page's host up locally first and refuse private or denied addresses. See [Fetching pages through a proxy](#fetching-pages-through-a-proxy). | No | `true` |
 | `PROVIDERS__TAVILY__API_KEY`                        | Tavily provider API key                                                                                           | No       | empty                    |
 | `PROVIDERS__KAGI__API_KEY`                          | Kagi provider API key                                                                                             | No       | empty                    |
 | `SYSTEMONE__BASE_URL`                               | System One decision backend base URL, e.g. `http://llama-swap:8080/v1` (Jev protocol, `POST /v1/systemone`; llama.cpp ≥ b11361 or llama-swap ≥ v262). A URL with a path is used as given, like the LLM backend URL; `/v1` is added only to a bare server address. Empty means the main LLM backend (URL and token) serves decisions. Either way proactive participation and the decision tools stay off until a decision model is selected in the admin UI. | No | empty |
@@ -153,6 +155,22 @@ local System One traffic local, add its host to `NO_PROXY` (loopback targets are
 direct). The startup `network routing snapshot` log line reports the effective proxy policy
 per endpoint, with the System One URL credential-redacted.
 
+### Fetching pages through a proxy
+
+Web pages and feeds never come from private or local addresses, or from anything in `CONTENT__FETCH__DENY_CIDRS`.
+Behind a proxy it is the proxy that connects, so the bot looks the host up itself before it hands over the request, and
+refuses it when any answer is a denied address. Redirects are checked the same way.
+
+Set `CONTENT__FETCH__PROXY_DNS_CHECK=false` when
+
+- only the proxy has working DNS: a failed lookup allows the request, but waiting for it can cost about two seconds per
+  page;
+- the local DNS returns placeholder addresses for public sites, such as `198.18.0.0/15` in "fake IP" setups: every
+  proxied fetch would be refused.
+
+The check is not a hard guarantee, because the proxy resolves the name again and can get another answer. To be sure,
+block private ranges on the proxy itself.
+
 ### Telegram connection recovery
 
 A proxy can stop forwarding data without closing the connection. To recover from that, every
@@ -231,7 +249,7 @@ Ordinary chat replies always use the tool-capable chat workflow. The generation 
 - `random_choice` for real random picks without replacement from a supplied list (zero-based indexes)
 - `generate_chart` for locally rendered PNG line, bar (vertical/horizontal/stacked) and pie charts sent to the chat
 - `generate_image` for an explicitly requested generated picture sent to the chat, when `IMAGE_GENERATION__BACKEND` is configured, a generation model is selected and image generation is permitted for the chat (see "Image generation"); one billed attempt per turn, spaced per chat
-- `list_stickers` and `send_sticker` for searching the curated sticker catalog and sending one sticker by its semantic ID (at most one send attempt per turn; unprompted sends are additionally spaced 30 seconds per chat)
+- `list_stickers` and `send_sticker` for browsing the curated sticker catalog and sending one sticker by semantic ID, emoji or short English mood; an unclear request returns candidates and sends nothing (at most one send attempt per turn; unprompted sends are additionally spaced 30 seconds per chat)
 - `send_poll` for explicit vote/poll requests
 - `send_quiz` for explicit quiz and trivia requests
 - `send_dice` for explicit dice-roll and mini-game requests
@@ -412,7 +430,13 @@ site, in that order, stopping at the first feed) are fixed by the bot, not compo
 
 This narrows the leak, it does not close it: someone who can plant several URLs in a trusted source can still learn a
 little from which one gets fetched. Messages of other bots count as chat messages, and so does a bot reply that a
-member forwards or copies. The policy covers tool calls only, not what Telegram does with a URL written in a reply.
+member forwards or copies. The policy covers tool calls only.
+
+URLs in the bot's own messages are handled separately, so that Telegram requests none of them unless somebody clicks:
+link previews are off in the bot's plain messages and reminders, and a reply cannot embed media by URL. An image
+written as `![…](https://…)` becomes an ordinary link, and an HTML media tag is shown as text. As a side effect, code
+samples with such markup (`![`, `<img src=…>`, also `<Image />` or `Map<Source, T>`) contain an invisible zero-width space,
+which is copied along with the code.
 
 ### Image generation
 
@@ -735,7 +759,7 @@ retention` setting (`⚙ System`, default 180 days, `0` keeps everything). The l
 ### Web admin UI
 
 The bot can also serve a web admin UI from the same binary: the settings of the Telegram menu on one page with a
-review step before saving, prompts with a diff, chats and an overrides overview, access, a status page and statistics
+review step before saving, prompts with diffs and a preview, chats and an overrides overview, access, a status page and statistics
 views, the audit log, pages that browse the cataloged sticker sets and edit single stickers, the Schedule page (reminders and scheduled tasks of every chat: pause, resume, remove, run a task now), named interaction profiles, and an encrypted backup of the settings, prompts, allowlist and custom profiles (export to a `.torbak` file, import with a review
 that replaces the whole configuration; the file holds chat IDs, including private chats, and no environment values). It is off by default, needs no database change, and loads nothing from third-party hosts. Admins sign in with
 Telegram and are the users listed in `BOT__ADMIN_IDS`. The full contract (routes, sign-in, sessions, headers,

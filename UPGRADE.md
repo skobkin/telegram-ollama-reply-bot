@@ -1,5 +1,59 @@
 # Upgrade Notes
 
+## 0.37.0 — changes since 0.36.0
+
+### Pages fetched through a proxy are checked locally (#126)
+
+Relevant when `HTTP_PROXY` or `HTTPS_PROXY` is set.
+
+- **New**: before a page or feed is requested through the proxy, the bot looks its host up itself and refuses private or
+  denied addresses. A failed lookup allows the request. New variable `CONTENT__FETCH__PROXY_DNS_CHECK`, default `true`.
+- **Action**: set it to `false` when only the proxy has working DNS, or when the local DNS returns placeholder addresses
+  such as `198.18.0.0/15` for public sites ("fake IP" setups), because proxied fetches would then be refused.
+- **Changed**, with or without a proxy and with the check off as well: hosts without a dot, names under `.localhost`,
+  `.local`, `.internal` and `.home.arpa`, and numeric forms such as `127.1` or `0x7f000001` are refused. Without a proxy
+  they were already refused when they led to a private address.
+- **Fixed**: a proxy on a private address that is configured without a scheme (`HTTP_PROXY=proxy:3128`) was blocked by
+  the bot's own address check.
+
+### No link previews and no embedded web images (#226)
+
+No configuration change is needed.
+
+- **Changed**: Telegram no longer requests a URL from the bot's messages before somebody clicks it. Link previews are off
+  in the bot's plain messages and reminders, and replies cannot embed media by URL: an image becomes an ordinary link,
+  and an HTML media tag is shown as text. Injected text could otherwise make the model leak chat content inside such a
+  URL.
+- Code samples with `![` or a media tag with attributes (`<img src=…>`, also `<Image />` or `Map<Source, T>`) contain an
+  invisible zero-width space, which is copied along with the code.
+
+### Stickers in one step (#193)
+
+No configuration or database change is needed.
+
+- **Changed**: `send_sticker` takes `sticker` (a sticker id, an emoji or a short English mood) instead of `id`. A clear
+  match is sent at once; otherwise nothing is sent and the model gets a few candidates to choose from.
+- **Action**: update custom prompts that describe the old flow (`list_stickers` first, then `send_sticker` with an `id`).
+
+### More emergency alerts for administrators (#230)
+
+No configuration change is needed. The alerts go to `BOT__ADMIN_IDS`, with both state backends.
+
+- **New**: administrators get a direct message when
+  - the chat model keeps failing (at least 3 separate failures in a row over at least 10 minutes); planned downtime of
+    the LLM backend triggers this too when somebody uses the bot meanwhile, and so can one broken per-chat model;
+  - database operations keep failing (at least 3 separate failures in a row over at least 5 minutes);
+  - Telegram refuses a reminder for good, for example because the chat removed the bot (once per reminder);
+  - the reminder scheduler stops on an error;
+  - a search provider rejects its API key or has no credits left.
+- **Changed**: the startup warning about missing administrators now appears with both state backends and reads
+  `no administrators configured: admin alerts go only to logs and Sentry`.
+
+### Prompt editor in the web admin (#256)
+
+- **New**: the editor compares the text in it with both its base and the saved text, and **Preview changes** shows these
+  differences without saving.
+
 ## 0.36.0 — changes since 0.35.0
 
 ### Image description limits for requests to the bot (#222)
