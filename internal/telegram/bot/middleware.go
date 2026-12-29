@@ -1,6 +1,8 @@
 package bot
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -105,6 +107,27 @@ func (b *Bot) chatTypeStatsCounter(ctx *th.Context, update t.Update) error {
 	return ctx.Next(update)
 }
 
+// The database operations of the ingress middleware, as reported to the
+// database health hook.
+const (
+	databaseOpChatCatalog = "chat_catalog"
+	databaseOpAccessCheck = "access_check"
+)
+
+// SetDatabaseHealth sets who hears how the database operations of the
+// incoming messages ended: op names the operation, err is nil for a success.
+// Cancelled updates are not reported. Call it before Run; nil, the default,
+// reports nothing.
+func (b *Bot) SetDatabaseHealth(report func(op string, err error)) {
+	b.databaseHealth = report
+}
+
+func (b *Bot) reportDatabase(ctx context.Context, op string, err error) {
+	if b.databaseHealth != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		b.databaseHealth(op, err)
+	}
+}
+
 func (b *Bot) collectChatCatalog(ctx *th.Context, update t.Update) error {
 	message := update.Message
 	if message == nil || b.admin == nil {
@@ -120,7 +143,9 @@ func (b *Bot) collectChatCatalog(ctx *th.Context, update t.Update) error {
 		FirstSeenAt: time.Now().UTC(),
 		LastSeenAt:  time.Now().UTC(),
 	}
-	if err := b.admin.Store().UpsertChatCatalog(ctx.Context(), entry); err != nil {
+	err := b.admin.Store().UpsertChatCatalog(ctx.Context(), entry)
+	b.reportDatabase(ctx.Context(), databaseOpChatCatalog, err)
+	if err != nil {
 		b.handlerLogger(ctx).Warn("failed to update chat catalog", "chat_id", message.Chat.ID, "error", err)
 	}
 
@@ -152,7 +177,12 @@ func (b *Bot) accessGate(ctx *th.Context, update t.Update) error {
 		return ctx.Next(update)
 	}
 
-	allowed, err := b.admin.ShouldAllowChat(ctx.Context(), message.Chat.ID, b.isAdminDM(message))
+	adminDM := b.isAdminDM(message)
+	allowed, err := b.admin.ShouldAllowChat(ctx.Context(), message.Chat.ID, adminDM)
+	// An admin's private chat is allowed without reading the database.
+	if !adminDM {
+		b.reportDatabase(ctx.Context(), databaseOpAccessCheck, err)
+	}
 	if err != nil {
 		return err
 	}

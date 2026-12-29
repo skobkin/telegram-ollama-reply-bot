@@ -159,6 +159,9 @@ type Bot struct {
 	scheduledTasks ScheduledTasks
 	// scheduledRetryWindow overrides scheduledRetryAckWindow; set by tests.
 	scheduledRetryWindow time.Duration
+	// databaseHealth hears the outcome of the ingress database operations
+	// (see SetDatabaseHealth); nil reports nothing.
+	databaseHealth func(op string, err error)
 }
 
 func NewBot(
