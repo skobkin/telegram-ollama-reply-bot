@@ -634,9 +634,9 @@ func Run(ctx context.Context) (runErr error) {
 	}
 	shutdown.alerter = alerter
 	alerts := &historyAlerts{alerter: alerter, logger: logger, capture: captureSentryMessage}
-	ops, err := newOperationalAlerts(alerter, time.Now)
+	ops, err := setUpAlerts(alerter, cfg.State.Backend, searchRouter, rejectedSearch, time.Now)
 	if err != nil {
-		logger.Error("operational alerts registration failed", "error", err)
+		logger.Error("admin alerts registration failed", "error", err)
 		sentry.CaptureException(err)
 
 		return err
@@ -648,17 +648,6 @@ func Run(ctx context.Context) (runErr error) {
 	context.AfterFunc(ctx, ops.beginShutdown)
 	if !hasAlertRecipients(cfg.Bot.AdminIDs) {
 		logger.Warn("no administrators configured: admin alerts go only to logs and Sentry")
-	}
-	// The boot probe of the search providers ran before the alerter existed.
-	ops.searchRejectedAtBoot(len(rejectedSearch))
-	searchRouter.SetObserver(ops.searchOutcome)
-	if cfg.State.Backend == config.StateBackendRemote {
-		if err := registerHistoryAlerts(alerter); err != nil {
-			logger.Error("history alerts registration failed", "error", err)
-			sentry.CaptureException(err)
-
-			return err
-		}
 	}
 
 	// Conversation history and the image cache. The remote backend asks the
@@ -770,10 +759,7 @@ func Run(ctx context.Context) (runErr error) {
 	// the dedicated image service, and every System One decision, feeds the
 	// collector's LLM dataset. The observed System One client is shared by
 	// the decision tools and the interaction engine.
-	connectLLMMetrics(statsCollector, llmc, imageLLM)
-	// The one observer slot of the main service also feeds the alert on a
-	// failing chat model (#230).
-	llmc.SetObserver(ops.llmObserver(statsCollector))
+	connectLLMObservers(statsCollector, ops, llmc, imageLLM)
 	systemOneDecisions := observedSystemOne{inner: systemOneClient, observer: statsCollector}
 	// Decision tools are registered statically when the System One backend
 	// is configured; their per-turn availability additionally requires an

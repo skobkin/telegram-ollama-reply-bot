@@ -78,7 +78,7 @@ func TestChatFailingNeedsCountAndSpan(t *testing.T) {
 	f.llm(statistics.LLMKindChat, statistics.LLMOutcomeOK, false)
 	for range 3 {
 		fail()
-		f.advance(time.Minute)
+		f.advance(2 * time.Minute)
 	}
 	if f.raised(alertLLMChatFailing) {
 		t.Fatal("raised within the span")
@@ -100,27 +100,35 @@ func TestChatFailingNeedsCountAndSpan(t *testing.T) {
 	}
 }
 
+// failApart reports count failures of part, step apart.
+func (f *operationalFixture) failApart(part string, count int, step time.Duration) {
+	for i := range count {
+		if i > 0 {
+			f.advance(step)
+		}
+		f.ops.database(context.Background(), part, errors.New("disk full"))
+	}
+}
+
 func TestDatabaseFailingTracksParts(t *testing.T) {
 	t.Parallel()
 
 	f := newOperationalFixture(t)
 	ctx := context.Background()
-	failure := errors.New("disk full")
 
-	f.ops.database(ctx, "chat_catalog", failure)
-	f.advance(time.Hour)
+	f.failApart("chat_catalog", 1, 0)
+	f.advance(10 * time.Minute)
 	if f.raised(alertDatabaseFailing) {
 		t.Fatal("one failed write opened the incident")
 	}
-	// Another part succeeding does not reset it.
+	// Another part succeeding does not reset a part that failed just now.
 	f.ops.database(ctx, "statistics:llm", nil)
-	f.ops.database(ctx, "chat_catalog", failure)
-	f.ops.database(ctx, "chat_catalog", failure)
+	f.failApart("chat_catalog", 2, 3*time.Minute)
 	if !f.raised(alertDatabaseFailing) {
 		t.Fatal("not raised")
 	}
 
-	f.ops.database(ctx, "access_check", failure)
+	f.failApart("access_check", 1, 0)
 	f.ops.database(ctx, "chat_catalog", nil)
 	if !f.raised(alertDatabaseFailing) {
 		t.Fatal("resolved while a part is failing")
@@ -128,6 +136,69 @@ func TestDatabaseFailingTracksParts(t *testing.T) {
 	f.ops.database(ctx, "access_check", nil)
 	if f.raised(alertDatabaseFailing) {
 		t.Fatal("not resolved")
+	}
+}
+
+// A part that stopped running cannot keep the incident open: a later success
+// elsewhere drops failures older than 15 minutes.
+func TestDatabaseForgetsStalePartsOnSuccess(t *testing.T) {
+	t.Parallel()
+
+	t.Run("one old failure", func(t *testing.T) {
+		t.Parallel()
+
+		f := newOperationalFixture(t)
+		f.failApart(databasePartReminderStore, 1, 0)
+		f.advance(14 * 24 * time.Hour)
+		f.failApart("chat_catalog", 4, 2*time.Minute)
+		if !f.raised(alertDatabaseFailing) {
+			t.Fatal("not raised")
+		}
+		f.ops.database(context.Background(), "chat_catalog", nil)
+		if f.raised(alertDatabaseFailing) {
+			t.Fatal("the old failure kept the incident open")
+		}
+	})
+
+	t.Run("the part that opened it never runs again", func(t *testing.T) {
+		t.Parallel()
+
+		f := newOperationalFixture(t)
+		f.failApart(databasePartReminderStore, 3, 5*time.Minute)
+		f.advance(15 * time.Minute)
+		f.ops.database(context.Background(), "chat_catalog", nil)
+		if !f.raised(alertDatabaseFailing) {
+			t.Fatal("resolved while the failure was recent")
+		}
+		f.advance(time.Second)
+		f.ops.database(context.Background(), "chat_catalog", nil)
+		if f.raised(alertDatabaseFailing) {
+			t.Fatal("not resolved")
+		}
+	})
+}
+
+// Failures close together are one: the alert needs three separate ones.
+func TestFailuresCloseTogetherCountOnce(t *testing.T) {
+	t.Parallel()
+
+	f := newOperationalFixture(t)
+	fail := func() { f.llm(statistics.LLMKindChat, statistics.LLMOutcomeTimeout, true) }
+
+	fail()
+	f.advance(9 * time.Hour)
+	fail()
+	f.advance(5 * time.Second)
+	fail()
+	f.advance(time.Minute)
+	fail()
+	if f.raised(alertLLMChatFailing) {
+		t.Fatal("raised by failures close together")
+	}
+	f.advance(time.Minute)
+	fail()
+	if !f.raised(alertLLMChatFailing) {
+		t.Fatal("not raised by the third separate failure")
 	}
 }
 
@@ -169,6 +240,7 @@ func TestReminderStoreFeedsDatabaseFailing(t *testing.T) {
 	_, _, _ = store.GetReminder(ctx, "rem")
 	f.advance(10 * time.Minute)
 	_ = store.CancelReminder(ctx, "rem")
+	f.advance(2 * time.Minute)
 	_ = store.CancelReminder(ctx, "rem")
 	if !f.raised(alertDatabaseFailing) {
 		t.Fatal("not raised")
@@ -216,18 +288,27 @@ func TestSearchRejection(t *testing.T) {
 	}
 }
 
+// A boot rejection and a runtime one are told apart, so neither hides the
+// other.
 func TestSearchRejectedAtBootStaysOpen(t *testing.T) {
 	t.Parallel()
 
 	f := newOperationalFixture(t)
 	f.ops.searchRejectedAtBoot(0)
-	if f.raised(alertSearchRejected) {
+	if f.raised(alertSearchRejectedAtBoot) {
 		t.Fatal("raised without a rejection")
 	}
 	f.ops.searchRejectedAtBoot(1)
-	f.ops.searchOutcome([]string{"b"}, "b", nil)
+	if f.raised(alertSearchRejected) {
+		t.Fatal("a boot rejection used the runtime key")
+	}
+	f.ops.searchOutcome([]string{"b"}, "b", provider.NewError("b", provider.ErrorKindAuthFailed))
 	if !f.raised(alertSearchRejected) {
-		t.Fatal("a boot rejection lasts until the restart")
+		t.Fatal("the runtime rejection is hidden")
+	}
+	f.ops.searchOutcome([]string{"b"}, "b", nil)
+	if f.raised(alertSearchRejected) || !f.raised(alertSearchRejectedAtBoot) {
+		t.Fatal("want only the boot rejection, which lasts until the restart")
 	}
 }
 

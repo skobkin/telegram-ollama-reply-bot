@@ -128,31 +128,40 @@ Operational keys (#230), registered for every state backend (`internal/app/opera
 
 | Key | Opens | Resolves |
 |---|---|---|
-| `llm.chat_failing` | At least 3 chat or tool-turn requests of the main service failed in a row, with at least 10 minutes from the first to the latest failure | The first successful one |
-| `database.failing` | One part failed at least 3 times in a row, with at least 5 minutes from the first to the latest failure | No part is failing: each failed one succeeded again |
+| `llm.chat_failing` | 3 counted failures in a row of chat or tool-turn requests of the main service, with at least 10 minutes from the first to the latest failure | The first successful one |
+| `database.failing` | One part has 3 counted failures in a row, with at least 5 minutes from the first to the latest failure | No part is failing (see below) |
 | `reminders.delivery_rejected` (event, 1 hour cooldown) | Telegram refuses a reminder with 400 or 403 | - |
 | `reminders.scheduler_stopped` | The reminder scheduler ended on an error while the bot is running | Only a restart |
-| `search.provider_rejected` | A search provider rejects its key or has no credits left (`provider.IsDefinitiveRejection`), at boot or at runtime | At runtime: that provider succeeds, or the next search no longer selects it. At boot: only a restart |
+| `search.provider_rejected` | A search provider rejects its key or has no credits left (`provider.IsDefinitiveRejection`) at runtime | That provider succeeds, or a search no longer selects it |
+| `search.provider_rejected_at_boot` | The boot probe rejected a provider the same way | Only a restart |
 
+- **Counting.** A failure less than 2 minutes after the last counted one is not counted again, so
+  a burst is one failure and an alert needs 3 separate ones. A success clears its part, and also
+  drops every other part whose latest failure is older than 15 minutes: that part has stopped
+  running and must not hold the incident open. A part that keeps failing comes back far sooner
+  (the statistics flush every 30 seconds, the reminder backoff of 5 minutes).
 - **Chat model.** Every origin counts. Counted failures are timeouts, transport errors (no
   answer), 5xx and 401, 402, 403 and 404. Cancellations, other answers (400, 429, a reply without
   choices) and requests that are refused before they reach the backend (no model, an unsupported
   capability) neither count nor reset the streak. Summaries, image recognition and System One do
-  not count. Planned downtime of the backend raises the alert too.
+  not count. Models can be chosen per chat, so one bad choice can raise the alert while other
+  chats work. Planned downtime of the backend raises it too.
 - **Database.** The parts are the save of each statistics dataset (store errors only: an encode
   error or an oversized snapshot says nothing about the database, and a clean dataset is no
   information), the chat catalog write, the access check (shared by incoming messages and
   reminders; an admin's private chat reads nothing and is not counted) and the writes of the
   reminder service (its read of one item counts only when it fails). An answer that an item is
   missing is a success. A cancellation says nothing; a deadline, also the delivery deadline of a
-  reminder, is a failure. A single failed write on a quiet bot opens nothing.
+  reminder, is a failure. A single failed write on a quiet bot opens nothing. An open incident
+  resolves only when some operation succeeds.
 - **Refused reminders.** Once per reminder until it is delivered, edited or removed (kept in
   memory). Rate limits, server errors and transport failures are not reported: then Telegram may
   be unreachable and no alert would get out either. This is an event, not an incident, because a
   chat that removed the bot is retried forever.
-- **Search.** A provider rejected by the boot probe is removed until the restart, so its alert
-  stays open that long. Other provider errors neither open nor resolve. A search happens only
-  while a usable provider is selected, so the alert stays open while none is.
+- **Search.** A provider rejected by the boot probe is removed until the restart, hence its own
+  key: it must not hide a later rejection of another provider. Other provider errors neither open
+  nor resolve. A search happens only while a usable provider is selected, so with web search off
+  or no provider selected `search.provider_rejected` stays open until a restart.
 - None of these alerts is raised once shutdown began.
 
 Deliberately not alerted (#230):

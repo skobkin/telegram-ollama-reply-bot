@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"telegram-ollama-reply-bot/internal/config"
+	"telegram-ollama-reply-bot/internal/content/search"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/provider"
 	"telegram-ollama-reply-bot/internal/reminders"
@@ -23,12 +25,14 @@ const (
 	alertReminderRejected adminalert.Key = "reminders.delivery_rejected"
 	alertSchedulerStopped adminalert.Key = "reminders.scheduler_stopped"
 	alertSearchRejected   adminalert.Key = "search.provider_rejected"
+
+	alertSearchRejectedAtBoot adminalert.Key = "search.provider_rejected_at_boot"
 )
 
 // The constant texts of these alerts.
 const (
 	llmChatFailingTitle   = "Chat model requests are failing"
-	llmChatFailingHint    = "The bot cannot reply. Check that the LLM backend is running, and its URL, API key, credits and the selected chat model. Planned downtime of the backend triggers this too."
+	llmChatFailingHint    = "The bot may be unable to reply in some or all chats. Check that the LLM backend is running, and its URL, API key, credits and the selected chat models, per-chat ones included. Planned downtime of the backend triggers this too."
 	databaseFailingTitle  = "Database operations are failing"
 	databaseFailingHint   = "Settings, reminders or statistics may not be saved. Check the free disk space, the permissions of the database file and the bot's logs."
 	reminderRejectedTitle = "Telegram refuses a reminder"
@@ -36,16 +40,25 @@ const (
 	schedulerStoppedTitle = "Reminder scheduler stopped"
 	schedulerStoppedHint  = "No reminders or scheduled tasks run until the bot is restarted. Check the logs for the cause."
 	searchRejectedTitle   = "A search provider rejects the bot"
-	searchRejectedHint    = "Its API key was refused or its credits are used up: check the key and the account. A provider rejected at start stays off until the bot restarts."
+	searchRejectedHint    = "Its API key was refused or its credits are used up: check the key and the account. This clears when the provider works again, at the next search after it was taken out of the provider list, or at a restart."
+
+	searchRejectedAtBootTitle = "A search provider was rejected at start"
+	searchRejectedAtBootHint  = "Its API key was refused or its credits are used up: check the key and the account, then restart the bot. The provider stays off until then."
 )
 
-// The limits of the counted incidents: that many failures in a row, at least
-// that far apart from the first to the latest.
+// The limits of the counted incidents: failureLimit counted failures in a
+// row, with the span from the first to the latest one. A failure less than
+// failureSeparation after the last counted one is the same trouble and is not
+// counted. A success drops the other parts that have not failed for
+// failureExpiry: they have stopped running, and a part that keeps failing
+// comes back far sooner (the statistics flush, the reminder backoff).
 const (
-	failureLimit     = 3
-	llmFailureSpan   = 10 * time.Minute
-	dbFailureSpan    = 5 * time.Minute
-	rejectedCooldown = time.Hour
+	failureLimit      = 3
+	failureSeparation = 2 * time.Minute
+	failureExpiry     = 15 * time.Minute
+	llmFailureSpan    = 10 * time.Minute
+	dbFailureSpan     = 5 * time.Minute
+	rejectedCooldown  = time.Hour
 )
 
 // The parts of database.failing that the app reports itself; the statistics
@@ -79,7 +92,41 @@ func operationalAlertSpecs() []adminalert.Spec {
 		},
 		incident(alertSchedulerStopped, schedulerStoppedTitle, schedulerStoppedHint),
 		incident(alertSearchRejected, searchRejectedTitle, searchRejectedHint),
+		incident(alertSearchRejectedAtBoot, searchRejectedAtBootTitle, searchRejectedAtBootHint),
 	}
+}
+
+// searchObservable is the part of search.Router the alerts need.
+type searchObservable interface {
+	SetObserver(observer search.Observer)
+}
+
+// setUpAlerts registers the alerts of a deployment with a: the history service
+// ones for the remote state backend only, the operational ones always. It then
+// raises what the boot probe of the search providers found (rejectedAtBoot, run
+// before the alerter existed) and observes the searches from now on.
+func setUpAlerts(a *adminalert.Alerter, stateBackend string, searches searchObservable, rejectedAtBoot map[string]string, now func() time.Time) (*operationalAlerts, error) {
+	if stateBackend == config.StateBackendRemote {
+		if err := registerHistoryAlerts(a); err != nil {
+			return nil, err
+		}
+	}
+	o, err := newOperationalAlerts(a, now)
+	if err != nil {
+		return nil, err
+	}
+	o.searchRejectedAtBoot(len(rejectedAtBoot))
+	searches.SetObserver(o.searchOutcome)
+
+	return o, nil
+}
+
+// connectLLMObservers connects the request metrics of the main and the
+// dedicated image service (nil when absent). The one observer slot of the main
+// service also feeds the alert on a failing chat model.
+func connectLLMObservers(c *statistics.Collector, alerts *operationalAlerts, main, image *llm.Service) {
+	connectLLMMetrics(c, image)
+	main.SetObserver(alerts.llmObserver(c))
 }
 
 // operationalAlerts turns what the bot's operations report into admin alerts.
@@ -90,12 +137,10 @@ type operationalAlerts struct {
 
 	chat, db *failureTracker
 
-	// searchMu guards the rejected search providers: the ones rejected since
-	// the boot, the flag for the ones the boot probe removed, and whether the
-	// incident is open.
+	// searchMu guards the search providers rejected since the boot and
+	// whether their incident is open.
 	searchMu       sync.Mutex
 	searchRejected map[string]bool
-	bootRejected   bool
 	searchOpen     bool
 }
 
@@ -111,7 +156,6 @@ func newOperationalAlerts(a *adminalert.Alerter, now func() time.Time) (*operati
 	o := &operationalAlerts{alerter: a, searchRejected: map[string]bool{}}
 	tracker := func(key adminalert.Key, span time.Duration) *failureTracker {
 		return &failureTracker{
-			limit:   failureLimit,
 			span:    span,
 			now:     now,
 			raise:   func() { o.raise(key) },
@@ -187,15 +231,11 @@ func (o *operationalAlerts) schedulerStopped() {
 }
 
 // searchRejectedAtBoot reports the providers the boot probe removed. They stay
-// removed until the restart, so the incident stays open.
+// removed until the restart, so the incident is never resolved.
 func (o *operationalAlerts) searchRejectedAtBoot(count int) {
-	if count == 0 {
-		return
+	if count > 0 {
+		o.raise(alertSearchRejectedAtBoot)
 	}
-	o.searchMu.Lock()
-	defer o.searchMu.Unlock()
-	o.bootRejected = true
-	o.updateSearchLocked()
 }
 
 // searchOutcome is the search router's observer. A provider is rejected from a
@@ -215,11 +255,7 @@ func (o *operationalAlerts) searchOutcome(selected []string, name string, err er
 	case provider.IsDefinitiveRejection(err):
 		o.searchRejected[name] = true
 	}
-	o.updateSearchLocked()
-}
-
-func (o *operationalAlerts) updateSearchLocked() {
-	open := o.bootRejected || len(o.searchRejected) > 0
+	open := len(o.searchRejected) > 0
 	if open == o.searchOpen {
 		return
 	}
@@ -231,12 +267,12 @@ func (o *operationalAlerts) updateSearchLocked() {
 	}
 }
 
-// failureTracker raises an incident when a part of it fails limit times in a
-// row with at least span between the first and the latest failure, and
-// resolves it once no part is failing. It calls raise and resolve only when
-// that changes, and is safe for concurrent use.
+// failureTracker raises an incident when a part of it has failureLimit counted
+// failures in a row with at least span between the first and the latest
+// failure, and resolves it once no part is failing (see the limits above). It
+// calls raise and resolve only when that changes, and is safe for concurrent
+// use.
 type failureTracker struct {
-	limit   int
 	span    time.Duration
 	now     func() time.Time
 	raise   func()
@@ -250,7 +286,9 @@ type failureTracker struct {
 
 type streak struct {
 	count int
-	first time.Time
+	// first and counted are the first and the latest counted failure; latest
+	// is the latest one, counted or not.
+	first, counted, latest time.Time
 }
 
 func (t *failureTracker) failure(part string) {
@@ -258,12 +296,16 @@ func (t *failureTracker) failure(part string) {
 	defer t.mu.Unlock()
 	now := t.now()
 	s := t.parts[part]
-	if s.count == 0 {
-		s.first = now
+	switch {
+	case s.count == 0:
+		s = streak{count: 1, first: now, counted: now}
+	case now.Sub(s.counted) >= failureSeparation:
+		s.count++
+		s.counted = now
 	}
-	s.count++
+	s.latest = now
 	t.parts[part] = s
-	if !t.open && s.count >= t.limit && now.Sub(s.first) >= t.span {
+	if !t.open && s.count >= failureLimit && now.Sub(s.first) >= t.span {
 		t.open = true
 		t.raise()
 	}
@@ -273,6 +315,12 @@ func (t *failureTracker) success(part string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.parts, part)
+	now := t.now()
+	for name, s := range t.parts {
+		if now.Sub(s.latest) > failureExpiry {
+			delete(t.parts, name)
+		}
+	}
 	if t.open && len(t.parts) == 0 {
 		t.open = false
 		t.resolve()
