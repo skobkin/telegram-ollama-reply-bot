@@ -8,27 +8,42 @@
 <section class="card">
   <p>Effective source: <strong>{{.Source}}</strong></p>
   {{if .NoBody}}<p>No decision instructions are set.</p>{{end}}
-  <form method="post" action="{{.Action}}">
+  <form method="post" action="{{.Action}}" id="prompt-form">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <input type="hidden" name="before" value="{{.Before}}">
     <label for="prompt-body">Text</label>
     <textarea name="body" id="prompt-body" class="prompt-body" rows="18" spellcheck="false" autocomplete="off" required>
 {{.Body}}</textarea>
     <p class="muted">At most {{.Limit}} bytes.{{if .IsInstructions}} Plain text, saved without blank space around it.{{else}} A Go template; it is checked before it is saved.{{end}}</p>
+    {{/* Preview stays first: Enter on a comparison's radio presses the form's first button. */}}
+    <button type="submit" class="button-secondary" formaction="{{.Action}}/preview" formnovalidate>Preview changes</button>
     <button type="submit" class="button-primary">Save</button>
   </form>
 </section>
 <section class="card">
-  <h2>Saved text compared with {{.DiffBase}}</h2>
-  {{if .TooLarge}}
-  <p>The texts are too large to diff.</p>
-  {{else if .Same}}
-  <p>{{if .DiffNone}}No difference.{{else}}This is the same as {{.DiffBase}}.{{end}}</p>
-  {{else}}
-  <pre class="diff" aria-label="Lines that differ from {{.DiffBase}}">{{range .Diff}}{{if .Skipped}}<span class="diff-line diff-skip">… {{.Skipped}} unchanged lines …</span>{{else}}<span class="diff-line {{.Class}}">{{.Mark}} {{.Text}}</span>{{end}}
+  <h2>Changes in the editor's text</h2>
+  <div class="diff-tabs">
+    {{if gt (len .Diffs) 1}}
+    {{range .Diffs}}
+    <input type="radio" class="diff-tab-input visually-hidden" name="diff_tab" value="{{.Key}}" id="diff-tab-{{.Key}}" form="prompt-form"{{if eq .Key $.Data.Tab}} checked{{end}}>
+    <label class="diff-tab" for="diff-tab-{{.Key}}">{{.Tab}}</label>
+    {{end}}
+    {{end}}
+    {{range .Diffs}}
+    <div class="diff-panel diff-panel-{{.Key}}">
+      <h3>Compared with {{.Against}}</h3>
+      {{if .TooLarge}}
+      <p>The texts are too large to diff.</p>
+      {{else if .Same}}
+      <p>{{if .None}}No difference.{{else}}This is the same as {{.Against}}.{{end}}</p>
+      {{else}}
+      <pre class="diff" aria-label="Lines that differ from {{.Against}}">{{range .Rows}}{{if .Skipped}}<span class="diff-line diff-skip">… {{.Skipped}} unchanged lines …</span>{{else}}<span class="diff-line {{.Class}}">{{.Mark}} {{.Text}}</span>{{end}}
 {{end}}</pre>
-  <p class="muted">Lines marked + are in the saved text only, lines marked - are in {{.DiffBase}} only.</p>
-  {{end}}
+      <p class="muted">Lines marked + are in the editor's text only, lines marked - are in {{.Against}} only.</p>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
 </section>
 {{if .CanReset}}
 <section class="card">

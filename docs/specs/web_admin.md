@@ -98,8 +98,9 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | POST | `/global/settings/edit` | Back from the review to the form with the changes in it. |
 | POST | `/global/settings/save` | Applies the reviewed changes as one batch. A stale field gives 409 and the review again. |
 | GET | `/global/prompts` | The prompt templates and the decision instructions, with their source. |
-| GET | `/global/prompts/{feature}` | Editor with the diff against the built-in text (instructions: against no instructions). |
+| GET | `/global/prompts/{feature}` | Editor with the diffs against the built-in text (instructions: against no instructions) and the saved text. |
 | POST | `/global/prompts/{feature}` | Saves one prompt (section 8). |
+| POST | `/global/prompts/{feature}/preview` | Shows the editor with the diffs of the submitted text. Nothing is written. |
 | POST | `/global/prompts/{feature}/reset` | Restores the built-in template, or clears the decision instructions. |
 | GET | `/global/profiles` | Interaction profiles: built-in and named custom ones, with actions, thresholds, where each is used, and a copy form per row. Present only when the profile catalog is wired. |
 | POST | `/global/profiles` | Creates a custom profile as a copy (`copy_from`, `name`); a refused name is re-rendered with 422. |
@@ -123,8 +124,9 @@ non-zero int64; anything else is a 404). A chat the bot has not seen opens as `c
 | POST | `/chats/{id}/settings/edit` | As the global edit. |
 | POST | `/chats/{id}/settings/save` | As the global save, for the chat's overrides. |
 | GET | `/chats/{id}/prompts` | The chat's prompts. |
-| GET | `/chats/{id}/prompts/{feature}` | Editor with the diff against the global prompt. |
+| GET | `/chats/{id}/prompts/{feature}` | Editor with the diffs against the global prompt and the saved text. |
 | POST | `/chats/{id}/prompts/{feature}` | Saves one chat prompt. |
+| POST | `/chats/{id}/prompts/{feature}/preview` | As the global preview. |
 | POST | `/chats/{id}/prompts/{feature}/reset` | Removes the chat's template or instructions, so the global one applies. |
 | GET | `/chats/{id}/reset/{kind}` | Confirmation for `settings` (overrides only, prompts stay) or `all`. |
 | POST | `/chats/{id}/reset/{kind}` | Runs the reset, only with `confirm=1`; otherwise it changes nothing and redirects to the confirmation. |
@@ -407,15 +409,23 @@ paused.
 - Global and chat prompts list the prompt templates and the decision instructions with their source (built-in, global,
   chat, or none for instructions). A prompt is saved on its own, not through the settings form, because it is saved one
   at a time with a diff.
-- The editor shows a text area and a line diff of the text against its base: the built-in template (global scope), the
-  global template (chat scope), or the global instructions (chat instructions). The diff is drawn by the server with
-  three lines of context; a side over 2000 lines is not diffed and the page says so.
+- The editor shows a text area and line diffs of the text in it, against two things: the base (the built-in template
+  in global scope, the global template in chat scope, the global instructions for chat instructions, nothing for global
+  instructions) and the saved text. They are two tabs made of radio buttons and CSS, without script; without the
+  stylesheet both read one after the other. When nothing is stored in the scope the two would be the same, so only the
+  base diff is shown. The diffs are drawn by the server with three lines of context; line endings do not count, the
+  instructions are trimmed as saving trims them, and a diff with a side over 2000 lines is not drawn and says so.
+- **Preview changes** posts the editor to `.../{feature}/preview`, which renders the same page with the diffs of the
+  submitted text and the selected tab. It writes, logs and audits nothing, and has the same session, CSRF, origin and
+  size checks as saving. An invalid text is 200 with the validation error next to the diffs. The form keeps the hash it
+  was opened with, and the page warns when the saved text has changed since.
 - Save is compare-and-set. The form carries a hash of the text it was rendered from. A different hash refuses the save
   with 409 and shows the current text. The service repeats the check atomically with the write (`ErrPromptChanged`), so
   a change between the page's read and the write is refused as well. Templates are validated with `ValidatePromptBody`
   (limit 32 KiB, `adminconfig.PromptBodyLimit`), instructions by their field spec; a failure is 422 with the text kept.
-  The browser's CRLF is normalized to LF. Saving the text already in effect is "no changes", so a copy of the built-in
-  or global text is never frozen.
+  The browser's CRLF is normalized to LF. Saving the text already in effect is "no changes", so saving an unchanged editor
+  never freezes a copy of the built-in or global text. A stored text can still equal its base, for example when it was
+  edited back to it.
 - Reset restores the built-in template (global), removes the chat's template or instructions (chat), or clears the
   global instructions, as the Telegram menu does. Saves and resets log one Info line each (the feature and the chat ID,
   0 for global), never the prompt text.

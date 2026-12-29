@@ -723,6 +723,19 @@ a.tile--link:hover { border-color: var(--accent); background: var(--hover-bg); }
 .diff-del { background: var(--error-bg); }
 .diff-skip { color: var(--muted); font-style: italic; }
 
+/* Comparison tabs (templates/prompt_edit.html): a hidden radio and its label
+   per tab, then the panels, all siblings. Without this stylesheet the radios
+   show and both panels read one after the other. */
+.diff-tabs { position: relative; }
+.diff-tab { display: inline-flex; align-items: center; min-height: var(--ctl-h); margin-right: var(--sp-1); padding: 0 var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: var(--fs-sm); cursor: pointer; }
+.diff-tab:hover { background: var(--hover-bg); }
+.diff-tab-input:checked + .diff-tab { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.diff-tab-input:focus-visible + .diff-tab { outline: var(--focus-ring); outline-offset: 2px; }
+#diff-tab-base:checked ~ .diff-panel-saved, #diff-tab-saved:checked ~ .diff-panel-base { display: none; }
+@media (forced-colors: active) {
+  .diff-tab-input:checked + .diff-tab { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
 /* ===== 14. Statistics (internal/web/stats, templates/partials_charts.html) ===== */
 
 .subtext { color: var(--muted); font-size: var(--fs-sm); margin: var(--sp-1) 0 var(--sp-3); }

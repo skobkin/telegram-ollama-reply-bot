@@ -97,9 +97,11 @@ func normalizeNewlines(s string) string {
 type promptState struct {
 	body   string
 	source adminconfig.PromptSource
-	// base is what the diff compares the body with, and what it is called.
+	// base is what the body is compared with, what it is called and the label
+	// of its tab.
 	base     string
 	baseName string
+	baseTab  string
 	baseNone bool
 }
 
@@ -130,6 +132,7 @@ func (s *Server) registerPromptRoutes() {
 		s.handle("GET "+sc.prefix, p.serve(sc.scope, p.list))
 		s.handle("GET "+sc.prefix+"/{feature}", p.serve(sc.scope, p.edit))
 		s.handle("POST "+sc.prefix+"/{feature}", p.serve(sc.scope, p.save))
+		s.handle("POST "+sc.prefix+"/{feature}/preview", p.serve(sc.scope, p.preview))
 		s.handle("POST "+sc.prefix+"/{feature}/reset", p.serve(sc.scope, p.reset))
 	}
 }
@@ -186,7 +189,7 @@ func (p *promptPages) state(ctx context.Context, sc promptScope, feature adminco
 
 	if sc.global() {
 		st.base, _ = admin.BuiltinPrompt(feature)
-		st.baseName = "the built-in template"
+		st.baseName, st.baseTab = "the built-in template", "Against built-in"
 
 		return st, nil
 	}
@@ -196,9 +199,9 @@ func (p *promptPages) state(ctx context.Context, sc promptScope, feature adminco
 		return promptState{}, err
 	}
 
-	st.baseName = "the global template"
+	st.baseName, st.baseTab = "the global template", "Against global text"
 	if source == adminconfig.PromptSourceBuiltin {
-		st.baseName = "the built-in template"
+		st.baseName, st.baseTab = "the built-in template", "Against built-in"
 	}
 
 	return st, nil
@@ -220,16 +223,16 @@ func (p *promptPages) instructionsState(ctx context.Context, sc promptScope) (pr
 	}
 
 	if sc.global() {
-		st.baseNone, st.baseName = true, "no instructions"
+		st.baseNone, st.baseName, st.baseTab = true, "no instructions", "Against no instructions"
 
 		return st, nil
 	}
 
 	st.base = global.DecisionInstructions
-	st.baseName, st.baseNone = "the global instructions", st.base == ""
+	st.baseName, st.baseTab, st.baseNone = "the global instructions", "Against global instructions", st.base == ""
 
 	if st.baseNone {
-		st.baseName = "no instructions"
+		st.baseName, st.baseTab = "no instructions", "Against no instructions"
 	}
 
 	view, err := admin.EffectiveChatConfig(ctx, sc.chatID)
@@ -315,6 +318,47 @@ type diffView struct {
 	Skipped int
 }
 
+// The comparisons of the editor, as the values of its diff_tab radios.
+const (
+	diffTabBase  = "base"
+	diffTabSaved = "saved"
+)
+
+// promptDiff is one comparison of the text in the editor.
+type promptDiff struct {
+	// Key is the tab's value, Tab its label and Against what the text is
+	// compared with.
+	Key     string
+	Tab     string
+	Against string
+	// None marks a base of no text at all.
+	None     bool
+	Same     bool
+	TooLarge bool
+	Rows     []diffView
+}
+
+// diffOf compares draft with base. Line endings do not count, and equal texts
+// are the same whatever their size.
+func diffOf(base, draft string) promptDiff {
+	base, draft = normalizeNewlines(base), normalizeNewlines(draft)
+
+	var d promptDiff
+
+	switch {
+	case base == draft:
+		d.Same = true
+	case !diffFits(base, draft):
+		d.TooLarge = true
+	default:
+		for _, row := range collapseDiff(lineDiff(base, draft), diffContextLines) {
+			d.Rows = append(d.Rows, newDiffView(row))
+		}
+	}
+
+	return d
+}
+
 // PromptEditData is the data of prompt_edit.html.
 type PromptEditData struct {
 	Name           string
@@ -323,21 +367,21 @@ type PromptEditData struct {
 	Label          string
 	IsInstructions bool
 	// Body is what the text area holds; Before is the hash of the saved text
-	// it was rendered from.
+	// the editor was opened with.
 	Body   string
 	Before string
 	Source string
 	Limit  int
 	NoBody bool
-	// Error is a validation message, Notice a refused stale save.
+	// Error is a validation message, Notice that the saved text has changed
+	// under the editor.
 	Error  string
 	Notice string
 
-	DiffBase string
-	DiffNone bool
-	Same     bool
-	TooLarge bool
-	Diff     []diffView
+	// Diffs compares Body with the base and, when the scope stores a text of
+	// its own, with that; Tab is the selected one.
+	Diffs []promptDiff
+	Tab   string
 
 	CanReset     bool
 	ResetPath    string
@@ -345,36 +389,25 @@ type PromptEditData struct {
 	ResetWarning string
 }
 
-func (p *promptPages) editData(sc promptScope, feature adminconfig.PromptFeature, st promptState) PromptEditData {
+// editData is the editor with body in its text area, compared with what st
+// holds; an unknown tab selects the comparison with the base.
+func (p *promptPages) editData(sc promptScope, feature adminconfig.PromptFeature, st promptState, body, tab string) PromptEditData {
 	d := PromptEditData{
 		Name:           sc.name(),
 		ListHref:       sc.path(""),
 		Action:         sc.path("/" + string(feature)),
 		Label:          adminconfig.PromptFeatureLabel(feature),
 		IsInstructions: feature == instructionsFeature,
-		Body:           st.body,
+		Body:           body,
 		Before:         hashBody(st.body),
 		Source:         promptSourceLabel(st.source),
 		Limit:          adminconfig.PromptBodyLimit,
 		NoBody:         feature == instructionsFeature && st.body == "",
-		DiffBase:       st.baseName,
-		DiffNone:       st.baseNone,
+		Tab:            diffTabBase,
 	}
 
 	if d.IsInstructions {
 		d.Limit = p.instructionsLimit(sc)
-	}
-
-	// Equal texts are the same whatever their size; line endings do not count.
-	switch {
-	case normalizeNewlines(st.base) == normalizeNewlines(st.body):
-		d.Same = true
-	case !diffFits(st.base, st.body):
-		d.TooLarge = true
-	default:
-		for _, row := range collapseDiff(lineDiff(st.base, st.body), diffContextLines) {
-			d.Diff = append(d.Diff, newDiffView(row))
-		}
 	}
 
 	own := adminconfig.PromptSourceGlobal
@@ -382,11 +415,33 @@ func (p *promptPages) editData(sc promptScope, feature adminconfig.PromptFeature
 		own = adminconfig.PromptSourceChat
 	}
 
-	if st.source == own {
-		d.CanReset = true
-		d.ResetPath = sc.path("/" + string(feature) + "/reset")
-		d.ResetLabel, d.ResetWarning = resetTexts(sc, feature)
+	// Saving trims the instructions, so compare what would be stored.
+	draft := body
+	if d.IsInstructions {
+		draft = strings.TrimSpace(draft)
 	}
+
+	base := diffOf(st.base, draft)
+	base.Key, base.Tab, base.Against, base.None = diffTabBase, st.baseTab, st.baseName, st.baseNone
+	d.Diffs = []promptDiff{base}
+
+	// With nothing stored here the saved text is the base itself, and there
+	// is nothing to reset.
+	if st.source != own {
+		return d
+	}
+
+	saved := diffOf(st.body, draft)
+	saved.Key, saved.Tab, saved.Against = diffTabSaved, "Against saved", "the saved text"
+	d.Diffs = append(d.Diffs, saved)
+
+	if tab == diffTabSaved {
+		d.Tab = diffTabSaved
+	}
+
+	d.CanReset = true
+	d.ResetPath = sc.path("/" + string(feature) + "/reset")
+	d.ResetLabel, d.ResetWarning = resetTexts(sc, feature)
 
 	return d
 }
@@ -451,7 +506,7 @@ func (p *promptPages) edit(w http.ResponseWriter, r *http.Request, sc promptScop
 		return
 	}
 
-	p.srv.page(w, r, "prompt_edit", p.editData(sc, feature, st))
+	p.srv.page(w, r, "prompt_edit", p.editData(sc, feature, st, st.body, ""))
 }
 
 // validate checks a submitted body and returns what would be stored. A failure
@@ -491,7 +546,7 @@ func (p *promptPages) staleEditor(w http.ResponseWriter, r *http.Request, sc pro
 		return
 	}
 
-	data := p.editData(sc, feature, st)
+	data := p.editData(sc, feature, st, st.body, "")
 	data.Notice = "This text changed since you opened the editor, so your changes were not saved. The current text is shown; make your changes again."
 	p.srv.pageStatus(w, r, http.StatusConflict, "prompt_edit", data)
 }
@@ -525,8 +580,8 @@ func (p *promptPages) save(w http.ResponseWriter, r *http.Request, sc promptScop
 			return
 		}
 
-		data := p.editData(sc, feature, st)
-		data.Body, data.Error = body, input.Error()
+		data := p.editData(sc, feature, st, body, r.PostFormValue("diff_tab"))
+		data.Error = input.Error()
 		p.srv.pageStatus(w, r, http.StatusUnprocessableEntity, "prompt_edit", data)
 
 		return
@@ -568,6 +623,40 @@ func (p *promptPages) save(w http.ResponseWriter, r *http.Request, sc promptScop
 	p.srv.logger.Info("web prompt saved", "feature", string(feature), "chat_id", sc.chatID)
 	p.srv.flash(r, Flash{Kind: "ok", Text: notice})
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// preview shows the submitted text with its comparisons and writes nothing.
+func (p *promptPages) preview(w http.ResponseWriter, r *http.Request, sc promptScope, feature adminconfig.PromptFeature) {
+	st, err := p.state(r.Context(), sc, feature)
+	if err != nil {
+		p.fail(w, r, "preview", sc, feature, err)
+
+		return
+	}
+
+	body := normalizeNewlines(r.PostFormValue("body"))
+	data := p.editData(sc, feature, st, body, r.PostFormValue("diff_tab"))
+
+	if _, err := p.validate(sc, feature, body); err != nil {
+		var input inputError
+		if !errors.As(err, &input) {
+			p.fail(w, r, "preview", sc, feature, err)
+
+			return
+		}
+
+		data.Error = input.Error()
+	}
+
+	// The form keeps the hash it was opened with, so that a save after the
+	// preview is still refused when the text changed in between.
+	data.Before = r.PostFormValue("before")
+	if data.Before != hashBody(st.body) {
+		data.Notice = "This text changed since you opened the editor, and saving will be refused. " +
+			"Copy your text, reload the page and make your changes again."
+	}
+
+	p.srv.page(w, r, "prompt_edit", data)
 }
 
 // write stores body, provided the text is still the one in st.
