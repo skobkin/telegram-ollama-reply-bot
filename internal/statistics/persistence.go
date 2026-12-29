@@ -183,6 +183,11 @@ type PersisterConfig struct {
 	// Report receives actionable persistence errors (the app wires Sentry).
 	// Optional.
 	Report func(error)
+	// Health hears how each save of a dataset ended at the store: nil for a
+	// success, the store's error for a failure. A clean dataset, a snapshot
+	// that never reached the store and a cancelled save are not reported.
+	// Optional; unlike Report it also tells a recovery.
+	Health func(dataset string, err error)
 	// Now overrides the wall clock. Nil means time.Now.
 	Now func() time.Time
 }
@@ -468,6 +473,8 @@ func (p *Persister) flushEntryFinal(ctx context.Context, e *persistEntry) error 
 		SavedAt:       now,
 	})
 	if err != nil {
+		p.health(ctx, e, err)
+
 		return p.writeFailed(e, fmt.Errorf("save statistics snapshot: %w", err))
 	}
 	if !applied {
@@ -480,6 +487,7 @@ func (p *Persister) flushEntryFinal(ctx context.Context, e *persistEntry) error 
 		return nil
 	}
 
+	p.health(ctx, e, nil)
 	e.ds.Acknowledge(pair)
 	p.mu.Lock()
 	e.durable = pair
@@ -494,6 +502,13 @@ func (p *Persister) flushEntryFinal(ctx context.Context, e *persistEntry) error 
 	}
 
 	return nil
+}
+
+// health calls the Health hook, unless the save was cancelled (shutdown).
+func (p *Persister) health(ctx context.Context, e *persistEntry, err error) {
+	if p.cfg.Health != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		p.cfg.Health(e.ds.Name(), err)
+	}
 }
 
 // writeFailed keeps the dataset dirty (nothing is discarded) and marks the
