@@ -39,17 +39,9 @@ func classifyProviderError(err error) error {
 		result.sentinel = context.DeadlineExceeded
 	}
 
-	// A body the client cannot fully parse arrives as a RequestError wrapping
-	// an APIError without a status, so both are consulted.
-	var requestErr *openai.RequestError
-	if errors.As(err, &requestErr) {
-		result.status = requestErr.HTTPStatusCode
-	}
+	result.status = httpStatusOf(err)
 	var apiErr *openai.APIError
 	if errors.As(err, &apiErr) {
-		if apiErr.HTTPStatusCode != 0 {
-			result.status = apiErr.HTTPStatusCode
-		}
 		result.kind = identifierOf(apiErr.Type)
 		switch code := apiErr.Code.(type) {
 		case string:
@@ -60,6 +52,23 @@ func classifyProviderError(err error) error {
 	}
 
 	return result
+}
+
+// httpStatusOf returns the HTTP status of a failed backend request, 0 when
+// the backend gave no answer. A body the client cannot fully parse arrives as
+// a RequestError wrapping an APIError without a status, so both are consulted.
+func httpStatusOf(err error) int {
+	status := 0
+	var requestErr *openai.RequestError
+	if errors.As(err, &requestErr) {
+		status = requestErr.HTTPStatusCode
+	}
+	var apiErr *openai.APIError
+	if errors.As(err, &apiErr) && apiErr.HTTPStatusCode != 0 {
+		status = apiErr.HTTPStatusCode
+	}
+
+	return status
 }
 
 func identifierOf(value string) string {

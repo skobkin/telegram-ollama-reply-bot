@@ -13,6 +13,8 @@ import (
 
 	"telegram-ollama-reply-bot/internal/config"
 	"telegram-ollama-reply-bot/internal/statistics"
+
+	openai "github.com/sashabaranov/go-openai"
 )
 
 // captureObserver keeps every observation and reports them as recorded.
@@ -315,6 +317,7 @@ func TestObservationCarriesNoContent(t *testing.T) {
 	allowed := map[string]reflect.Kind{
 		"Kind": reflect.String, "Origin": reflect.String, "Model": reflect.String, "Duration": reflect.Int64,
 		"Outcome": reflect.String, "PromptTokens": reflect.Int64, "CompletionTokens": reflect.Int64, "HasUsage": reflect.Bool,
+		"BackendUnavailable": reflect.Bool,
 	}
 	typ := reflect.TypeOf(statistics.LLMObservation{})
 	if typ.NumField() != len(allowed) {
@@ -355,5 +358,48 @@ func TestOriginContext(t *testing.T) {
 	}
 	if got := OriginFromContext(ContextWithOrigin(ctx, OriginExplicit), OriginProactive); got != OriginExplicit {
 		t.Fatalf("carried = %q", got)
+	}
+}
+
+func TestObservationMarksAnUnavailableBackend(t *testing.T) {
+	t.Parallel()
+
+	status := func(code int) error { return &openai.APIError{HTTPStatusCode: code, Message: "SECRET-ERROR-TEXT"} }
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"ok", nil, false},
+		{"deadline", fmt.Errorf("transport: %w", context.DeadlineExceeded), true},
+		{"canceled", fmt.Errorf("transport: %w", context.Canceled), false},
+		{"transport", errors.New("dial tcp: connection refused"), true},
+		{"request error 502", &openai.RequestError{HTTPStatusCode: 502, Err: errors.New("bad gateway")}, true},
+		{"500", status(500), true},
+		{"503", status(503), true},
+		{"401", status(401), true},
+		{"402", status(402), true},
+		{"403", status(403), true},
+		{"404", status(404), true},
+		{"400", status(400), false},
+		{"422", status(422), false},
+		{"429", status(429), false},
+		{"no choices", ErrNoChoices, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			backend := okBackend()
+			backend.generateErr = tc.err
+			observer := &captureObserver{}
+			_, _ = observedService(backend, observer).Generate(context.Background(), Request{
+				Feature: FeatureChat, Model: "m", Messages: []Message{TextMessage(RoleUser, "hi")},
+			})
+
+			if len(observer.obs) != 1 || observer.obs[0].BackendUnavailable != tc.want {
+				t.Fatalf("observations = %+v, want one with BackendUnavailable %v", observer.obs, tc.want)
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"telegram-ollama-reply-bot/internal/statistics"
@@ -66,6 +67,8 @@ func (s *Service) observe(req Request, started time.Time, resp Response, err err
 		Model:    req.Model,
 		Duration: time.Since(started),
 		Outcome:  observationOutcome(err),
+
+		BackendUnavailable: backendUnavailable(err),
 	}
 	if err == nil {
 		obs.PromptTokens = int64(resp.Usage.PromptTokens)
@@ -106,6 +109,30 @@ func observationOutcome(err error) statistics.LLMOutcome {
 		return statistics.LLMOutcomeCanceled
 	default:
 		return statistics.LLMOutcomeFailed
+	}
+}
+
+// backendUnavailable reports whether a failed request says that the backend
+// cannot serve requests: a timeout, no answer at all, a server error, or a
+// refusal of the credentials, the account or the model (401 to 404). A
+// cancellation and any other answer (a bad request, a rate limit, no
+// choices) say nothing about that. It feeds the admin alert (#230), and needs
+// the raw error: the classified one is built later.
+func backendUnavailable(err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, context.DeadlineExceeded):
+		return true
+	case errors.Is(err, context.Canceled), errors.Is(err, ErrNoChoices):
+		return false
+	}
+
+	switch status := httpStatusOf(err); status {
+	case 0, http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
+		return true
+	default:
+		return status >= http.StatusInternalServerError
 	}
 }
 

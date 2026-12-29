@@ -112,6 +112,9 @@ type LLMObservation struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	HasUsage         bool
+	// BackendUnavailable marks a failure that says the backend cannot serve
+	// requests. It is not aggregated: the admin alert reads it (#230).
+	BackendUnavailable bool
 }
 
 // llmKey is one aggregation identity.
