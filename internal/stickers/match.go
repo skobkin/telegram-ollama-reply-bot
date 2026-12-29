@@ -149,12 +149,13 @@ func (q parsedQuery) unaskedNegation(it indexed) bool {
 }
 
 // covers reports whether it is surely meant: every emoji is the sticker's,
-// every word is in a whole tag, the id or the description, nothing is negated
-// unasked, and the evidence is more than a single word of the description
+// every word is in a whole tag, the id or the description, no word that rests on
+// the id or the description is negated unasked (tags and emoji are labels that
+// stand on their own), and the evidence is more than a single word of the description
 // (one-letter words do not count). A query with neither words nor emoji covers
 // nothing.
 func (q parsedQuery) covers(it indexed) bool {
-	if q.unaskedNegation(it) || slices.ContainsFunc(q.emoji, func(emoji string) bool { return emoji != it.emoji }) {
+	if slices.ContainsFunc(q.emoji, func(emoji string) bool { return emoji != it.emoji }) {
 		return false
 	}
 	strong := len(q.emoji) > 0
@@ -167,7 +168,7 @@ func (q parsedQuery) covers(it indexed) bool {
 			}
 		}
 	}
-	described := 0
+	described, untagged := 0, false
 	for _, word := range q.words {
 		_, inTag := tagged[word]
 		_, inID := it.idTokens[word]
@@ -176,10 +177,11 @@ func (q parsedQuery) covers(it indexed) bool {
 			return false
 		}
 		strong = strong || inID
+		untagged = untagged || !inTag
 		if inDesc && utf8.RuneCountInString(word) > 1 {
 			described++
 		}
 	}
 
-	return strong || described >= 2
+	return (strong || described >= 2) && (!untagged || !q.unaskedNegation(it))
 }

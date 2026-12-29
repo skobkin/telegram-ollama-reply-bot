@@ -211,6 +211,15 @@ func TestMatchEmojiForms(t *testing.T) {
 	}
 }
 
+func TestMatchSendsByEmojiDespiteANegatedDescription(t *testing.T) {
+	entry := annotated("u1", "fox_dunno", "Fox shrugging, doesn't know")
+	entry.Emoji = "🤷"
+	idx := BuildIndex(stateFrom(t, entry))
+	if got := idx.Match("🤷", 5); got.Kind != MatchClear {
+		t.Errorf("got %s, want %s", got.Kind, MatchClear)
+	}
+}
+
 func TestMatchNeverSendsAnUnaskedNegation(t *testing.T) {
 	cases := []struct {
 		id, desc string
@@ -231,7 +240,10 @@ func TestMatchNeverSendsAnUnaskedNegation(t *testing.T) {
 		{id: "fox_care", desc: "Fox doesn’t care", query: "doesn't care", kind: MatchClear},
 		{id: "fox_care", desc: "Fox doesn't care", query: "doesn't", kind: MatchChoice},
 		{id: "fox_care", desc: "Fox never cares", query: "not cares", kind: MatchChoice},
-		{id: "fox_happy", desc: "Нет, никогда", tags: []string{"happy"}, query: "happy", kind: MatchChoice},
+		// A whole tag is a label: the description does not overrule it.
+		{id: "fox_dunno", desc: "Fox shrugging, doesn't know", tags: []string{"shrug", "не знаю"}, query: "shrug", kind: MatchClear},
+		{id: "fox_dunno", desc: "Fox shrugging, doesn't know", tags: []string{"shrug", "не знаю"}, query: "не знаю", kind: MatchClear},
+		{id: "fox_dunno", desc: "Fox shrugging, doesn't know", tags: []string{"shrug"}, query: "shrug know", kind: MatchChoice},
 		// One-letter words are no evidence.
 		{id: "fox_letter", desc: "A plan b", query: "a b", kind: MatchChoice},
 	}
