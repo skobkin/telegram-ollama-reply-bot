@@ -155,7 +155,6 @@ func verifyStartupModels(ctx context.Context, main, image *llm.Service, imageChe
 // selected or not served, and reports whether any was. A missing model does
 // not stop the boot: the admin picks one in the menu, and until then the
 // feature replies that no model is selected or stays quiet.
-// TODO(#230): raise a models.unavailable adminalert incident here as well.
 func reportMissingModels(result map[string]bool, logger *slog.Logger) bool {
 	missing := make([]string, 0, len(result))
 	for feature, available := range result {
@@ -623,8 +622,9 @@ func Run(ctx context.Context) (runErr error) {
 	dispatcher.Start(ctx)
 	shutdown.dispatcher = dispatcher
 
-	// Admin alerts go out through their own Telegram client. The alerter exists
-	// for both backends; only the remote one has alert sources.
+	// Admin alerts go out through their own Telegram client. The alerter and
+	// the operational sources exist for both backends; the history ones only
+	// for the remote one.
 	alerter, err := newHistoryAlerter(cfg, scrubber, logManager, dispatcher)
 	if err != nil {
 		logger.Error("admin alerts initialization failed", "error", err)
@@ -634,18 +634,30 @@ func Run(ctx context.Context) (runErr error) {
 	}
 	shutdown.alerter = alerter
 	alerts := &historyAlerts{alerter: alerter, logger: logger, capture: captureSentryMessage}
+	ops, err := newOperationalAlerts(alerter, time.Now)
+	if err != nil {
+		logger.Error("operational alerts registration failed", "error", err)
+		sentry.CaptureException(err)
+
+		return err
+	}
 	// The monitor and the outbox outlive ctx, to the final flush; from the
-	// shutdown signal on, the daemon going away raises nothing.
+	// shutdown signal on, the daemon going away and failing operations raise
+	// nothing.
 	context.AfterFunc(ctx, alerts.beginShutdown)
+	context.AfterFunc(ctx, ops.beginShutdown)
+	if !hasAlertRecipients(cfg.Bot.AdminIDs) {
+		logger.Warn("no administrators configured: admin alerts go only to logs and Sentry")
+	}
+	// The boot probe of the search providers ran before the alerter existed.
+	ops.searchRejectedAtBoot(len(rejectedSearch))
+	searchRouter.SetObserver(ops.searchOutcome)
 	if cfg.State.Backend == config.StateBackendRemote {
 		if err := registerHistoryAlerts(alerter); err != nil {
 			logger.Error("history alerts registration failed", "error", err)
 			sentry.CaptureException(err)
 
 			return err
-		}
-		if !hasAlertRecipients(cfg.Bot.AdminIDs) {
-			logger.Warn("no administrators configured: history service alerts go only to logs and Sentry")
 		}
 	}
 
@@ -678,13 +690,17 @@ func Run(ctx context.Context) (runErr error) {
 	// Reminder delivery respects the access policy. Admin DMs are always
 	// deliverable (positive chat IDs are private chats; only admin-owned ones
 	// are exempt), ordinary chats go through the same decision as messages.
-	reminderService := reminders.NewService(persistentStore, eventAPI, cfg.Bot.AdminIDs, func(ctx context.Context, chatID int64) (bool, error) {
+	reminderService := reminders.NewService(ops.reminderStore(persistentStore), eventAPI, cfg.Bot.AdminIDs, func(ctx context.Context, chatID int64) (bool, error) {
 		if chatID > 0 && slices.Contains(cfg.Bot.AdminIDs, chatID) {
 			return true, nil
 		}
 
-		return adminService.ShouldAllowChat(ctx, chatID, false)
+		allowed, err := adminService.ShouldAllowChat(ctx, chatID, false)
+		ops.database(ctx, databasePartAccessCheck, err)
+
+		return allowed, err
 	}, logManager.Logger("reminders"))
+	reminderService.AttachDeliveryRejectedNotifier(ops.reminderDeliveryRejected)
 	// Admin schedule actions (pause, resume, remove) are audited (#117).
 	reminderService.SetAuditRecorder(auditService)
 	// The scheduler runs scheduled tasks, which use the bot, the previews and
@@ -699,6 +715,9 @@ func Run(ctx context.Context) (runErr error) {
 		if err := reminderService.Run(schedulerCtx); err != nil {
 			logger.Error("reminder scheduler exited with error", "error", err)
 			sentry.CaptureException(err)
+			if schedulerCtx.Err() == nil {
+				ops.schedulerStopped()
+			}
 		}
 	}()
 	mcpManager, err := mcp.NewFromConfig(ctx, cfg.MCP, logManager.Logger("mcp"))
@@ -752,6 +771,9 @@ func Run(ctx context.Context) (runErr error) {
 	// collector's LLM dataset. The observed System One client is shared by
 	// the decision tools and the interaction engine.
 	connectLLMMetrics(statsCollector, llmc, imageLLM)
+	// The one observer slot of the main service also feeds the alert on a
+	// failing chat model (#230).
+	llmc.SetObserver(ops.llmObserver(statsCollector))
 	systemOneDecisions := observedSystemOne{inner: systemOneClient, observer: statsCollector}
 	// Decision tools are registered statically when the System One backend
 	// is configured; their per-turn availability additionally requires an
@@ -770,6 +792,9 @@ func Run(ctx context.Context) (runErr error) {
 		Store:  statisticsSnapshotStore{store: persistentStore},
 		Logger: logManager.Logger("statistics/persistence"),
 		Report: func(err error) { sentry.CaptureException(err) },
+		Health: func(dataset string, err error) {
+			ops.database(context.Background(), "statistics:"+dataset, err)
+		},
 	}, statsCollector)
 	if err := statsPersister.Restore(ctx); err != nil {
 		logger.Error("failed to restore persistent statistics", "error", err)
@@ -801,6 +826,10 @@ func Run(ctx context.Context) (runErr error) {
 	// The bot works with the identity verified at startup. It is set before the
 	// scheduler or the tools can record a bot message, and before Run.
 	botService.SetIdentity(botUser)
+	botService.SetDatabaseHealth(func(op string, err error) {
+		// The bot reports no cancelled update, so the context says nothing.
+		ops.database(context.Background(), op, err)
+	})
 	// The update gate follows the history availability; reactions held for a
 	// queued bot message are replayed once the outbox stores it.
 	botService.SetAvailability(backend.availability)
@@ -1006,6 +1035,7 @@ func Run(ctx context.Context) (runErr error) {
 	// runs on its own goroutine: set the flag here too before the rest of
 	// the shutdown.
 	alerts.beginShutdown()
+	ops.beginShutdown()
 	stopHTTP()
 	// In-flight scheduled task runs are generation turns like the proactive
 	// ones below and are joined first, for the same reason.

@@ -1,7 +1,7 @@
 # Admin emergency alerts (#150)
 
 **Status:** Accepted
-**Follow-up sources:** #230
+**Operational sources:** #230 (§7)
 
 ## 1. Purpose
 
@@ -116,8 +116,50 @@ flight. An aborted send is neither a failure nor undelivered.
 
 ## 7. Sources
 
+History service keys, registered for the remote state backend only:
+
 | Key | Meaning |
 |---|---|
 | `historyd.unavailable` | The daemon cannot be reached; the bot is paused |
 | `historyd.incompatible` | The daemon rejects the bot while running; the bot is paused |
 | `historyd.epoch_changed` | The daemon restarted and history was lost |
+
+Operational keys (#230), registered for every state backend (`internal/app/operational_alerts.go`):
+
+| Key | Opens | Resolves |
+|---|---|---|
+| `llm.chat_failing` | At least 3 chat or tool-turn requests of the main service failed in a row, with at least 10 minutes from the first to the latest failure | The first successful one |
+| `database.failing` | One part failed at least 3 times in a row, with at least 5 minutes from the first to the latest failure | No part is failing: each failed one succeeded again |
+| `reminders.delivery_rejected` (event, 1 hour cooldown) | Telegram refuses a reminder with 400 or 403 | - |
+| `reminders.scheduler_stopped` | The reminder scheduler ended on an error while the bot is running | Only a restart |
+| `search.provider_rejected` | A search provider rejects its key or has no credits left (`provider.IsDefinitiveRejection`), at boot or at runtime | At runtime: that provider succeeds, or the next search no longer selects it. At boot: only a restart |
+
+- **Chat model.** Every origin counts. Counted failures are timeouts, transport errors (no
+  answer), 5xx and 401, 402, 403 and 404. Cancellations, other answers (400, 429, a reply without
+  choices) and requests that are refused before they reach the backend (no model, an unsupported
+  capability) neither count nor reset the streak. Summaries, image recognition and System One do
+  not count. Planned downtime of the backend raises the alert too.
+- **Database.** The parts are the save of each statistics dataset (store errors only: an encode
+  error or an oversized snapshot says nothing about the database, and a clean dataset is no
+  information), the chat catalog write, the access check (shared by incoming messages and
+  reminders; an admin's private chat reads nothing and is not counted) and the writes of the
+  reminder service (its read of one item counts only when it fails). An answer that an item is
+  missing is a success. A cancellation says nothing; a deadline, also the delivery deadline of a
+  reminder, is a failure. A single failed write on a quiet bot opens nothing.
+- **Refused reminders.** Once per reminder until it is delivered, edited or removed (kept in
+  memory). Rate limits, server errors and transport failures are not reported: then Telegram may
+  be unreachable and no alert would get out either. This is an event, not an incident, because a
+  chat that removed the bot is retried forever.
+- **Search.** A provider rejected by the boot probe is removed until the restart, so its alert
+  stays open that long. Other provider errors neither open nor resolve. A search happens only
+  while a usable provider is selected, so the alert stays open while none is.
+- None of these alerts is raised once shutdown began.
+
+Deliberately not alerted (#230):
+
+- Image generation and MCP servers: optional tools whose failures are already answered in the
+  conversation, and they would be noisy.
+- Startup failures: the process exits before alerts can be relied on, and a restarting container
+  would repeat the message.
+- "Polling recovered": there is nothing left to do, and while polling fails Telegram is likely
+  unreachable anyway.

@@ -93,8 +93,6 @@ type DashboardData struct {
 	DebugLogging bool
 	// NoChatModel warns that no global chat model is selected: chats
 	// without their own override get no replies.
-	// TODO(#230): raise a models.unavailable adminalert incident for this
-	// state too; the dashboard line stays.
 	NoChatModel bool
 }
 

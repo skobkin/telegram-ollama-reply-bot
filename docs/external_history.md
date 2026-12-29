@@ -96,7 +96,7 @@ private chat with the bot and pressed Start, or Telegram refuses the message: th
 only to the logs and Sentry, and the bot says so at startup:
 
 ```text
-no administrators configured: history service alerts go only to logs and Sentry
+no administrators configured: admin alerts go only to logs and Sentry
 ```
 
 ## Deployment

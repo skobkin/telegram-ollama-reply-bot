@@ -479,8 +479,8 @@ func (b *Bot) runTurn(ctx context.Context, target turnTarget, userMessageData st
 		}
 
 		if errors.Is(err, llm.ErrModelNotConfigured) {
-			// TODO(#230): this is the operator state a models.unavailable
-			// adminalert should surface; the user only gets the hint.
+			// An operator state, not a failure: the user only gets the hint,
+			// and the admin screens warn about it.
 			logger.Warn("reply refused: no chat model is selected", "chat_id", target.ChatID)
 			_, _ = b.sendMessage(ctx, b.reply(message, tu.Message(chatID, noChatModelText)))
 
