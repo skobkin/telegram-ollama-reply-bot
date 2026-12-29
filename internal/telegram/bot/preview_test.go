@@ -387,6 +387,7 @@ func TestGroupPreviewCreateReplyEditDelete(t *testing.T) {
 	})
 
 	create := state.calls("sendMessage")[0]
+	assertNoLinkPreview(t, create)
 	if create["disable_notification"] != true {
 		t.Fatalf("group preview must be silent: %v", create)
 	}
@@ -416,6 +417,7 @@ func TestGroupPreviewCreateReplyEditDelete(t *testing.T) {
 	})
 
 	edit := state.calls("editMessageText")[0]
+	assertNoLinkPreview(t, edit)
 	// The server assigns the first preview message ID 1.
 	if edit["message_id"] != float64(1) {
 		t.Fatalf("edit must target the created preview message: %v", edit["message_id"])

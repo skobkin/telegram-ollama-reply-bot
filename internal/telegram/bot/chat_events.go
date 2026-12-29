@@ -18,8 +18,16 @@ import (
 
 // sendMessage sends a plain message and publishes MessageSent on success.
 // Ordinary bot sends funnel through here so chat activity stays observable
-// without coupling the send paths to any consumer.
+// without coupling the send paths to any consumer. A caller that chose no
+// link preview options gets previews off: Telegram would otherwise request a
+// URL the model wrote without a click (#226).
 func (b *Bot) sendMessage(ctx context.Context, params *t.SendMessageParams) (*t.Message, error) {
+	if params.LinkPreviewOptions == nil {
+		withDefault := *params
+		withDefault.LinkPreviewOptions = noLinkPreview()
+		params = &withDefault
+	}
+
 	message, err := b.api.SendMessage(ctx, params)
 	if err != nil {
 		return message, err
@@ -28,6 +36,11 @@ func (b *Bot) sendMessage(ctx context.Context, params *t.SendMessageParams) (*t.
 	b.publishMessageSent(params.ChatID.ID, message.MessageID)
 
 	return message, nil
+}
+
+// noLinkPreview turns off the link preview of a plain message.
+func noLinkPreview() *t.LinkPreviewOptions {
+	return &t.LinkPreviewOptions{IsDisabled: true}
 }
 
 // publishRichMessageSent publishes MessageSent for a successfully sent rich

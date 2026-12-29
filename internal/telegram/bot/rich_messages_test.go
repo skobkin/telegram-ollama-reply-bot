@@ -153,8 +153,8 @@ func TestSendRichMarkdownReply_Success(t *testing.T) {
 
 // TestSendRichMarkdownReply_PassesDocumentedMarkupThrough is a review
 // regression: documented Telegram inline syntax (tg://emoji, tg://time) and
-// markup inside code spans or four-backtick fences must reach the wire
-// untouched — rich markdown is sent raw, with no speculative rewriting.
+// code spans and four-backtick fences without embed markup must reach the wire
+// untouched.
 func TestSendRichMarkdownReply_PassesDocumentedMarkupThrough(t *testing.T) {
 	var requests []capturedRequest
 	var mu sync.Mutex
@@ -163,8 +163,8 @@ func TestSendRichMarkdownReply_PassesDocumentedMarkupThrough(t *testing.T) {
 	message := tg.Message{MessageID: 42, Chat: tg.Chat{ID: 100}}
 	text := "![Image: 👍](tg://emoji?id=5368324170671202286)\n" +
 		"![22:45 tomorrow](tg://time?unix=1647531900&format=wDT)\n" +
-		"An example: `![icon](file.png)`\n" +
-		"````markdown\n```\n![icon](file.png)\n````"
+		"An example: `[icon](file.png)`\n" +
+		"````markdown\n```\n[icon](file.png)\n````"
 
 	_, err := b.sendRichMarkdownReply(context.Background(), message, text)
 	if err != nil {

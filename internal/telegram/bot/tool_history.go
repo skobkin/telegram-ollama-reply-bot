@@ -64,13 +64,16 @@ var errRichHistorySend = errors.New("rich reply send failed")
 // omitted entirely when there is no room. Diagnostics never cause
 // additional truncation of an otherwise valid answer.
 //
+// Media embeds by URL in the answer are neutralized before cropping, as in
+// sendRichMarkdownReplyWithSuffix.
+//
 // The rich send falls back to the legacy MarkdownV2 pipeline on failure;
 // the fallback appends a plain single-line suffix (no <details> markup,
 // no code spans) only if room remains within the plain character limit.
 func (b *Bot) sendReplyWithToolHistory(ctx context.Context, message t.Message, answer string, calls []tooluse.ToolCallRecord, mode adminconfig.PreviewMode) (*t.Message, error) {
 	logger := b.loggerFromContext(ctx)
 
-	body := answer
+	body := markdown.NeutralizeRemoteMedia(answer)
 	if cropped, changed := markdown.CropRichMarkdown(body, RichMessageCharLimit); changed {
 		logger.Warn("rich reply cropped to fit length limit",
 			"original_length", len([]rune(body)), "cropped_length", len([]rune(cropped)))

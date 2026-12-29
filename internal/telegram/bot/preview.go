@@ -13,6 +13,7 @@ import (
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/execution"
+	"telegram-ollama-reply-bot/internal/support/markdown"
 	"telegram-ollama-reply-bot/internal/support/safeerr"
 	"telegram-ollama-reply-bot/internal/tooluse"
 
@@ -1156,6 +1157,8 @@ func (r *previewRun) sendUpdate(_ context.Context, text string) bool {
 			ChatID:              tu.ID(r.info.ChatID),
 			Text:                text,
 			DisableNotification: true,
+			// Tool names are model-written and may be URLs.
+			LinkPreviewOptions: noLinkPreview(),
 		}
 		if r.info.TopicID != 0 {
 			params.MessageThreadID = r.info.TopicID
@@ -1191,9 +1194,10 @@ func (r *previewRun) sendUpdate(_ context.Context, text string) bool {
 		}
 	} else {
 		_, err := r.manager.api.EditMessageText(callCtx, &t.EditMessageTextParams{
-			ChatID:    tu.ID(r.info.ChatID),
-			MessageID: msgID,
-			Text:      text,
+			ChatID:             tu.ID(r.info.ChatID),
+			MessageID:          msgID,
+			Text:               text,
+			LinkPreviewOptions: noLinkPreview(),
 		})
 		if err == nil || isMessageNotModified(err) {
 			r.noteSendSuccess()
@@ -1567,16 +1571,18 @@ func isPreviewToolLine(line string) bool {
 
 // previewToolName renders a tool name for the target format. Rich markdown
 // puts registry identifiers into a code span; names that could break the
-// span fall back to escaped plain text (escaping, never stripping).
+// span fall back to escaped plain text (escaping, never stripping). The name
+// of an unknown tool is model-written, and a blank line in it ends the span,
+// so media embeds are neutralized too.
 func previewToolName(name string, rich bool) string {
 	if !rich {
 		return name + "()"
 	}
 	if strings.ContainsRune(name, '`') {
-		return escapeRichMarkdown(name) + "()"
+		return markdown.NeutralizeRemoteMedia(escapeRichMarkdown(name)) + "()"
 	}
 
-	return "`" + name + "()`"
+	return "`" + markdown.NeutralizeRemoteMedia(name) + "()`"
 }
 
 func previewDurationSuffix(d time.Duration, mode adminconfig.PreviewMode) string {

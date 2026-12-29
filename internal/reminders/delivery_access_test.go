@@ -50,6 +50,21 @@ func TestDeliverReminderAllowedChatDelivers(t *testing.T) {
 	}
 }
 
+// A reminder's text is model-written: a link in it must not make Telegram
+// request the URL for a preview (#226).
+func TestDeliverReminderDisablesLinkPreview(t *testing.T) {
+	due := time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)
+	svc, _, sender := dueAccessTestService(t, nil)
+
+	reminder := accessTestReminder("rem_link", 7, Schedule{Type: ScheduleTypeOneShot}, due)
+	if err := svc.deliverReminder(context.Background(), reminder); err != nil {
+		t.Fatalf("deliverReminder() error = %v", err)
+	}
+	if options := sender.last.LinkPreviewOptions; options == nil || !options.IsDisabled {
+		t.Fatalf("link preview options = %+v, want disabled", options)
+	}
+}
+
 // TestDeliverReminderAdminDMPassesGate proves a CanDeliver closure that
 // exempts admin DMs keeps admin reminders flowing (the wiring in app.go does
 // this; the service contract is that true means deliver).

@@ -636,6 +636,9 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 	params := &t.SendMessageParams{
 		ChatID: tu.ID(reminder.Scope.ChatID),
 		Text:   reminderPrefix + reminder.Text,
+		// The text is model-written: a preview would make Telegram request a
+		// URL in it without a click (#226).
+		LinkPreviewOptions: &t.LinkPreviewOptions{IsDisabled: true},
 	}
 	if reminder.Scope.TopicID != 0 {
 		params.MessageThreadID = reminder.Scope.TopicID

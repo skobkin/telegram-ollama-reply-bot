@@ -192,11 +192,13 @@ func (s *storeStub) ReopenOneShotTask(_ context.Context, taskID string, state St
 
 type senderStub struct {
 	sent []*string
+	last *t.SendMessageParams
 }
 
 func (s *senderStub) SendMessage(_ context.Context, params *t.SendMessageParams) (*t.Message, error) {
 	text := params.Text
 	s.sent = append(s.sent, &text)
+	s.last = params
 
 	return &t.Message{}, nil
 }

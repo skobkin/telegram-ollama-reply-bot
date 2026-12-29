@@ -41,18 +41,21 @@ func (b *Bot) sendRichMarkdownReply(ctx context.Context, message t.Message, rawM
 }
 
 // sendRichMarkdownReplyWithSuffix sends raw markdown followed by a reserved
-// suffix (e.g. the /summarize source link) as a rich message. The markdown is
-// passed through as-is: Rich Markdown is GFM-compatible, tolerates unbalanced
-// markup, and documents inline syntax such as tg://emoji and tg://time image
-// references, so nothing is rewritten pre-send; the MarkdownV2 fallback below
-// is the safety net when Telegram rejects a message. Both the rich crop and
+// suffix (e.g. the /summarize source link) as a rich message. Rich Markdown
+// is GFM-compatible and tolerates unbalanced markup, so the only rewriting of
+// the markdown is that of media embeds by URL, which Telegram would load
+// without a click (markdown.NeutralizeRemoteMedia); it precedes cropping, so
+// the limit counts the inserted characters and the crop cannot leave a new
+// embed. The suffix is the bot's own and is not rewritten. The MarkdownV2
+// fallback below is the safety net when Telegram rejects a message; it cannot
+// embed media and gets the markdown as written. Both the rich crop and
 // the legacy fallback crop reserve room for the suffix so it always reaches
 // the wire. The returned message comes from the pipeline that actually
 // delivered the text (nil on error).
 func (b *Bot) sendRichMarkdownReplyWithSuffix(ctx context.Context, message t.Message, rawMarkdown, suffix string) (*t.Message, error) {
 	logger := b.loggerFromContext(ctx)
 
-	body := rawMarkdown
+	body := markdown.NeutralizeRemoteMedia(rawMarkdown)
 	if cropped, changed := markdown.CropRichMarkdown(body, RichMessageCharLimit-len([]rune(suffix))); changed {
 		logger.Warn("rich reply cropped to fit length limit",
 			"original_length", len([]rune(body)), "cropped_length", len([]rune(cropped)))
