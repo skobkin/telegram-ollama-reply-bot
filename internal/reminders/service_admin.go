@@ -101,6 +101,7 @@ func (s *Service) AdminRemove(ctx context.Context, reminderID string, actorID in
 	s.mu.Lock()
 	delete(s.reminders, reminderID)
 	delete(s.nextAttempt, reminderID)
+	delete(s.rejected, reminderID)
 	s.mu.Unlock()
 	s.signalWake()
 

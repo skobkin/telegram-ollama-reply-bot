@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"telegram-ollama-reply-bot/internal/state"
 
 	t "github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 	tu "github.com/mymmrac/telego/telegoutil"
 )
 
@@ -106,7 +108,12 @@ type Service struct {
 	mu          sync.Mutex
 	reminders   map[string]Reminder
 	nextAttempt map[string]time.Time
-	wake        chan struct{}
+	// rejected holds the reminders whose send Telegram refused and that were
+	// reported to onRejected; forgotten once delivered, edited or removed.
+	// Both are under mu.
+	rejected   map[string]struct{}
+	onRejected func()
+	wake       chan struct{}
 	// recorder is attached after the scheduler is already running (the bot is
 	// built later), so it is read and written under mu.
 	recorder DeliveryRecorder
@@ -148,6 +155,35 @@ func (s *Service) AttachDeliveryRecorder(recorder DeliveryRecorder) {
 	s.recorder = recorder
 }
 
+// AttachDeliveryRejectedNotifier sets who is told that Telegram refused a
+// reminder for good: once per reminder until it is delivered, edited or
+// removed. It gets no argument, so nothing about the reminder can travel on.
+func (s *Service) AttachDeliveryRejectedNotifier(notify func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onRejected = notify
+}
+
+// reportRejection notifies when err is Telegram refusing the send with 400 or
+// 403 (the bot was removed, the topic is gone). A rate limit, a server error
+// and a transport failure say nothing about the reminder.
+func (s *Service) reportRejection(reminderID string, err error) {
+	var apiErr *telegoapi.Error
+	if !errors.As(err, &apiErr) || (apiErr.ErrorCode != http.StatusBadRequest && apiErr.ErrorCode != http.StatusForbidden) {
+		return
+	}
+
+	s.mu.Lock()
+	_, seen := s.rejected[reminderID]
+	s.rejected[reminderID] = struct{}{}
+	notify := s.onRejected
+	s.mu.Unlock()
+
+	if !seen && notify != nil {
+		notify()
+	}
+}
+
 // recordDelivered adds a confirmed reminder message to history. Unconfirmed
 // sends (no message or a non-positive message ID) record nothing.
 func (s *Service) recordDelivered(ctx context.Context, reminder Reminder, sent *t.Message, text string) {
@@ -187,6 +223,7 @@ func NewService(store Store, sender Sender, adminIDs []int64, canDeliver CanDeli
 		now:         func() time.Time { return time.Now().UTC() },
 		reminders:   make(map[string]Reminder),
 		nextAttempt: make(map[string]time.Time),
+		rejected:    make(map[string]struct{}),
 		inFlight:    make(map[string]runInfo),
 		wake:        make(chan struct{}, 1),
 
@@ -374,6 +411,7 @@ func (s *Service) RemoveReminder(ctx context.Context, scope state.ConversationSc
 	s.mu.Lock()
 	delete(s.reminders, reminderID)
 	delete(s.nextAttempt, reminderID)
+	delete(s.rejected, reminderID)
 	s.mu.Unlock()
 	s.signalWake()
 
@@ -485,6 +523,7 @@ func (s *Service) UpdateReminder(ctx context.Context, scope state.ConversationSc
 	s.mu.Lock()
 	s.reminders[reminderID] = updated
 	delete(s.nextAttempt, reminderID)
+	delete(s.rejected, reminderID)
 	s.mu.Unlock()
 	s.signalWake()
 
@@ -655,6 +694,7 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 		// would be retried in a tight loop, since nextWait returns zero for
 		// it.
 		s.deferRetry(reminder.ID)
+		s.reportRejection(reminder.ID, err)
 		if errors.Is(deliveryCtx.Err(), context.DeadlineExceeded) {
 			// If Telegram did deliver it after all, the retry is a duplicate,
 			// which is preferred to losing the reminder.
@@ -663,6 +703,9 @@ func (s *Service) deliverReminder(ctx context.Context, reminder Reminder) error 
 
 		return err
 	}
+	s.mu.Lock()
+	delete(s.rejected, reminder.ID)
+	s.mu.Unlock()
 	s.recordDelivered(deliveryCtx, reminder, sent, params.Text)
 
 	return s.recordOutcome(ctx, reminder, nextDue, active, OutcomeDelivered)
@@ -717,6 +760,7 @@ func (s *Service) recordDelivery(ctx context.Context, reminder Reminder, deliver
 	delete(s.nextAttempt, reminder.ID)
 	if !active {
 		delete(s.reminders, reminder.ID)
+		delete(s.rejected, reminder.ID)
 	} else {
 		reminder.LastDeliveredAt = deliveredAt
 		reminder.NextDueAt = nextDue
@@ -744,6 +788,7 @@ func (s *Service) recordDeliveryOnly(ctx context.Context, reminderID string, sto
 		s.reminders[reminderID] = stored
 	} else {
 		delete(s.reminders, reminderID)
+		delete(s.rejected, reminderID)
 	}
 	s.mu.Unlock()
 	s.signalWake()
