@@ -195,21 +195,66 @@ func TestProxiedFetchAllowsFailedLookups(t *testing.T) {
 	}
 }
 
-func TestProxiedFetchLookupTimeoutCostsOneLookupPerFetch(t *testing.T) {
+// A stalling name must not switch the check off for the rest of the fetch:
+// later hops are still looked up, with a short limit each.
+func TestProxiedFetchChecksHopsAfterLookupTimeout(t *testing.T) {
+	proxy := &fakeProxy{redirects: map[string]string{"stalling.example": "http://internal.example.com/admin"}}
+	resolver := &countingResolver{lookup: func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if host == "stalling.example" {
+			return blockUntilDone(ctx, host)
+		}
+
+		return answers("10.1.2.3")(ctx, host)
+	}}
+	f := newProxiedFetcher(t, proxy, Options{}, resolver)
+	f.proxyLookupTimeout = 20 * time.Millisecond
+
+	_, err := f.Fetch(context.Background(), "http://stalling.example/page", Limits{})
+	if !errors.Is(err, ErrBlocked) {
+		t.Fatalf("expected ErrBlocked for the hop after a timed out lookup, got %v", err)
+	}
+	if got := proxy.requests(); len(got) != 1 || got[0] != "stalling.example" {
+		t.Fatalf("only the first hop may reach the proxy, got %q", got)
+	}
+}
+
+// Once a lookup has timed out, the remaining hops of the same fetch cost only
+// the short limit each. The next fetch gets the full one again.
+func TestProxiedFetchShortensLookupsAfterTimeout(t *testing.T) {
 	proxy := &fakeProxy{redirects: map[string]string{
 		"first.example":  "http://second.example/landing",
 		"second.example": "http://third.example/landing",
 	}}
-	resolver := &countingResolver{lookup: blockUntilDone}
-	f := newProxiedFetcher(t, proxy, Options{}, resolver)
-	f.proxyLookupTimeout = 20 * time.Millisecond
 
-	for fetch := 1; fetch <= 2; fetch++ {
+	var mu sync.Mutex
+	var budgets []time.Duration
+	resolver := &countingResolver{lookup: func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		deadline, _ := ctx.Deadline()
+		mu.Lock()
+		budgets = append(budgets, time.Until(deadline))
+		mu.Unlock()
+
+		return blockUntilDone(ctx, host)
+	}}
+	f := newProxiedFetcher(t, proxy, Options{}, resolver)
+	f.proxyLookupTimeout = 500 * time.Millisecond
+	f.proxyShortLookupTimeout = 10 * time.Millisecond
+
+	for range 2 {
 		if _, err := f.Fetch(context.Background(), "http://first.example/page", Limits{}); err != nil {
 			t.Fatalf("a lookup timeout must not block the fetch: %v", err)
 		}
-		if got := resolver.seen(); len(got) != fetch {
-			t.Fatalf("after fetch %d expected %d lookups, got %q", fetch, fetch, got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(budgets) != 6 {
+		t.Fatalf("expected a lookup per hop, got %v", budgets)
+	}
+	for i, budget := range budgets {
+		first := i%3 == 0
+		if first != (budget > f.proxyShortLookupTimeout) {
+			t.Fatalf("lookup %d got a budget of %v (all: %v)", i, budget, budgets)
 		}
 	}
 	if got := proxy.requests(); len(got) != 6 {

@@ -21,9 +21,11 @@
 //     that fails does not refuse the hop, as some setups can resolve public
 //     names only on the proxy.
 //   - Residual risk behind a proxy: the proxy resolves the name again and may
-//     get another answer (split DNS, DNS rebinding), and hosts this side
-//     cannot resolve are passed on unchecked. Only the proxy's own egress
-//     rules are a hard guarantee.
+//     get another answer (split DNS, DNS rebinding). Hosts this side cannot
+//     resolve in time are passed on unchecked, including a name whose server
+//     stalls on purpose; after such a timeout the later hops of that fetch get
+//     only a short lookup, so a slow answer passes there too. Only the proxy's
+//     own egress rules are a hard guarantee.
 //   - Redirects are re-validated per hop, and the hop budget fails the fetch
 //     with an error instead of returning the last response.
 package fetch
@@ -56,9 +58,13 @@ const (
 	DefaultUserAgent    = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 )
 
-// defaultProxyLookupTimeout bounds the lookup made before a hop is handed to a
-// proxy; it is part of the fetch's own budget.
-const defaultProxyLookupTimeout = 2 * time.Second
+// The lookup made before a hop is handed to a proxy is bounded, as it spends
+// the fetch's own budget. After one has timed out, the remaining hops of that
+// fetch get the short limit.
+const (
+	defaultProxyLookupTimeout      = 2 * time.Second
+	defaultProxyShortLookupTimeout = 200 * time.Millisecond
+)
 
 // Sentinel errors. Callers (and the LLM tool path) see only these wrapped,
 // sanitized messages: the underlying causes — resolved addresses, redirect
@@ -130,7 +136,7 @@ func limitsFromRequest(req *http.Request) Limits {
 
 // lookupTimedOutKey carries a per-fetch *atomic.Bool on the request context,
 // shared by its redirect hops: once a proxy-side lookup has timed out, the
-// remaining hops do not spend the fetch's time on more.
+// remaining hops spend less of the fetch's time on theirs.
 type lookupTimedOutKey struct{}
 
 // Page is the result of a successful fetch: the document plus the context
@@ -165,8 +171,9 @@ type Fetcher struct {
 	resolver   ipResolver
 	proxyAddrs map[string]struct{}
 
-	proxyDNSCheck      bool
-	proxyLookupTimeout time.Duration
+	proxyDNSCheck           bool
+	proxyLookupTimeout      time.Duration
+	proxyShortLookupTimeout time.Duration
 
 	logger *slog.Logger
 }
@@ -198,8 +205,9 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 		resolver: net.DefaultResolver,
 		logger:   logger,
 
-		proxyDNSCheck:      !opts.DisableProxyDNSCheck,
-		proxyLookupTimeout: defaultProxyLookupTimeout,
+		proxyDNSCheck:           !opts.DisableProxyDNSCheck,
+		proxyLookupTimeout:      defaultProxyLookupTimeout,
+		proxyShortLookupTimeout: defaultProxyShortLookupTimeout,
 	}
 
 	proxyConfig := httpproxy.FromEnvironment()
@@ -495,8 +503,9 @@ func validateURLShape(rawURL string) (*url.URL, error) {
 // checkHopURL validates one request destination (initial URL or redirect
 // hop) against the policy: shape rules plus the hostname deny list. It is
 // the URL-level half of the policy; resolved IP addresses are gated in
-// dialContext, or in checkProxiedDestination behind a proxy. Errors are sanitized sentinels — the reason for a refusal
-// must not leak target details to callers.
+// dialContext, or in checkProxiedDestination behind a proxy. Errors are
+// sanitized sentinels — the reason for a refusal must not leak target details
+// to callers.
 func (f *Fetcher) checkHopURL(u *url.URL) error {
 	if u == nil {
 		return fmt.Errorf("%w: empty url", ErrUnsupported)
@@ -541,11 +550,12 @@ func (f *Fetcher) checkProxiedDestination(ctx context.Context, host string) erro
 	}
 
 	timedOut, _ := ctx.Value(lookupTimedOutKey{}).(*atomic.Bool)
+	timeout := f.proxyLookupTimeout
 	if timedOut != nil && timedOut.Load() {
-		return nil
+		timeout = f.proxyShortLookupTimeout
 	}
 
-	lookupCtx, cancel := context.WithTimeout(ctx, f.proxyLookupTimeout)
+	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	addrs, err := f.resolver.LookupIPAddr(lookupCtx, host)
