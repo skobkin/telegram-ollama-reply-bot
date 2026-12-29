@@ -91,6 +91,25 @@ func TestPromptEditorComparisonsForInstructions(t *testing.T) {
 	mustContain(t, p.getPage(path).Body.String(), "Against global instructions", "Against saved")
 }
 
+func TestPromptEditorChatTemplateWithoutAGlobalOne(t *testing.T) {
+	p := newPromptHarness(t)
+	p.mustSetPrompt(adminconfig.PromptFeatureChat, testChatID, "Chat line.")
+
+	body := p.getPage(chatPath(testChatID, "/chat")).Body.String()
+	mustContain(t, body, "Against built-in", "Against saved")
+	mustContain(t, panel(body, "base"), "- Be brief.", "+ Chat line.")
+}
+
+func TestPromptEditorNamesTheComparisonRadios(t *testing.T) {
+	p := newPromptHarness(t)
+	const legend = `<legend class="visually-hidden">Compare the text with</legend>`
+
+	mustNotContain(t, p.getPage("/global/prompts/chat").Body.String(), legend)
+
+	p.mustSetPrompt(adminconfig.PromptFeatureChat, 0, "Global.")
+	mustContain(t, p.getPage("/global/prompts/chat").Body.String(), `<fieldset class="diff-tabs">`, legend)
+}
+
 // With nothing stored in the scope the saved text is the base: one comparison.
 func TestPromptEditorShowsOneComparisonWhenNothingIsStored(t *testing.T) {
 	p := newPromptHarness(t)
@@ -143,8 +162,26 @@ func TestPromptPreviewComparesTheDraftAndWritesNothing(t *testing.T) {
 		t.Errorf("writes = %v, want none", got)
 	}
 
+}
+
+// Validation errors can quote the template, so an invalid text is checked too.
+func TestPromptPreviewLogsAndAuditsNothing(t *testing.T) {
+	p := newPromptHarness(t)
+	spy := &auditSpy{}
+	p.svc.SetAuditRecorder(spy)
+
+	for _, text := range []string{"Zebra draft.", "Zebra {{.Zebra", "{{.Name | Zebra}}"} {
+		if rec := p.preview("/global/prompts/chat", text, sha(builtinChatBody)); rec.Code != http.StatusOK {
+			t.Fatalf("preview = %d", rec.Code)
+		}
+	}
+
 	if out := p.logs.String(); strings.Contains(out, "Zebra") || strings.Contains(out, "web prompt") {
 		t.Errorf("a preview must log nothing:\n%s", out)
+	}
+
+	if events, _ := spy.recorded(); len(events) != 0 {
+		t.Errorf("audit events = %+v, want none", events)
 	}
 }
 
@@ -162,7 +199,10 @@ func TestPromptPreviewKeepsThePostedHashAndWarns(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	mustContain(t, body, "changed since", `name="before" value="`+before+`"`, "My text.</textarea>")
+	mustContain(t, body, "changed since", `name="before" value="`+before+`"`, "My text.</textarea>",
+		`<a href="/global/prompts/chat">Open the editor again</a>`)
+	// The page answers a POST: reloading it would send the old hash again.
+	mustNotContain(t, body, "reload")
 	mustContain(t, panel(body, "saved"), "- Another admin text.", "+ My text.")
 
 	if rec = p.save("/global/prompts/chat", "My text.", before); rec.Code != http.StatusConflict {

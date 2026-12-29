@@ -172,7 +172,7 @@ func newPromptHarness(t *testing.T) *promptHarness {
 		AdminIDs:  []int64{testAdminID},
 		BuildInfo: BuildInfo{AppName: "test-bot", Version: "v1.2.3"},
 		Now:       clock.now,
-		Logger:    slog.New(slog.NewTextHandler(logs, nil)),
+		Logger:    slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}, Options{PublicURL: testPublicURL, Auth: auth})
 	if err != nil {
 		t.Fatalf("newServer: %v", err)

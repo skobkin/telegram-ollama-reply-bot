@@ -726,7 +726,7 @@ a.tile--link:hover { border-color: var(--accent); background: var(--hover-bg); }
 /* Comparison tabs (templates/prompt_edit.html): a hidden radio and its label
    per tab, then the panels, all siblings. Without this stylesheet the radios
    show and both panels read one after the other. */
-.diff-tabs { position: relative; }
+.diff-tabs { position: relative; min-width: 0; margin: 0; padding: 0; border: 0; }
 .diff-tab { display: inline-flex; align-items: center; min-height: var(--ctl-h); margin-right: var(--sp-1); padding: 0 var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: var(--fs-sm); cursor: pointer; }
 .diff-tab:hover { background: var(--hover-bg); }
 .diff-tab-input:checked + .diff-tab { background: var(--accent); color: var(--accent-text); font-weight: 600; }

@@ -3,7 +3,7 @@
 {{with .Data}}
 <p class="crumbs"><a href="{{.ListHref}}">&larr; Prompts</a></p>
 <h1>{{.Label}} <span class="muted">— {{.Name}}</span></h1>
-{{if .Notice}}<p class="flash flash-warn" role="alert">{{.Notice}}</p>{{end}}
+{{if .Notice}}<p class="flash flash-warn" role="alert">{{.Notice}}{{if .ReopenHref}} <a href="{{.ReopenHref}}">Open the editor again</a>{{end}}</p>{{end}}
 {{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
 <section class="card">
   <p>Effective source: <strong>{{.Source}}</strong></p>
@@ -22,8 +22,9 @@
 </section>
 <section class="card">
   <h2>Changes in the editor's text</h2>
-  <div class="diff-tabs">
+  <fieldset class="diff-tabs">
     {{if gt (len .Diffs) 1}}
+    <legend class="visually-hidden">Compare the text with</legend>
     {{range .Diffs}}
     <input type="radio" class="diff-tab-input visually-hidden" name="diff_tab" value="{{.Key}}" id="diff-tab-{{.Key}}" form="prompt-form"{{if eq .Key $.Data.Tab}} checked{{end}}>
     <label class="diff-tab" for="diff-tab-{{.Key}}">{{.Tab}}</label>
@@ -43,7 +44,7 @@
       {{end}}
     </div>
     {{end}}
-  </div>
+  </fieldset>
 </section>
 {{if .CanReset}}
 <section class="card">

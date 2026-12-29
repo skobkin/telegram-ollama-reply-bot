@@ -374,9 +374,10 @@ type PromptEditData struct {
 	Limit  int
 	NoBody bool
 	// Error is a validation message, Notice that the saved text has changed
-	// under the editor.
-	Error  string
-	Notice string
+	// under the editor, ReopenHref the link to open it again.
+	Error      string
+	Notice     string
+	ReopenHref string
 
 	// Diffs compares Body with the base and, when the scope stores a text of
 	// its own, with that; Tab is the selected one.
@@ -653,7 +654,8 @@ func (p *promptPages) preview(w http.ResponseWriter, r *http.Request, sc promptS
 	data.Before = r.PostFormValue("before")
 	if data.Before != hashBody(st.body) {
 		data.Notice = "This text changed since you opened the editor, and saving will be refused. " +
-			"Copy your text, reload the page and make your changes again."
+			"Copy your text, open the editor again and make your changes there."
+		data.ReopenHref = data.Action
 	}
 
 	p.srv.page(w, r, "prompt_edit", data)
