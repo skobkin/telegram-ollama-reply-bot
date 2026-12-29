@@ -3,6 +3,7 @@ package stickers
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 )
@@ -52,6 +53,11 @@ func (x *Index) Match(query string, limit int) MatchResult {
 
 	ranked := x.rank(nil, q.matchScore)
 	if len(ranked) == 0 {
+		// What only Search finds (a part of a tag) is offered, never sent.
+		if hits, _ := x.Search(query, nil, limit); len(hits) > 0 {
+			return MatchResult{Kind: MatchChoice, Candidates: hits}
+		}
+
 		return none
 	}
 	unique := len(ranked) == 1 || ranked[0].score > ranked[1].score
@@ -108,12 +114,47 @@ func (q parsedQuery) matchScore(it indexed) int {
 	return score
 }
 
+// negations are the words that turn a meaning around, written without
+// apostrophes (see negationsIn).
+var negations = map[string]bool{
+	"not": true, "no": true, "never": true, "dont": true, "doesnt": true, "isnt": true, "cant": true, "wont": true,
+	"не": true, "нет": true, "ни": true, "никогда": true,
+}
+
+var apostrophes = strings.NewReplacer("'", "", "’", "", "‘", "", "ʼ", "")
+
+// negationsIn returns the negation words of s. Apostrophes go first, as the
+// tokenizer would split "don't" into "don" and "t".
+func negationsIn(s string) []string {
+	words := tokenList(cases.Fold().String(apostrophes.Replace(s)))
+
+	return slices.DeleteFunc(words, func(word string) bool { return !negations[word] })
+}
+
+// unaskedNegation reports whether the sticker's id, description or a tag that
+// shares a word with the query negates something the query does not: it may
+// mean the opposite ("happy" and "not happy").
+func (q parsedQuery) unaskedNegation(it indexed) bool {
+	texts := []string{it.entry.SemanticID, it.entry.Description}
+	for i, tag := range it.tagTokens {
+		if slices.ContainsFunc(tag, func(word string) bool { return slices.Contains(q.words, word) }) {
+			texts = append(texts, it.entry.Tags[i])
+		}
+	}
+	asked := negationsIn(q.rest)
+
+	return slices.ContainsFunc(texts, func(text string) bool {
+		return slices.ContainsFunc(negationsIn(text), func(word string) bool { return !slices.Contains(asked, word) })
+	})
+}
+
 // covers reports whether it is surely meant: every emoji is the sticker's,
-// every word is in a whole tag, the id or the description, and the evidence is
-// more than a single word of the description. A query with neither words nor
-// emoji covers nothing.
+// every word is in a whole tag, the id or the description, nothing is negated
+// unasked, and the evidence is more than a single word of the description
+// (one-letter words do not count). A query with neither words nor emoji covers
+// nothing.
 func (q parsedQuery) covers(it indexed) bool {
-	if slices.ContainsFunc(q.emoji, func(emoji string) bool { return emoji != it.emoji }) {
+	if q.unaskedNegation(it) || slices.ContainsFunc(q.emoji, func(emoji string) bool { return emoji != it.emoji }) {
 		return false
 	}
 	strong := len(q.emoji) > 0
@@ -135,7 +176,7 @@ func (q parsedQuery) covers(it indexed) bool {
 			return false
 		}
 		strong = strong || inID
-		if inDesc {
+		if inDesc && utf8.RuneCountInString(word) > 1 {
 			described++
 		}
 	}

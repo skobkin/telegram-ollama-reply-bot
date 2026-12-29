@@ -41,7 +41,7 @@ func TestMatch(t *testing.T) {
 		{query: "crying crying", kind: MatchChoice, candidates: "kitsu_sad"},
 		{query: "sad😢", kind: MatchClear, id: "kitsu_sad"},
 		// A part of a multi-word tag is no evidence.
-		{query: "thank", kind: MatchNone},
+		{query: "thank", kind: MatchChoice, candidates: "kitsu_happy"},
 		// Ids with the punctuation models wrap them in, or an emoji after.
 		{query: "`kitsu_sad`", kind: MatchExactID, id: "kitsu_sad"},
 		{query: `"Kitsu_sad".`, kind: MatchExactID, id: "kitsu_sad"},
@@ -120,8 +120,8 @@ func TestMatchNeedsTheWholeTagOrMoreThanOneDescriptionWord(t *testing.T) {
 		return x
 	}
 	idx := BuildIndex(stateFrom(t,
-		e("u1", "no_love", "Кот отворачивается", 1, "не люблю"),
-		e("u2", "no_work", "Кот лежит на диване", 2, "не хочу работать"),
+		e("u1", "tag_love", "Кот отворачивается", 1, "не люблю"),
+		e("u2", "tag_work", "Кот лежит на диване", 2, "не хочу работать"),
 		e("u3", "cake", "A cake with candles", 3, "happy birthday"),
 		e("u4", "jump", "Happy fox jumping", 4),
 		e("u5", "dislike", "Пёс говорит, что не одобряет это", 5),
@@ -132,14 +132,16 @@ func TestMatchNeedsTheWholeTagOrMoreThanOneDescriptionWord(t *testing.T) {
 		kind  MatchKind
 		id    string
 	}{
-		{query: "люблю", kind: MatchNone},
-		{query: "работать", kind: MatchNone},
-		{query: "хочу работать", kind: MatchNone},
-		{query: "не люблю", kind: MatchClear, id: "no_love"},
+		// Only Search finds these: offered, never sent.
+		{query: "люблю", kind: MatchChoice},
+		{query: "работать", kind: MatchChoice},
+		{query: "хочу работать", kind: MatchChoice},
+		{query: "не люблю", kind: MatchClear, id: "tag_love"},
 		{query: "Я не люблю", kind: MatchChoice},
-		{query: "не хочу работать", kind: MatchClear, id: "no_work"},
-		{query: "работать не хочу", kind: MatchClear, id: "no_work"},
-		{query: "birthday", kind: MatchNone},
+		{query: "не хочу работать", kind: MatchClear, id: "tag_work"},
+		{query: "работать не хочу", kind: MatchClear, id: "tag_work"},
+		{query: "birthday", kind: MatchChoice},
+		{query: "nothing", kind: MatchNone},
 		{query: "happy birthday", kind: MatchClear, id: "cake"},
 		{query: "happy", kind: MatchChoice},
 		{query: "happy fox", kind: MatchClear, id: "jump"},
@@ -153,7 +155,7 @@ func TestMatchNeedsTheWholeTagOrMoreThanOneDescriptionWord(t *testing.T) {
 		}
 	}
 	// Browsing still finds the fragment.
-	if hits, _ := idx.Search("люблю", nil, 10); ids(hits) != "no_love" {
+	if hits, _ := idx.Search("люблю", nil, 10); ids(hits) != "tag_love" {
 		t.Errorf("Search keeps the fragment score, got %q", ids(hits))
 	}
 }
@@ -196,9 +198,47 @@ func TestMatchEmojiForms(t *testing.T) {
 		}
 	}
 	// Other sequences and flags stay distinct.
+	// Different emoji glued together count like separated ones.
+	for _, query := range []string{"😂👍", "😂 👍"} {
+		if got := idx.Match(query, 5); got.Kind != MatchChoice || ids(got.Candidates) != "thumb,laugh" {
+			t.Errorf("%q: got %s %q", query, got.Kind, ids(got.Candidates))
+		}
+	}
 	for _, query := range []string{"👨👩👧", "👨\u200d👩\u200d👦", "🇺🇷", "🇸", "😂👍", "cry😂"} {
 		if got := idx.Match(query, 5); got.Kind == MatchClear || got.Kind == MatchExactID {
 			t.Errorf("%q must not send, got %q", query, got.Entry.SemanticID)
+		}
+	}
+}
+
+func TestMatchNeverSendsAnUnaskedNegation(t *testing.T) {
+	cases := []struct {
+		id, desc string
+		tags     []string
+		query    string
+		kind     MatchKind
+	}{
+		{id: "fox_not_happy", desc: "Fox", query: "happy", kind: MatchChoice},
+		{id: "fox_not_happy", desc: "Fox", query: "not happy", kind: MatchClear},
+		{id: "fox_not_happy", desc: "Fox", query: "fox_not_happy", kind: MatchExactID},
+		{id: "fox_not_ok", desc: "Fox", query: "ok", kind: MatchChoice},
+		{id: "fox_work", desc: "Кот: не хочу работать", query: "хочу работать", kind: MatchChoice},
+		{id: "fox_work", desc: "Кот: не хочу работать", query: "не хочу работать", kind: MatchClear},
+		{id: "fox_work", desc: "Кот", tags: []string{"не хочу работать"}, query: "хочу работать", kind: MatchChoice},
+		{id: "cat_work", desc: "Кот хочу работать", tags: []string{"не хочу работать"}, query: "хочу работать", kind: MatchChoice},
+		{id: "fox_work", desc: "Кот", tags: []string{"не хочу работать"}, query: "не хочу работать", kind: MatchClear},
+		{id: "fox_care", desc: "Fox doesn't care", query: "fox care", kind: MatchChoice},
+		{id: "fox_care", desc: "Fox doesn’t care", query: "doesn't care", kind: MatchClear},
+		{id: "fox_care", desc: "Fox doesn't care", query: "doesn't", kind: MatchChoice},
+		{id: "fox_care", desc: "Fox never cares", query: "not cares", kind: MatchChoice},
+		{id: "fox_happy", desc: "Нет, никогда", tags: []string{"happy"}, query: "happy", kind: MatchChoice},
+		// One-letter words are no evidence.
+		{id: "fox_letter", desc: "A plan b", query: "a b", kind: MatchChoice},
+	}
+	for _, tc := range cases {
+		idx := BuildIndex(stateFrom(t, annotated("u1", tc.id, tc.desc, tc.tags...)))
+		if got := idx.Match(tc.query, 5); got.Kind != tc.kind {
+			t.Errorf("%s %q %v, %q: got %s, want %s", tc.id, tc.desc, tc.tags, tc.query, got.Kind, tc.kind)
 		}
 	}
 }

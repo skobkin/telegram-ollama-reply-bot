@@ -31,7 +31,10 @@ func (x *Index) parse(query string) parsedQuery {
 		var run []rune
 		flush := func() {
 			if len(run) > 0 {
-				q.emoji = append(q.emoji, normalizeEmoji(string(run)))
+				// Each sign counts on its own: "🎉🎂" asks what "🎉 🎂" does.
+				for _, sign := range emojiClusters(stripModifiers(string(run))) {
+					q.emoji = append(q.emoji, normalizeEmoji(sign))
+				}
 				rest.WriteByte(' ')
 				run = run[:0]
 			}
@@ -100,15 +103,7 @@ func isRegionalIndicator(r rune) bool { return r >= firstRegionalIndic && r <= l
 // selectors ("❤" and "❤️"), skin tones, gender signs and repeats ("😂😂😂").
 // Other joined sequences and flags stay distinct.
 func normalizeEmoji(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r == emojiSelector || r == textSelector || isSkinTone(r) {
-			return -1
-		}
-
-		return r
-	}, strings.TrimSpace(s))
-	s = strings.NewReplacer(string(zeroWidthJoiner)+"♀", "", string(zeroWidthJoiner)+"♂", "").Replace(s)
-
+	s = stripModifiers(s)
 	clusters := emojiClusters(s)
 	for _, cluster := range clusters {
 		if cluster != clusters[0] {
@@ -120,6 +115,19 @@ func normalizeEmoji(s string) string {
 	}
 
 	return clusters[0]
+}
+
+// stripModifiers drops variation selectors, skin tones and gender signs.
+func stripModifiers(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == emojiSelector || r == textSelector || isSkinTone(r) {
+			return -1
+		}
+
+		return r
+	}, strings.TrimSpace(s))
+
+	return strings.NewReplacer(string(zeroWidthJoiner)+"♀", "", string(zeroWidthJoiner)+"♂", "").Replace(s)
 }
 
 // emojiClusters splits an emoji string into what is read as one sign each.
