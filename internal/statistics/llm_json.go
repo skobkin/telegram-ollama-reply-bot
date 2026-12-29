@@ -10,7 +10,7 @@ import (
 // bumps the version.
 const (
 	LLMSchemaName    = "tg-llm-bot/llm-request-statistics"
-	LLMSchemaVersion = 1
+	LLMSchemaVersion = 2
 )
 
 // LLMJSON renders the versioned LLM request export for one snapshot and the
@@ -71,7 +71,7 @@ func llmNotes() llmExportNotes {
 		Percentiles: "percentiles are histogram approximations; at_least_ms is the terminal open-bin lower bound; null = no data",
 		Latency:     "wall-clock duration of the whole request as seen by the bot, for every outcome including timeouts and failures",
 		Outcomes:    "ok, timeout (deadline exceeded), canceled (context canceled), failed (any other error); timeout_rate and failure_rate are shares of all requests",
-		Tokens:      "token sums and averages cover only requests whose backend reported usage (usage_requests); null = none reported",
+		Tokens:      "token sums and averages cover only requests whose backend reported usage (usage_requests); null = none reported. cached_prompt_share is cached_prompt_tokens over cache_reported_prompt_tokens, the prompt tokens of the requests that reported a cached count (cache_reporting_requests); null = none reported",
 		Kinds:       "chat = first generation request of a turn, tool_turn = later requests after tool results, summary, image, router = System One decisions; image recognizers that bypass the LLM service are not measured",
 		Overflow:    "models beyond the tracked set (or with an oversized identifier) share the overflow bucket (model null, model_overflow true); their attribution is unknown",
 		Persistence: "statistics are persistent aggregates; recently collected observations can be lost after an abrupt termination",

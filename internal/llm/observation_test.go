@@ -317,7 +317,7 @@ func TestObservationCarriesNoContent(t *testing.T) {
 	allowed := map[string]reflect.Kind{
 		"Kind": reflect.String, "Origin": reflect.String, "Model": reflect.String, "Duration": reflect.Int64,
 		"Outcome": reflect.String, "PromptTokens": reflect.Int64, "CompletionTokens": reflect.Int64, "HasUsage": reflect.Bool,
-		"BackendUnavailable": reflect.Bool,
+		"BackendUnavailable": reflect.Bool, "CachedPromptTokens": reflect.Int64, "HasCachedPromptTokens": reflect.Bool,
 	}
 	typ := reflect.TypeOf(statistics.LLMObservation{})
 	if typ.NumField() != len(allowed) {
@@ -399,6 +399,39 @@ func TestObservationMarksAnUnavailableBackend(t *testing.T) {
 
 			if len(observer.obs) != 1 || observer.obs[0].BackendUnavailable != tc.want {
 				t.Fatalf("observations = %+v, want one with BackendUnavailable %v", observer.obs, tc.want)
+			}
+		})
+	}
+}
+
+// Cached prompt tokens are passed on as reported, and only together with
+// usage (#260).
+func TestObservationCarriesCachedPromptTokens(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		usage  TokenUsage
+		cached int64
+		has    bool
+	}{
+		{"not reported", TokenUsage{PromptTokens: 120, TotalTokens: 120}, 0, false},
+		{"zero", TokenUsage{PromptTokens: 120, TotalTokens: 120, HasCachedPromptTokens: true}, 0, true},
+		{"positive", TokenUsage{PromptTokens: 120, TotalTokens: 120, CachedPromptTokens: 100, HasCachedPromptTokens: true}, 100, true},
+		{"without usage", TokenUsage{CachedPromptTokens: 100, HasCachedPromptTokens: true}, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			backend := okBackend()
+			backend.response.Usage = tc.usage
+			observer := &captureObserver{}
+			if _, err := observedService(backend, observer).Generate(context.Background(), Request{Feature: FeatureChat, Model: "m"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := observer.obs[0]; got.CachedPromptTokens != tc.cached || got.HasCachedPromptTokens != tc.has {
+				t.Fatalf("observation = %+v, want cached %d reported %v", got, tc.cached, tc.has)
 			}
 		})
 	}

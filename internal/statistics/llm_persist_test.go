@@ -24,7 +24,7 @@ func llmSnapshotNoPersistence(t *testing.T, c *Collector) string {
 
 func TestLLMDatasetIdentity(t *testing.T) {
 	ds := newLLMCollector().LLMDataset()
-	if ds.Name() != "llm_requests" || LLMDatasetName != "llm_requests" || ds.FormatVersion() != 1 {
+	if ds.Name() != "llm_requests" || LLMDatasetName != "llm_requests" || ds.FormatVersion() != 2 {
 		t.Fatalf("%q v%d", ds.Name(), ds.FormatVersion())
 	}
 }
@@ -107,6 +107,21 @@ func TestLLMRestoreRejectsMalformedPayloadsAndLeavesTheDatasetUntouched(t *testi
 		return out
 	}
 	cases := map[string]func(p *llmPayload){
+		"cache reports exceed usage requests": func(p *llmPayload) {
+			p.Rows[0].CacheReportingRequests = p.Rows[0].UsageRequests + 1
+		},
+		"cached tokens exceed the reporting requests' prompt tokens": func(p *llmPayload) {
+			p.Rows[0].CacheReportingRequests, p.Rows[0].CacheReportedPromptTokens, p.Rows[0].CachedPromptTokens = 1, 10, 11
+		},
+		"reporting requests' prompt tokens exceed all prompt tokens": func(p *llmPayload) {
+			p.Rows[0].CacheReportingRequests, p.Rows[0].CacheReportedPromptTokens = 1, p.Rows[0].PromptTokens+1
+		},
+		"cached tokens without reporting requests": func(p *llmPayload) {
+			p.Rows[0].CacheReportingRequests, p.Rows[0].CacheReportedPromptTokens, p.Rows[0].CachedPromptTokens = 0, 0, 1
+		},
+		"reported prompt tokens without reporting requests": func(p *llmPayload) {
+			p.Rows[0].CacheReportingRequests, p.Rows[0].CacheReportedPromptTokens, p.Rows[0].CachedPromptTokens = 0, 1, 0
+		},
 		"latency total differs from the requests": func(p *llmPayload) { p.Rows[0].Latency[0]++ },
 		"latency bin count mismatch":              func(p *llmPayload) { p.Rows[0].Latency = p.Rows[0].Latency[:2] },
 		"usage requests exceed requests":          func(p *llmPayload) { p.Rows[0].UsageRequests = 1 << 40 },
@@ -168,7 +183,7 @@ func TestLLMRestoreRejectsMalformedPayloadsAndLeavesTheDatasetUntouched(t *testi
 func TestLLMRestoreChecksTheFormatVersion(t *testing.T) {
 	src := populatedLLMCollector(t)
 	pair, payload := capturePayloadOf(t, src.LLMDataset())
-	for _, version := range []int{0, 2, 7} {
+	for _, version := range []int{0, 3, 7} {
 		if err := newLLMCollector().LLMDataset().Restore(version, pair, payload); !errors.Is(err, ErrMalformedSnapshot) {
 			t.Fatalf("version %d: got %v", version, err)
 		}
@@ -289,7 +304,8 @@ func TestLLMPayloadIsAggregatesOnly(t *testing.T) {
 	for _, row := range rows {
 		for key := range row {
 			switch key {
-			case "kind", "origin", "model", "outcomes", "latency", "prompt_tokens", "completion_tokens", "usage_requests":
+			case "kind", "origin", "model", "outcomes", "latency", "prompt_tokens", "completion_tokens", "usage_requests",
+				"cached_prompt_tokens", "cache_reported_prompt_tokens", "cache_reporting_requests":
 			default:
 				t.Fatalf("unexpected row field %q", key)
 			}
@@ -337,5 +353,41 @@ func TestLLMRestoreCapCountsDistinctLabelsOverPayloadAndKnownSets(t *testing.T) 
 	}
 	if err := newLLMCollector().LLMDataset().Restore(llmFormatVersion, pair, withForeign(room+1)); !errors.Is(err, ErrMalformedSnapshot) {
 		t.Fatalf("one kind over the cap must be rejected, got %v", err)
+	}
+}
+
+// A version 1 payload predates the prompt cache sums: it restores with zero
+// sums and is saved again as version 2. One that carries sums was never
+// written by any build and is malformed (#260).
+func TestLLMRestoreAcceptsVersion1WithoutCacheSums(t *testing.T) {
+	const row = `{"kind":"chat","origin":"explicit","model":0,"outcomes":[1,0,0,0],"latency":[%s],` +
+		`"prompt_tokens":100,"completion_tokens":20,"usage_requests":1%s}`
+	bins := "1" + strings.Repeat(",0", len(latencyEdges))
+	payload := func(extra string) []byte {
+		return []byte(`{"period_started_at":"2026-01-01T00:00:00Z","resets":0,"models":["m"],"oversized_id_folds":0,"rows":[` +
+			fmt.Sprintf(row, bins, extra) + `]}`)
+	}
+	pair := PersistPair{Generation: 1, Revision: 1}
+
+	c := newLLMCollector()
+	if err := c.LLMDataset().Restore(1, pair, payload("")); err != nil {
+		t.Fatalf("restore version 1: %v", err)
+	}
+	got := llmRowOf(t, c.LLMSnapshot(LLMFilter{}), LLMKindChat, LLMOriginExplicit, "m").Tokens
+	if got.PromptTokens != 100 || got.UsageRequests != 1 || got.CacheReportingRequests != 0 ||
+		got.CachedPromptTokens != 0 || got.CacheReportedPromptTokens != 0 || got.CachedPromptShare != nil {
+		t.Fatalf("tokens = %+v", got)
+	}
+
+	// Any one of the version 2 fields, and all of them consistently.
+	for _, extra := range []string{
+		`,"cached_prompt_tokens":1`,
+		`,"cache_reported_prompt_tokens":1`,
+		`,"cache_reporting_requests":1`,
+		`,"cached_prompt_tokens":1,"cache_reported_prompt_tokens":10,"cache_reporting_requests":1`,
+	} {
+		if err := newLLMCollector().LLMDataset().Restore(1, pair, payload(extra)); !errors.Is(err, ErrMalformedSnapshot) {
+			t.Fatalf("version 1 with %s: got %v", extra, err)
+		}
 	}
 }

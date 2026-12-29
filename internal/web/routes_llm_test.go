@@ -343,3 +343,24 @@ func TestLLMViewNeverPrintsAChatOrAnIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestLLMViewShowsTheCachedPromptColumnInBothTables(t *testing.T) {
+	h, _ := newStatsHarness(t, nil, func(c *statistics.Collector) {
+		c.ObserveLLM(statistics.LLMObservation{
+			Kind: statistics.LLMKindChat, Origin: statistics.LLMOriginExplicit, Model: "m1", Outcome: statistics.LLMOutcomeOK,
+			HasUsage: true, PromptTokens: 400, HasCachedPromptTokens: true, CachedPromptTokens: 100,
+		})
+	})
+
+	rec := h.get("/statistics/llm", withCookies(h.signIn()))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d", rec.Code)
+	}
+
+	body := rec.Body.String()
+	for _, want := range []string{"Cached prompt", "25.0% (100/400)", "prompt tokens of the requests that reported"} {
+		if n := strings.Count(body, want); n < 2 {
+			t.Errorf("%q appears %d times, want it in the tokens and the models table", want, n)
+		}
+	}
+}

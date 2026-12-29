@@ -98,16 +98,24 @@ func (b *openAICompatBackend) Generate(ctx context.Context, req Request) (Respon
 
 	choice := resp.Choices[0]
 
+	usage := TokenUsage{
+		PromptTokens:     resp.Usage.PromptTokens,
+		CompletionTokens: resp.Usage.CompletionTokens,
+		TotalTokens:      resp.Usage.TotalTokens,
+	}
+	// Backends without a prompt cache report no details at all: that is
+	// "unknown", not 0.
+	if details := resp.Usage.PromptTokensDetails; details != nil {
+		usage.CachedPromptTokens = details.CachedTokens
+		usage.HasCachedPromptTokens = true
+	}
+
 	return Response{
 		Backend:      b.Name(),
 		Model:        resp.Model,
 		FinishReason: finishReasonFromOpenAI(string(choice.FinishReason)),
 		Message:      messageFromOpenAIMessage(choice.Message),
-		Usage: TokenUsage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		},
+		Usage:        usage,
 	}, nil
 }
 

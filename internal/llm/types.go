@@ -133,6 +133,12 @@ type TokenUsage struct {
 	CompletionTokens int
 	TotalTokens      int
 	Cost             float64
+	// CachedPromptTokens is how many of the PromptTokens the backend took
+	// from its prompt cache. It is meaningful only with
+	// HasCachedPromptTokens: a backend that does not report the count is not
+	// the same as one that reports 0.
+	CachedPromptTokens    int
+	HasCachedPromptTokens bool
 }
 
 type Capabilities struct {

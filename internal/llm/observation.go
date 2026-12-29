@@ -74,6 +74,10 @@ func (s *Service) observe(req Request, started time.Time, resp Response, err err
 		obs.PromptTokens = int64(resp.Usage.PromptTokens)
 		obs.CompletionTokens = int64(resp.Usage.CompletionTokens)
 		obs.HasUsage = resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 || resp.Usage.TotalTokens > 0
+		if obs.HasUsage && resp.Usage.HasCachedPromptTokens {
+			obs.CachedPromptTokens = int64(resp.Usage.CachedPromptTokens)
+			obs.HasCachedPromptTokens = true
+		}
 	}
 
 	s.observer.ObserveLLM(obs)

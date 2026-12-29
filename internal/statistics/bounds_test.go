@@ -179,7 +179,7 @@ func llmWorstCase() llmBound {
 
 	b := llmBound{
 		rows:        maxLLMKinds * maxLLMOrigins * models,
-		rowCounters: llmOutcomeCount + len(latencyEdges) + 1 + 3, // outcomes, latency bins, token sums and usage requests
+		rowCounters: llmOutcomeCount + len(latencyEdges) + 1 + 6, // outcomes, latency bins, token sums, usage requests and the prompt cache sums
 	}
 	rowBytes := b.rowCounters*boundCounterBytes + 2*(maxLLMLabelBytes+4) + boundBucketMetaBytes
 	b.payloadBytes = b.rows*rowBytes + models*(maxModelIDBytes+4) + boundSlackBytes
@@ -205,6 +205,7 @@ func TestLLMWorstCasePayloadFitsTheWriteLimit(t *testing.T) {
 	for _, r := range c.llm.rows {
 		r.outcomes = [llmOutcomeCount]uint64{full, full, full, full}
 		r.promptTokens, r.completionTokens, r.usageRequests = full, full, full
+		r.cachedPromptTokens, r.cacheReportedPromptTokens, r.cacheReportingRequests = full, full, full
 		saturateHistogram(&r.latency)
 	}
 

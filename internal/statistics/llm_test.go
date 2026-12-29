@@ -34,12 +34,18 @@ func llmRowOf(t *testing.T, snap LLMSnapshot, kind LLMKind, origin LLMOrigin, mo
 	return LLMRowView{}
 }
 
+func withCache(o LLMObservation, cached int64) LLMObservation {
+	o.HasCachedPromptTokens, o.CachedPromptTokens = true, cached
+
+	return o
+}
+
 // populatedLLMCollector records a spread of kinds, origins, outcomes and
 // models, including overflow and an oversized model identifier.
 func populatedLLMCollector(t *testing.T) *Collector {
 	t.Helper()
 	c := newLLMCollector()
-	c.ObserveLLM(withUsage(llmObs(LLMKindChat, LLMOriginExplicit, "m1", LLMOutcomeOK, 800*time.Millisecond), 100, 20))
+	c.ObserveLLM(withCache(withUsage(llmObs(LLMKindChat, LLMOriginExplicit, "m1", LLMOutcomeOK, 800*time.Millisecond), 100, 20), 75))
 	c.ObserveLLM(withUsage(llmObs(LLMKindChat, LLMOriginExplicit, "m1", LLMOutcomeOK, 3*time.Second), 300, 40))
 	c.ObserveLLM(llmObs(LLMKindChat, LLMOriginExplicit, "m1", LLMOutcomeOK, time.Second)) // no usage reported
 	c.ObserveLLM(llmObs(LLMKindChat, LLMOriginProactive, "m1", LLMOutcomeTimeout, 60*time.Second))
@@ -414,7 +420,7 @@ func TestLLMSnapshotKindModelRollUpMergesOriginsAndStaysOutOfTheExport(t *testin
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "ByKindModel") || strings.Contains(string(data), "kind_model") {
-		t.Error("the export (schema v1) must not carry the web-only roll-up")
+		t.Error("the export must not carry the web-only roll-up")
 	}
 }
 
@@ -432,5 +438,101 @@ func TestLLMScheduledOriginIsKnownRecordedAndFilterable(t *testing.T) {
 	narrowed := c.LLMSnapshot(LLMFilter{Origin: LLMOriginScheduled})
 	if len(narrowed.Rows) != 1 || narrowed.Rows[0].Origin != "scheduled" || narrowed.Totals.Requests != 1 {
 		t.Fatalf("scheduled rows = %+v", narrowed.Rows)
+	}
+}
+
+// The cached share divides by the prompt tokens of the requests that reported
+// a cached count, never by all prompt tokens (#260).
+func TestLLMCachedPromptAggregatesAndRollsUp(t *testing.T) {
+	c := newLLMCollector()
+	chat := func(origin LLMOrigin) LLMObservation {
+		return withUsage(llmObs(LLMKindChat, origin, "m", LLMOutcomeOK, time.Second), 100, 10)
+	}
+	c.ObserveLLM(withCache(chat(LLMOriginExplicit), 80))
+	c.ObserveLLM(chat(LLMOriginExplicit)) // not reported
+	c.ObserveLLM(withCache(chat(LLMOriginProactive), 0))
+	c.ObserveLLM(chat(LLMOriginScheduled))                                                             // not reported
+	c.ObserveLLM(withCache(llmObs(LLMKindSummary, LLMOriginNone, "m", LLMOutcomeOK, time.Second), 50)) // no usage
+
+	snap := c.LLMSnapshot(LLMFilter{})
+	check := func(name string, got LLMTokens, cached, reported, requests uint64, share float64) {
+		t.Helper()
+		if got.CachedPromptTokens != cached || got.CacheReportedPromptTokens != reported || got.CacheReportingRequests != requests {
+			t.Fatalf("%s: %+v", name, got)
+		}
+		if got.CachedPromptShare == nil || *got.CachedPromptShare != share {
+			t.Fatalf("%s: share = %v, want %v", name, got.CachedPromptShare, share)
+		}
+	}
+	check("row", llmRowOf(t, snap, LLMKindChat, LLMOriginExplicit, "m").Tokens, 80, 100, 1, 0.8)
+	check("reported zero", llmRowOf(t, snap, LLMKindChat, LLMOriginProactive, "m").Tokens, 0, 100, 1, 0)
+	check("totals", snap.Totals.Tokens, 80, 200, 2, 0.4)
+	check("by kind", snap.ByKind[0].Tokens, 80, 200, 2, 0.4)
+	check("by model", snap.ByModel[0].Tokens, 80, 200, 2, 0.4)
+	check("by kind and model", snap.ByKindModel[0].Tokens, 80, 200, 2, 0.4)
+	check("by origin", snap.ByOrigin[0].Tokens, 80, 100, 1, 0.8)
+
+	for name, got := range map[string]LLMTokens{
+		"not reported":  llmRowOf(t, snap, LLMKindChat, LLMOriginScheduled, "m").Tokens,
+		"without usage": llmRowOf(t, snap, LLMKindSummary, LLMOriginNone, "m").Tokens,
+	} {
+		if got.CachedPromptShare != nil || got.CacheReportingRequests != 0 || got.CachedPromptTokens != 0 {
+			t.Fatalf("%s must stay null, never zero: %+v", name, got)
+		}
+	}
+}
+
+func TestLLMCachedPromptTokensAreClampedToThePrompt(t *testing.T) {
+	c := newLLMCollector()
+	c.ObserveLLM(withCache(withUsage(llmObs(LLMKindChat, LLMOriginNone, "over", LLMOutcomeOK, time.Second), 100, 1), 500))
+	c.ObserveLLM(withCache(withUsage(llmObs(LLMKindChat, LLMOriginNone, "under", LLMOutcomeOK, time.Second), 100, 1), -5))
+	c.ObserveLLM(withCache(withUsage(llmObs(LLMKindChat, LLMOriginNone, "negative", LLMOutcomeOK, time.Second), -5, 1), 5))
+	snap := c.LLMSnapshot(LLMFilter{})
+
+	for model, want := range map[string][2]uint64{"over": {100, 100}, "under": {0, 100}, "negative": {0, 0}} {
+		got := llmRowOf(t, snap, LLMKindChat, LLMOriginNone, model).Tokens
+		if got.CachedPromptTokens != want[0] || got.CacheReportedPromptTokens != want[1] || got.CacheReportingRequests != 1 {
+			t.Fatalf("%s: %+v", model, got)
+		}
+	}
+	// Whatever was recorded restores.
+	pair, payload := capturePayloadOf(t, c.LLMDataset())
+	if err := newLLMCollector().LLMDataset().Restore(llmFormatVersion, pair, payload); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+}
+
+func TestLLMJSONExportCarriesTheCachedPromptFigures(t *testing.T) {
+	c := newLLMCollector()
+	c.ObserveLLM(withCache(withUsage(llmObs(LLMKindChat, LLMOriginNone, "m", LLMOutcomeOK, time.Second), 100, 1), 25))
+	c.ObserveLLM(withUsage(llmObs(LLMKindSummary, LLMOriginNone, "m", LLMOutcomeOK, time.Second), 100, 1))
+
+	data, err := LLMJSON(c.LLMSnapshot(LLMFilter{}), LLMFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export struct {
+		Version int `json:"version"`
+		ByKind  []struct {
+			Tokens map[string]any `json:"tokens"`
+		} `json:"by_kind"`
+		Notes struct {
+			Tokens string `json:"tokens"`
+		} `json:"notes"`
+	}
+	if err := json.Unmarshal(data, &export); err != nil {
+		t.Fatal(err)
+	}
+	if export.Version != 2 || !strings.Contains(export.Notes.Tokens, "cached_prompt_share") {
+		t.Fatalf("version %d, note %q", export.Version, export.Notes.Tokens)
+	}
+	chat, summary := export.ByKind[0].Tokens, export.ByKind[1].Tokens
+	for field, want := range map[string]float64{"cached_prompt_tokens": 25, "cache_reported_prompt_tokens": 100, "cache_reporting_requests": 1, "cached_prompt_share": 0.25} {
+		if chat[field] != want {
+			t.Fatalf("%s = %v, want %v", field, chat[field], want)
+		}
+	}
+	if v, ok := summary["cached_prompt_share"]; !ok || v != nil {
+		t.Fatalf("an unreported share is null: %v (present %v)", v, ok)
 	}
 }

@@ -9,7 +9,7 @@ import "time"
 //
 // Persistence decision (explicit by design, see docs/specs/llm_request_metrics.md):
 // the dataset holds AGGREGATES ONLY — counters, latency histogram bins and
-// token sums per (kind, origin, model) key, plus the observation-period start
+// token sums (including the prompt tokens served from the backend's cache) per (kind, origin, model) key, plus the observation-period start
 // and the reset count. It never holds prompts, model output, message text,
 // error text, chat or user identifiers, request IDs or per-request
 // timestamps. Model names are deployment configuration and are kept (bounded
@@ -112,6 +112,11 @@ type LLMObservation struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	HasUsage         bool
+	// CachedPromptTokens is the part of PromptTokens the backend served from
+	// its prompt cache, meaningful only with HasCachedPromptTokens and
+	// HasUsage: "not reported" is not 0.
+	CachedPromptTokens    int64
+	HasCachedPromptTokens bool
 	// BackendUnavailable marks a failure that says the backend cannot serve
 	// requests. It is not aggregated: the admin alert reads it (#230).
 	BackendUnavailable bool
@@ -131,6 +136,11 @@ type llmRow struct {
 	promptTokens     uint64
 	completionTokens uint64
 	usageRequests    uint64
+	// The prompt cache sums cover only the requests that reported a cached
+	// count, so the cached share has its own denominator.
+	cachedPromptTokens        uint64
+	cacheReportedPromptTokens uint64
+	cacheReportingRequests    uint64
 }
 
 func newLLMRow() *llmRow {
@@ -151,6 +161,9 @@ func (r *llmRow) add(o *llmRow) {
 	r.promptTokens += o.promptTokens
 	r.completionTokens += o.completionTokens
 	r.usageRequests += o.usageRequests
+	r.cachedPromptTokens += o.cachedPromptTokens
+	r.cacheReportedPromptTokens += o.cacheReportedPromptTokens
+	r.cacheReportingRequests += o.cacheReportingRequests
 }
 
 // llmState is the LLM request dataset, guarded by the collector mutex.
@@ -242,7 +255,14 @@ func (c *Collector) ObserveLLM(obs LLMObservation) bool {
 	row.latency.record(max(obs.Duration, 0).Seconds() * 1000)
 	if obs.HasUsage {
 		row.usageRequests++
-		row.promptTokens += uint64(max(obs.PromptTokens, 0))
+		prompt := uint64(max(obs.PromptTokens, 0))
+		row.promptTokens += prompt
+		if obs.HasCachedPromptTokens {
+			// A backend cannot serve more from its cache than the prompt holds.
+			row.cacheReportingRequests++
+			row.cacheReportedPromptTokens += prompt
+			row.cachedPromptTokens += min(uint64(max(obs.CachedPromptTokens, 0)), prompt)
+		}
 		row.completionTokens += uint64(max(obs.CompletionTokens, 0))
 	}
 	c.llmPersist.touch()

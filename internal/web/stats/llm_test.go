@@ -363,12 +363,58 @@ func TestLLMTokenAveragesRoundTheSameEverywhere(t *testing.T) {
 		}
 	}
 
-	if f := strings.Fields(line); len(f) < 2 || f[len(f)-2] != row[3] || f[len(f)-1] != row[4] {
+	// The last column, the cached share, is "—": nothing reported it.
+	if f := strings.Fields(line); len(f) < 3 || f[len(f)-3] != row[3] || f[len(f)-2] != row[4] || f[len(f)-1] != "—" {
 		t.Errorf("Data as text line %q differs from the table cells %v", line, row)
 	}
 
 	models := rowOf(t, figureByID(t, p, "models").Table, "Chat · m")
 	if models[8] != row[3] || models[9] != row[4] {
 		t.Errorf("models table %v differs from the tokens table %v", models, row)
+	}
+}
+
+// "—" is "not reported", 0.0% is a reported zero; the denominator is the
+// prompt tokens of the reporting requests only (#260).
+func TestLLMPageCachedPromptColumn(t *testing.T) {
+	c := statistics.NewCollector(statistics.Config{Now: func() time.Time { return fixtureNow }})
+	obs := func(kind statistics.LLMKind, reported bool, cached int64) {
+		c.ObserveLLM(statistics.LLMObservation{
+			Kind: kind, Origin: statistics.LLMOriginExplicit, Model: "m", Outcome: statistics.LLMOutcomeOK,
+			HasUsage: true, PromptTokens: 200, CompletionTokens: 10,
+			HasCachedPromptTokens: reported, CachedPromptTokens: cached,
+		})
+	}
+	obs(statistics.LLMKindChat, true, 150)
+	obs(statistics.LLMKindChat, false, 0)
+	obs(statistics.LLMKindToolTurn, true, 0)
+	obs(statistics.LLMKindSummary, false, 0)
+
+	p := LLM(c.LLMSnapshot(statistics.LLMFilter{}), LLMQuery{})
+
+	for id, labels := range map[string][3]string{
+		"tokens": {"Chat", "Tool turn", "Summary"},
+		"models": {"Chat · m", "Tool turn · m", "Summary · m"},
+	} {
+		fig := figureByID(t, p, id)
+
+		last := len(fig.Table.Head) - 1
+		if fig.Table.Head[last] != "Cached prompt" {
+			t.Fatalf("%s head = %v", id, fig.Table.Head)
+		}
+
+		for i, want := range []string{"75.0% (150/200)", "0.0% (0/200)", "—"} {
+			if row := rowOf(t, fig.Table, labels[i]); len(row) != last+1 || row[last] != want {
+				t.Errorf("%s %s = %v, want last cell %q", id, labels[i], row, want)
+			}
+		}
+
+		if !strings.Contains(fig.Table.Note, "prompt tokens of the requests that reported") {
+			t.Errorf("%s note does not name the denominator: %q", id, fig.Table.Note)
+		}
+
+		if !strings.Contains(fig.Text, "Cached prompt") || !strings.Contains(fig.Text, "75.0% (150/200)") {
+			t.Errorf("%s text block:\n%s", id, fig.Text)
+		}
 	}
 }

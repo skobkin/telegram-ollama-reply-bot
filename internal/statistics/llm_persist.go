@@ -14,7 +14,10 @@ const (
 	// LLMDatasetName is the storage key of the LLM request dataset.
 	LLMDatasetName = "llm_requests"
 
-	llmFormatVersion = 1
+	// llmFormatVersion 2 added the prompt cache sums. Version 1 is still
+	// read; the bump keeps an older build from quarantining a row for its
+	// unknown fields: it leaves a newer row untouched instead.
+	llmFormatVersion = 2
 )
 
 // llmDataset adapts the collector's LLM request group to the persister.
@@ -55,10 +58,10 @@ func (d llmDataset) SetPersistenceInfo(info PersistenceInfo) {
 }
 
 func (d llmDataset) Restore(version int, pair PersistPair, payload []byte) error {
-	if version != llmFormatVersion {
+	if version < 1 || version > llmFormatVersion {
 		return fmt.Errorf("%w: unsupported LLM request format version %d", ErrMalformedSnapshot, version)
 	}
-	state, resets, err := decodeLLMPayload(payload)
+	state, resets, err := decodeLLMPayload(version, payload)
 	if err != nil {
 		return err
 	}
@@ -72,7 +75,7 @@ func (d llmDataset) Restore(version int, pair PersistPair, payload []byte) error
 	return nil
 }
 
-// --- payload (format version 1) ---
+// --- payload (format version 2) ---
 
 // llmPayload carries aggregates only. Kind and origin are persisted as
 // strings (not ordinals) so a payload written by a build that knows more
@@ -94,6 +97,10 @@ type llmRowPayload struct {
 	PromptTokens     uint64                  `json:"prompt_tokens"`
 	CompletionTokens uint64                  `json:"completion_tokens"`
 	UsageRequests    uint64                  `json:"usage_requests"`
+	// Added in format version 2.
+	CachedPromptTokens        uint64 `json:"cached_prompt_tokens"`
+	CacheReportedPromptTokens uint64 `json:"cache_reported_prompt_tokens"`
+	CacheReportingRequests    uint64 `json:"cache_reporting_requests"`
 }
 
 // llmPayloadLocked deep-copies the dataset with deterministic order. The
@@ -127,6 +134,10 @@ func (c *Collector) llmPayloadLocked() llmPayload {
 			PromptTokens:     row.promptTokens,
 			CompletionTokens: row.completionTokens,
 			UsageRequests:    row.usageRequests,
+
+			CachedPromptTokens:        row.cachedPromptTokens,
+			CacheReportedPromptTokens: row.cacheReportedPromptTokens,
+			CacheReportingRequests:    row.cacheReportingRequests,
 		})
 	}
 
@@ -135,7 +146,7 @@ func (c *Collector) llmPayloadLocked() llmPayload {
 
 // --- decode and validate ---
 
-func decodeLLMPayload(raw []byte) (llmState, uint64, error) {
+func decodeLLMPayload(version int, raw []byte) (llmState, uint64, error) {
 	var p llmPayload
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -144,6 +155,17 @@ func decodeLLMPayload(raw []byte) (llmState, uint64, error) {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return llmState{}, 0, malformed("trailing data after the payload")
+	}
+
+	// No build wrote prompt cache sums as version 1, so a payload that holds
+	// any is not what its version says.
+	if version == 1 {
+		for i := range p.Rows {
+			e := &p.Rows[i]
+			if e.CachedPromptTokens != 0 || e.CacheReportedPromptTokens != 0 || e.CacheReportingRequests != 0 {
+				return llmState{}, 0, malformed("LLM request format version 1 with prompt cache sums")
+			}
+		}
 	}
 
 	state, err := buildLLMState(&p)
@@ -185,6 +207,15 @@ func validateLLMRow(r *llmRow) error {
 	}
 	if r.usageRequests == 0 && (r.promptTokens != 0 || r.completionTokens != 0) {
 		return malformed("LLM request tokens without a request that reported usage")
+	}
+	if r.cacheReportingRequests > r.usageRequests {
+		return malformed("more LLM requests with a cached token count than with usage")
+	}
+	if r.cachedPromptTokens > r.cacheReportedPromptTokens || r.cacheReportedPromptTokens > r.promptTokens {
+		return malformed("LLM request cached tokens exceed the prompt tokens")
+	}
+	if r.cacheReportingRequests == 0 && r.cacheReportedPromptTokens != 0 {
+		return malformed("LLM request cache sums without a request that reported a cached token count")
 	}
 
 	return nil
@@ -253,6 +284,8 @@ func llmRowFromPayload(e *llmRowPayload) (*llmRow, error) {
 	r.outcomes = e.Outcomes
 	copy(r.latency.counts, e.Latency)
 	r.promptTokens, r.completionTokens, r.usageRequests = e.PromptTokens, e.CompletionTokens, e.UsageRequests
+	r.cachedPromptTokens, r.cacheReportedPromptTokens = e.CachedPromptTokens, e.CacheReportedPromptTokens
+	r.cacheReportingRequests = e.CacheReportingRequests
 
 	return r, nil
 }

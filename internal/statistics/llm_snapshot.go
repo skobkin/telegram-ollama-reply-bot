@@ -55,6 +55,14 @@ type LLMTokens struct {
 	UsageRequests       uint64   `json:"usage_requests"`
 	AvgPromptTokens     *float64 `json:"avg_prompt_tokens"`
 	AvgCompletionTokens *float64 `json:"avg_completion_tokens"`
+	// The prompt cache figures cover only the requests that reported a
+	// cached count. CachedPromptShare is CachedPromptTokens over
+	// CacheReportedPromptTokens, never over all PromptTokens; it is nil when
+	// there is nothing to divide by.
+	CachedPromptTokens        uint64   `json:"cached_prompt_tokens"`
+	CacheReportedPromptTokens uint64   `json:"cache_reported_prompt_tokens"`
+	CacheReportingRequests    uint64   `json:"cache_reporting_requests"`
+	CachedPromptShare         *float64 `json:"cached_prompt_share"`
 }
 
 // LLMRates are derived shares of all requests; nil (JSON null) when there
@@ -108,7 +116,7 @@ type LLMModelView struct {
 
 // LLMKindModelView is the per-(kind, model) roll-up over every origin, the
 // grain the web page compares models at. It is not part of the JSON export
-// (the export keeps its rows and the other roll-ups, schema v1).
+// (the export keeps its rows and the other roll-ups).
 type LLMKindModelView struct {
 	Kind          string
 	Model         *string
@@ -157,6 +165,11 @@ func llmStatsOf(row *llmRow) LLMStats {
 			PromptTokens:     row.promptTokens,
 			CompletionTokens: row.completionTokens,
 			UsageRequests:    row.usageRequests,
+
+			CachedPromptTokens:        row.cachedPromptTokens,
+			CacheReportedPromptTokens: row.cacheReportedPromptTokens,
+			CacheReportingRequests:    row.cacheReportingRequests,
+			CachedPromptShare:         ratio(row.cachedPromptTokens, row.cacheReportedPromptTokens),
 		},
 	}
 	if row.usageRequests > 0 {

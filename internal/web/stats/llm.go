@@ -24,7 +24,7 @@ func LLM(snap statistics.LLMSnapshot, q LLMQuery) Page {
 		Title:   "LLM requests",
 		Heading: "How fast and reliable are the model requests?",
 		Intro: "Every request the bot sent to a model, counted once, whatever its outcome. " +
-			"Rates are shares of the row's requests; “—” means there is nothing to divide by.",
+			"Rates are shares of the row's requests, except the cached prompt share of tokens; “—” means there is nothing to divide by.",
 		Notices: llmNotices(snap),
 		Scope:   newLLMScopeBar(snap, q),
 		Notes:   llmNotes(),
@@ -200,14 +200,24 @@ func avgTokens(v *float64) string {
 	return num(roundTokens(*v))
 }
 
+// cachedPromptNote names the denominator of the "Cached prompt" column.
+const cachedPromptNote = "Cached prompt is the tokens the backend took from its prompt cache, as a share of the prompt tokens of the requests that reported that count; “—” means none did."
+
+// cachedPrompt renders the cached prompt share: "—" when not reported, which
+// is not the same as 0.0%.
+func cachedPrompt(t statistics.LLMTokens) string {
+	return ratio(t.CachedPromptTokens, t.CacheReportedPromptTokens)
+}
+
 // llmTokensFigure is the average prompt and completion tokens per request,
 // over the requests that reported usage; the count of those is shown, as a
 // share of the kind's requests.
 func llmTokensFigure(kinds []statistics.LLMKindView) Figure {
 	table := Table{
 		Caption: "Tokens per request",
-		Head:    []string{"Kind", "Requests", "With usage", "Avg prompt", "Avg completion"},
-		Note:    "Averages cover only the requests that reported usage (the With usage column); a request without usage is not counted as zero tokens. Router decisions report none.",
+		Head:    []string{"Kind", "Requests", "With usage", "Avg prompt", "Avg completion", "Cached prompt"},
+		Note: "Averages cover only the requests that reported usage (the With usage column); a request without usage is not counted as zero tokens. Router decisions report none. " +
+			cachedPromptNote,
 	}
 
 	var bars []BarInput
@@ -217,7 +227,7 @@ func llmTokensFigure(kinds []statistics.LLMKindView) Figure {
 
 		table.Rows = append(table.Rows, []string{
 			kindLabel(k.Kind), num(k.Requests), ratio(t.UsageRequests, k.Requests),
-			avgTokens(t.AvgPromptTokens), avgTokens(t.AvgCompletionTokens),
+			avgTokens(t.AvgPromptTokens), avgTokens(t.AvgCompletionTokens), cachedPrompt(t),
 		})
 
 		if t.AvgPromptTokens == nil || t.AvgCompletionTokens == nil {
@@ -234,7 +244,7 @@ func llmTokensFigure(kinds []statistics.LLMKindView) Figure {
 
 	fig := Figure{
 		ID: "tokens", Title: "Tokens per request by kind",
-		Note:  "The bars show the average tokens of a request that reported usage; the table adds how many did.",
+		Note:  "The bars show the average tokens of a request that reported usage; the table adds how many did and the cached prompt share.",
 		Table: &table,
 	}
 
@@ -254,9 +264,10 @@ func llmModelsFigure(snap statistics.LLMSnapshot) Figure {
 	table := Table{
 		Caption: "One row per kind and model",
 		Head: []string{
-			"Kind · model", "Requests", "OK", "Timed out", "Canceled", "Failed", "p50", "p90", "Avg prompt", "Avg completion",
+			"Kind · model", "Requests", "OK", "Timed out", "Canceled", "Failed", "p50", "p90", "Avg prompt", "Avg completion", "Cached prompt",
 		},
-		Note: "Rates are shares of the row's requests. Latency covers all requests; averages cover only requests that reported usage.",
+		Note: "Rates are shares of the row's requests. Latency covers all requests; averages cover only requests that reported usage. " +
+			cachedPromptNote,
 	}
 
 	for _, m := range snap.ByKindModel {
@@ -266,7 +277,7 @@ func llmModelsFigure(snap statistics.LLMSnapshot) Figure {
 			kindLabel(m.Kind) + " · " + modelRowLabel(m.Model), num(n),
 			ratio(o.OK, n), ratio(o.Timeout, n), ratio(o.Canceled, n), ratio(o.Failed, n),
 			percentileCell(m.Percentiles.P50), percentileCell(m.Percentiles.P90),
-			avgTokens(m.Tokens.AvgPromptTokens), avgTokens(m.Tokens.AvgCompletionTokens),
+			avgTokens(m.Tokens.AvgPromptTokens), avgTokens(m.Tokens.AvgCompletionTokens), cachedPrompt(m.Tokens),
 		})
 	}
 

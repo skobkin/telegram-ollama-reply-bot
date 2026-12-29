@@ -257,3 +257,45 @@ func TestOpenAICompatBackendListModelsErrors(t *testing.T) {
 		})
 	}
 }
+
+// "Not reported" and "reported as 0" are different facts about the backend's
+// prompt cache and stay different (#260).
+func TestOpenAICompatBackendReportsCachedPromptTokens(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		details string
+		cached  int
+		has     bool
+	}{
+		{"details absent", ``, 0, false},
+		{"details null", `,"prompt_tokens_details":null`, 0, false},
+		{"zero", `,"prompt_tokens_details":{"cached_tokens":0}`, 0, true},
+		{"positive", `,"prompt_tokens_details":{"cached_tokens":9}`, 9, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			clientCfg := openai.DefaultConfig("")
+			clientCfg.BaseURL = "http://openai-compat.test"
+			clientCfg.HTTPClient = roundTripDoer(func(*http.Request) (*http.Response, error) {
+				return jsonHTTPResponse(`{"model":"m","choices":[{"message":{"role":"assistant","content":"ok"}}],` +
+					`"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18` + tc.details + `}}`)
+			})
+			impl := &openAICompatBackend{
+				client: openai.NewClientWithConfig(clientCfg),
+				logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+
+			resp, err := impl.Generate(context.Background(), Request{Feature: FeatureChat, Model: "m"})
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			if resp.Usage.CachedPromptTokens != tc.cached || resp.Usage.HasCachedPromptTokens != tc.has {
+				t.Fatalf("usage = %+v, want cached %d reported %v", resp.Usage, tc.cached, tc.has)
+			}
+		})
+	}
+}
