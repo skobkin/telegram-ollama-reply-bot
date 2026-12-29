@@ -1,6 +1,7 @@
 package search
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -24,6 +25,18 @@ type Source interface {
 type Router struct {
 	providers []namedSearcher
 	logger    *slog.Logger
+	observer  Observer
+}
+
+// Observer is told how each provider call of a search ended: the providers
+// the request selected, the one called, and its error (nil for a success).
+type Observer func(selected []string, provider string, err error)
+
+// SetObserver sets the observer of the provider calls, for the searchers For
+// returns from now on. Like Remove it is meant for boot-time wiring and is
+// not safe to call concurrently with For.
+func (r *Router) SetObserver(observer Observer) {
+	r.observer = observer
 }
 
 // NewRouter builds every provider that has an API key, in the order the
@@ -84,6 +97,8 @@ func (r *Router) For(providers []string) Searcher {
 		}
 	}
 
+	r.observe(selected)
+
 	switch len(selected) {
 	case 0:
 		return nil
@@ -92,6 +107,44 @@ func (r *Router) For(providers []string) Searcher {
 	default:
 		return &ChainSearcher{searchers: selected, logger: r.logger.With("provider", "chain")}
 	}
+}
+
+// observe wraps each selected searcher, so that a single provider and a
+// chain report alike.
+func (r *Router) observe(selected []namedSearcher) {
+	if r.observer == nil {
+		return
+	}
+	names := make([]string, 0, len(selected))
+	for _, p := range selected {
+		names = append(names, p.name)
+	}
+	for i, p := range selected {
+		selected[i].searcher = observedSearcher{namedSearcher: p, selected: names, observer: r.observer}
+	}
+}
+
+type observedSearcher struct {
+	namedSearcher
+
+	selected []string
+	observer Observer
+}
+
+func (s observedSearcher) Search(ctx context.Context, req Request) (Result, error) {
+	result, err := s.searcher.Search(ctx, req)
+	s.observer(s.selected, s.name, err)
+
+	return result, err
+}
+
+// ValidateAuth forwards the startup probe to a provider that has one.
+func (s observedSearcher) ValidateAuth(ctx context.Context) error {
+	if validator, ok := s.searcher.(AuthValidator); ok {
+		return validator.ValidateAuth(ctx)
+	}
+
+	return nil
 }
 
 // Static returns a Source that always uses searcher, whatever the provider
