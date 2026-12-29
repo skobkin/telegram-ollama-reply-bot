@@ -179,6 +179,26 @@ func TestDatabaseForgetsStalePartsOnSuccess(t *testing.T) {
 }
 
 // Failures close together are one: the alert needs three separate ones.
+// The access check only reads, which works on a full disk: it must not close an
+// incident about failing writes, however long ago the last one was tried.
+func TestDatabaseReadDoesNotForgetFailedWrites(t *testing.T) {
+	t.Parallel()
+
+	f := newOperationalFixture(t)
+	ctx := context.Background()
+
+	f.failApart("chat_catalog", 3, 3*time.Minute)
+	f.advance(time.Hour)
+	f.ops.database(ctx, databasePartAccessCheck, nil)
+	if !f.raised(alertDatabaseFailing) {
+		t.Fatal("a successful read resolved failing writes")
+	}
+	f.ops.database(ctx, databasePartReminderStore, nil)
+	if f.raised(alertDatabaseFailing) {
+		t.Fatal("a successful write did not resolve")
+	}
+}
+
 func TestFailuresCloseTogetherCountOnce(t *testing.T) {
 	t.Parallel()
 

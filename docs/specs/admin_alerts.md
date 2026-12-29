@@ -139,7 +139,8 @@ Operational keys (#230), registered for every state backend (`internal/app/opera
   a burst is one failure and an alert needs 3 separate ones. A success clears its part, and also
   drops every other part whose latest failure is older than 15 minutes: that part has stopped
   running and must not hold the incident open. A part that keeps failing comes back far sooner
-  (the statistics flush every 30 seconds, the reminder backoff of 5 minutes).
+  (the statistics flush every 30 seconds, the reminder backoff of 5 minutes). A successful access
+  check clears only itself: it reads, which can work while every write fails (a full disk).
 - **Chat model.** Every origin counts. Counted failures are timeouts, transport errors (no
   answer), 5xx and 401, 402, 403 and 404. Cancellations, other answers (400, 429, a reply without
   choices) and requests that are refused before they reach the backend (no model, an unsupported

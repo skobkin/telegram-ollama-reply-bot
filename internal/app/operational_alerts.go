@@ -165,6 +165,7 @@ func newOperationalAlerts(a *adminalert.Alerter, now func() time.Time) (*operati
 	}
 	o.chat = tracker(alertLLMChatFailing, llmFailureSpan)
 	o.db = tracker(alertDatabaseFailing, dbFailureSpan)
+	o.db.readPart = databasePartAccessCheck
 
 	return o, nil
 }
@@ -277,6 +278,9 @@ type failureTracker struct {
 	now     func() time.Time
 	raise   func()
 	resolve func()
+	// readPart names the part that only reads. Its success says nothing about
+	// the other parts, which write.
+	readPart string
 
 	mu sync.Mutex
 	// parts holds the failing parts only.
@@ -315,10 +319,12 @@ func (t *failureTracker) success(part string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.parts, part)
-	now := t.now()
-	for name, s := range t.parts {
-		if now.Sub(s.latest) > failureExpiry {
-			delete(t.parts, name)
+	if part != t.readPart {
+		now := t.now()
+		for name, s := range t.parts {
+			if now.Sub(s.latest) > failureExpiry {
+				delete(t.parts, name)
+			}
 		}
 	}
 	if t.open && len(t.parts) == 0 {
