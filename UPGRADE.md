@@ -1,5 +1,29 @@
 # Upgrade Notes
 
+## 0.37.1 — changes since 0.37.0
+
+### Prompts that a backend can cache (#260)
+
+No configuration change is needed.
+
+- **Changed**: the system prompt no longer contains values that change with every request, so a backend with prefix
+  caching can reuse the tools and the unchanged history. The current time, the history metadata, the trigger and the
+  requester's profile are now in a block at the start of the last user message. The summary of older messages is a
+  message of its own before the history.
+- **Changed**: the time in that block is the start of the turn and stays the same during its tool calls.
+  `get_current_time` still returns the live time.
+- **Action**: check custom chat prompts that refer to the trigger or the requester's profile. `{{.Context}}` now contains
+  only facts about the chat: its type and title, the topic and the group rule. The bot always adds the other values
+  itself, also when a prompt does not use `{{.Context}}`.
+
+### Cached prompt tokens in the LLM statistics (#260)
+
+- **New**: `/statistics/llm` shows the share of prompt tokens that the backend took from its cache. It shows "—" when the
+  backend does not report `usage.prompt_tokens_details`.
+- **Changed**: the JSON export `tg-llm-bot/llm-request-statistics` has schema version 2. It only adds fields.
+- **Downgrade**: the stored LLM request statistics have format version 2. Version 0.37.0 leaves them untouched, but does
+  not read them and does not save its own LLM request statistics.
+
 ## 0.37.0 — changes since 0.36.0
 
 ### Pages fetched through a proxy are checked locally (#126)
