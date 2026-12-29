@@ -20,7 +20,7 @@ func (c testStickerCatalog) Snapshot() *stickers.Index { return c.index }
 
 func stickerSendBatch(callID string) llm.Response {
 	return llm.Response{Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
-		{ID: callID, Name: "send_sticker", Arguments: json.RawMessage(`{"id":"sticker_one"}`)},
+		{ID: callID, Name: "send_sticker", Arguments: json.RawMessage(`{"sticker":"sticker_one"}`)},
 	}}}
 }
 

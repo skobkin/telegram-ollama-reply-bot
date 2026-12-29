@@ -68,7 +68,7 @@ const (
 	generateChartResultCharBudget  = 800
 	generateImageResultCharBudget  = 900
 	listStickersResultCharBudget   = 2400
-	sendStickerResultCharBudget    = 600
+	sendStickerResultCharBudget    = 1200
 )
 
 // ToolResult is the value a Handler returns to the runtime. It is exported

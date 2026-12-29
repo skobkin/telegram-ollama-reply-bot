@@ -3,7 +3,10 @@ package tooluse
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"telegram-ollama-reply-bot/internal/stickers"
 	"telegram-ollama-reply-bot/internal/telegram/msgdesc"
@@ -14,9 +17,13 @@ import (
 const (
 	sendStickerToolName = "send_sticker"
 
-	// stickerMissLimit bounds unknown or malformed sticker ids per turn;
-	// they never consume the send attempt, but guessing is not unlimited.
+	// stickerMissLimit bounds calls per turn that name no single sticker; they
+	// never consume the send attempt, but guessing is not unlimited. An exact
+	// id still works after the limit.
 	stickerMissLimit = 3
+
+	stickerQueryMaxRunes = 100
+	stickerCandidateMax  = 5
 )
 
 func (r *Runtime) stickerClock() time.Time {
@@ -28,10 +35,10 @@ func (r *Runtime) stickerClock() time.Time {
 }
 
 // canSendSticker reports whether the run may still dispatch a sticker send:
-// one admitted attempt per turn (failed and ambiguous ones included), and a
-// bounded number of unknown-id misses.
+// one admitted attempt per turn (failed and ambiguous ones included). Misses
+// do not count here, as an exact id is accepted after any number of them.
 func (s *runState) canSendSticker() bool {
-	return s != nil && !s.stickerAttempted && s.stickerMisses < stickerMissLimit
+	return s != nil && !s.stickerAttempted
 }
 
 // unsolicited reports whether nobody asked for this run's output: a proactive
@@ -52,8 +59,7 @@ func (r *Runtime) proactivelyCooling(call CallContext) bool {
 }
 
 // sendStickerPresentation hides send_sticker whenever calling it cannot
-// succeed: nothing active, the turn's attempt used up, too many misses, or a
-// proactive turn inside the cooldown.
+// succeed: nothing active, the turn's attempt used up, or a proactive turn inside the cooldown.
 func (r *Runtime) sendStickerPresentation(call CallContext, p Presentation) (Presentation, bool) {
 	if p, ok := r.stickersPresentation(call, p); !ok {
 		return p, false
@@ -73,38 +79,78 @@ func stickerCancelledResult() toolResult {
 	return stickerSendError("cancelled", "The sticker was cancelled before it was sent.", "", ErrorCancelled, false)
 }
 
+// stickerCandidate is one sticker the model can choose by id. It carries no
+// set title: that text comes from Telegram.
+type stickerCandidate struct {
+	ID          string `json:"id"`
+	Emoji       string `json:"emoji,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// stickerChoiceResult offers the candidates of an unclear query. Descriptions
+// are shortened until all candidates fit the result budget.
+func stickerChoiceResult(hits []stickers.Hit) toolResult {
+	result := stickerSendError("sticker_choice_needed", "No single sticker clearly matches, so nothing was sent.", "Call send_sticker again with one candidate id.", ErrorNotFound, true)
+	for _, limit := range []int{80, stickerReducedDescriptionRunes, 24, 0} {
+		candidates := make([]stickerCandidate, 0, len(hits))
+		for _, hit := range hits {
+			candidate := stickerCandidate{ID: hit.ID, Emoji: hit.Emoji}
+			if limit > 0 {
+				candidate.Description = ellipsize(hit.Description, limit)
+			}
+			candidates = append(candidates, candidate)
+		}
+		result.Data = map[string]any{"candidates": candidates}
+		if _, preparation := prepareResult(result, sendStickerResultCharBudget); preparation == ResultPreparationComplete {
+			break
+		}
+	}
+
+	return result
+}
+
 func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args json.RawMessage) (toolResult, error) {
 	var payload struct {
-		ID string `json:"id"`
+		Sticker string `json:"sticker"`
 	}
-	if !decodeToolJSON(args, &payload) || payload.ID == "" {
-		return toolResult{}, invalidArguments(`Provide the sticker as a JSON object with one "id" field taken from list_stickers.`)
+	decoded := decodeToolJSON(args, &payload)
+	query := strings.TrimSpace(payload.Sticker)
+	if !decoded || query == "" || utf8.RuneCountInString(query) > stickerQueryMaxRunes {
+		return toolResult{}, invalidArguments(fmt.Sprintf(`Provide a JSON object with one "sticker" field of 1 to %d characters: an id, a short mood or an emoji.`, stickerQueryMaxRunes))
 	}
 	run := callCtx.run
 	if run == nil {
 		return stickerSendError("run_state_unavailable", "Sticker state is unavailable for this call.", "", ErrorUnavailable, false), nil
 	}
 
-	// The turn's single attempt is checked before the id: a blocked turn
+	// The turn's single attempt is checked before the query: a blocked turn
 	// must not be coaxed into guessing.
 	if run.stickerAttempted {
 		return stickerSendError("sticker_limit_reached", "This turn already used its sticker send.", "Reply with text or say nothing instead.", ErrorPermanent, false), nil
 	}
-	if run.stickerMisses >= stickerMissLimit {
-		return stickerSendError("sticker_lookup_limit", "Too many unknown sticker ids in this turn.", "Use list_stickers or reply without a sticker.", ErrorPermanent, false), nil
-	}
-
 	var index *stickers.Index
 	if r.stickers != nil {
 		index = r.stickers.Snapshot()
 	}
-	entry, found := index.Resolve(payload.ID)
-	wellFormed := stickers.ValidateSemanticID(payload.ID) == nil
-	if !wellFormed || !found {
-		run.stickerMisses++
-
-		return stickerSendError("unknown_sticker", "No active sticker has this id.", "Use an id returned by list_stickers.", ErrorNotFound, true), nil
+	match := index.Match(query, stickerCandidateMax)
+	if match.Kind != stickers.MatchExactID && run.stickerMisses >= stickerMissLimit {
+		return stickerSendError("sticker_lookup_limit", "Too many unclear sticker requests in this turn.", "Use an exact id from list_stickers or reply without a sticker.", ErrorPermanent, false), nil
 	}
+	switch match.Kind {
+	case stickers.MatchNone:
+		run.stickerMisses++
+		result := stickerSendError("unknown_sticker", "No active sticker matches.", "Try another mood or emoji, or use list_stickers.", ErrorNotFound, true)
+		logToolResult(callCtx, result, "match", match.Kind)
+
+		return result, nil
+	case stickers.MatchChoice:
+		run.stickerMisses++
+		result := stickerChoiceResult(match.Candidates)
+		logToolResult(callCtx, result, "match", match.Kind, "candidates", len(match.Candidates))
+
+		return result, nil
+	}
+	entry := match.Entry
 	if r.actions == nil {
 		return stickerSendError("sender_unavailable", "Sticker sending is not available.", "", ErrorUnavailable, false), nil
 	}
@@ -151,13 +197,14 @@ func (r *Runtime) sendSticker(ctx context.Context, callCtx CallContext, args jso
 		Status:  "ok",
 		Summary: "Sticker sent",
 		Data: map[string]any{
-			"id":         entry.SemanticID,
-			"chat_id":    callCtx.Scope.ChatID,
-			"topic_id":   callCtx.Scope.TopicID,
-			"message_id": message.MessageID,
+			"id":          entry.SemanticID,
+			"description": entry.Description,
+			"chat_id":     callCtx.Scope.ChatID,
+			"topic_id":    callCtx.Scope.TopicID,
+			"message_id":  message.MessageID,
 		},
 	}
-	logToolResult(callCtx, result, "message_id", message.MessageID)
+	logToolResult(callCtx, result, "message_id", message.MessageID, "match", match.Kind)
 
 	return result, nil
 }

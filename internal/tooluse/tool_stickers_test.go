@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"telegram-ollama-reply-bot/internal/execution"
 	"telegram-ollama-reply-bot/internal/stickers"
 )
 
@@ -55,7 +56,7 @@ func callListStickers(t *testing.T, r *Runtime, payload string) toolResult {
 
 func listed(t *testing.T, result toolResult) []stickerListItem {
 	t.Helper()
-	if result.Status != "ok" {
+	if result.Status != "ok" && result.Status != execution.StatusEmpty {
 		t.Fatalf("unexpected failure: %+v", result.Error)
 	}
 
@@ -136,6 +137,9 @@ func TestListStickersEmptyQueryAndLimit(t *testing.T) {
 	}
 	if got := listed(t, callListStickers(t, r, `{"query":"nonexistent"}`)); got == nil || len(got) != 0 {
 		t.Fatalf("no match must be an empty list, got %#v", got)
+	}
+	if got := callListStickers(t, r, `{"query":"nonexistent"}`).Status; got != execution.StatusEmpty {
+		t.Fatalf("zero hits are an empty result, got %q", got)
 	}
 	wire, _ := prepareResult(callListStickers(t, r, `{"query":"nonexistent"}`), listStickersResultCharBudget)
 	if !strings.Contains(wire, `"stickers":[]`) {

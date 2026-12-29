@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"telegram-ollama-reply-bot/internal/adminconfig"
 	"telegram-ollama-reply-bot/internal/llm"
 	"telegram-ollama-reply-bot/internal/state"
+	"telegram-ollama-reply-bot/internal/stickers"
 
 	t "github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
@@ -84,7 +87,7 @@ func TestStickerCooldownFollowsTheRunSnapshot(tst *testing.T) {
 
 func sendStickerID(tst *testing.T, r *Runtime, call CallContext, id string) toolResult {
 	tst.Helper()
-	result, err := r.sendSticker(context.Background(), call, json.RawMessage(`{"id":"`+id+`"}`))
+	result, err := r.sendSticker(context.Background(), call, json.RawMessage(`{"sticker":"`+id+`"}`))
 	if err != nil {
 		tst.Fatalf("sendSticker(%q): %v", id, err)
 	}
@@ -130,53 +133,133 @@ func TestSendStickerRoutesToTheCurrentChatAndTopicOnly(tst *testing.T) {
 	}
 }
 
-func TestSendStickerAcceptsOnlyACatalogID(tst *testing.T) {
+func TestSendStickerRejectsBadArgumentsNamingTheField(tst *testing.T) {
 	sender := sentOK()
 	r, _ := directSticker(tst, sender)
 
-	for _, bad := range []string{`{}`, `{"id":""}`, `{"id":"sticker_01","chat_id":5}`, `{"file_id":"AAA"}`, `{"id":5}`, `[]`} {
-		if _, err := r.sendSticker(context.Background(), stickerCall(5, 0, false), json.RawMessage(bad)); err == nil {
-			tst.Errorf("%s must be rejected as invalid arguments", bad)
+	for _, bad := range []string{
+		`{}`, `{"sticker":""}`, `{"sticker":"   "}`, `{"sticker":"` + strings.Repeat("я", 101) + `"}`,
+		`{"id":"sticker_01"}`, `{"sticker":"sticker_01","chat_id":5}`, `{"file_id":"AAA"}`, `{"sticker":5}`, `[]`,
+	} {
+		_, err := r.sendSticker(context.Background(), stickerCall(5, 0, false), json.RawMessage(bad))
+		if err == nil || !strings.Contains(err.Error(), `"sticker"`) {
+			tst.Errorf("%s must be rejected as invalid arguments naming the field: %v", bad, err)
 		}
 	}
-	for _, id := range []string{"AAEAAgADBQAD", "https://example.com/s.webp", "Sticker_01", "no_such_sticker"} {
+	if len(sender.stickerCalls()) != 0 {
+		tst.Fatalf("bad arguments must not dispatch")
+	}
+}
+
+func TestSendStickerByMoodOrEmojiSendsOnlyAClearMatch(tst *testing.T) {
+	for _, query := range []string{"sticker_02", "STICKER_02", "crying", "sad fox"} {
+		sender := sentOK()
+		r, _ := directSticker(tst, sender)
+
+		result := sendStickerID(tst, r, stickerCall(5, 0, false), query)
+		if result.Status != "ok" {
+			tst.Fatalf("%q must send: %+v", query, result.Error)
+		}
+		data := result.Data.(map[string]any)
+		if data["id"] != "sticker_02" || data["description"] != "Sad fox crying" {
+			tst.Fatalf("%q: the result must name what was sent: %+v", query, data)
+		}
+	}
+
+	// A single emoji passes: the catalog holds one sticker with it.
+	sender := sentOK()
+	r := stickerRuntime(stickerIndex(tst, "Kitsu pack", stickerEntry(1, "Happy fox", "happy")))
+	r.actions = sender
+	if result := sendStickerID(tst, r, stickerCall(5, 0, false), "🦊"); result.Status != "ok" {
+		tst.Fatalf("a unique emoji must send: %+v", result.Error)
+	}
+
+	for _, id := range []string{"AAEAAgADBQAD", "https://example.com/s.webp", "dragon", "..."} {
+		sender := sentOK()
+		r, _ := directSticker(tst, sender)
 		result := sendStickerID(tst, r, stickerCall(5, 0, false), id)
 		if result.Error == nil || result.Error.Code != "unknown_sticker" || result.Error.Class != ErrorNotFound || !result.Error.Retryable {
 			tst.Errorf("%q must be an unknown_sticker miss: %+v", id, result.Error)
 		}
-	}
-	if len(sender.stickerCalls()) != 0 {
-		tst.Fatalf("nothing but a cataloged id may ever be dispatched")
+		if len(sender.stickerCalls()) != 0 {
+			tst.Errorf("%q must not dispatch", id)
+		}
 	}
 }
 
-func TestSendStickerUnknownIDsNeverConsumeTheAttemptButAreBounded(tst *testing.T) {
+func TestSendStickerAmbiguousQueryOffersCandidatesAndSendsNothing(tst *testing.T) {
+	for _, query := range []string{"fox", "🦊", "a sad fox please", "no_such_sticker"} {
+		sender := sentOK()
+		r, _ := directSticker(tst, sender)
+		call := stickerCall(5, 0, true)
+
+		result := sendStickerID(tst, r, call, query)
+		if result.Status != "error" || result.Error == nil || result.Error.Code != "sticker_choice_needed" || result.Error.Class != ErrorNotFound || !result.Error.Retryable {
+			tst.Fatalf("%q must ask for a choice: %+v", query, result)
+		}
+		candidates := result.Data.(map[string]any)["candidates"].([]stickerCandidate)
+		if len(candidates) == 0 || candidates[0].Emoji != "🦊" || candidates[0].Description == "" {
+			tst.Fatalf("%q: unexpected candidates: %+v", query, candidates)
+		}
+		wire, preparation := prepareResult(result, sendStickerResultCharBudget)
+		if preparation != ResultPreparationComplete || strings.Contains(wire, "Kitsu pack") || strings.Contains(wire, "SECRET") {
+			tst.Fatalf("%q: candidates must fit and carry no set title or token: %s %s", query, preparation, wire)
+		}
+		if len(sender.stickerCalls()) != 0 || call.run.stickerAttempted || call.run.stickerMisses != 1 ||
+			r.stickerCooldown.cooling(5, r.stickerClock(), testStickerCooldown) {
+			tst.Fatalf("%q must use neither the attempt nor the cooldown: %+v", query, call.run)
+		}
+		if retry := sendStickerID(tst, r, call, candidates[0].ID); retry.Status != "ok" {
+			tst.Fatalf("a retry by id must send: %+v", retry.Error)
+		}
+	}
+}
+
+func TestSendStickerCandidatesKeepAllFiveWithinBudget(tst *testing.T) {
+	entries := make([]stickers.Entry, 0, 6)
+	for n := 1; n <= 6; n++ {
+		entry := stickerEntry(n, "fox "+strings.Repeat("<&>", 78), "happy")
+		entry.SemanticID = fmt.Sprintf("s%046d_", n)
+		entries = append(entries, entry)
+	}
+	r := stickerRuntime(stickerIndex(tst, "Kitsu pack", entries...))
+	r.actions = sentOK()
+
+	result := sendStickerID(tst, r, stickerCall(5, 0, false), "happy")
+	if result.Error == nil || result.Error.Code != "sticker_choice_needed" {
+		tst.Fatalf("expected a choice: %+v", result)
+	}
+	if got := len(result.Data.(map[string]any)["candidates"].([]stickerCandidate)); got != 5 {
+		tst.Fatalf("expected 5 candidates, got %d", got)
+	}
+	wire, preparation := prepareResult(result, sendStickerResultCharBudget)
+	if preparation != ResultPreparationComplete || utf8.RuneCountInString(wire) > sendStickerResultCharBudget {
+		tst.Fatalf("candidates must fit without runtime reduction: %s %s", preparation, wire)
+	}
+}
+
+func TestSendStickerMissesNeverConsumeTheAttemptButAreBounded(tst *testing.T) {
 	sender := sentOK()
 	r, _ := directSticker(tst, sender)
 	call := stickerCall(5, 0, false)
 
-	sendStickerID(tst, r, call, "nope_one")
-	sendStickerID(tst, r, call, "nope_two")
+	sendStickerID(tst, r, call, "dragon")
+	sendStickerID(tst, r, call, "fox")
 	if call.run.stickerAttempted || !call.run.canSendSticker() {
 		tst.Fatalf("misses must not consume the send attempt")
 	}
+	sendStickerID(tst, r, call, "dragon")
+	for _, query := range []string{"crying", "fox", "dragon"} {
+		result := sendStickerID(tst, r, call, query)
+		if result.Error == nil || result.Error.Code != "sticker_lookup_limit" || result.Error.Retryable {
+			tst.Fatalf("%q after %d misses must be refused: %+v", query, stickerMissLimit, result)
+		}
+	}
 	if result := sendStickerID(tst, r, call, "sticker_01"); result.Status != "ok" {
-		tst.Fatalf("a valid id after two misses must still send: %+v", result.Error)
-	}
-
-	blocked := stickerCall(5, 0, false)
-	for i := 0; i < stickerMissLimit; i++ {
-		sendStickerID(tst, r, blocked, "nope_id")
-	}
-	if blocked.run.canSendSticker() {
-		tst.Fatalf("%d misses must block the tool for the turn", stickerMissLimit)
-	}
-	result := sendStickerID(tst, r, blocked, "sticker_01")
-	if result.Error == nil || result.Error.Code != "sticker_lookup_limit" || result.Error.Retryable {
-		tst.Fatalf("a blocked turn must not send even a valid id: %+v", result.Error)
+		tst.Fatalf("an exact id must still send after the miss limit: %+v", result.Error)
 	}
 	if got := len(sender.stickerCalls()); got != 1 {
-		tst.Fatalf("only the first turn's valid send may dispatch, got %d", got)
+		tst.Fatalf("expected one send, got %d", got)
 	}
 }
 
@@ -226,7 +309,7 @@ func TestSendStickerPreDispatchCancellationIsDefinite(tst *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := r.sendSticker(ctx, call, json.RawMessage(`{"id":"sticker_01"}`))
+	result, err := r.sendSticker(ctx, call, json.RawMessage(`{"sticker":"sticker_01"}`))
 	if err != nil || result.Error == nil || result.Error.Code != "cancelled" || result.Error.Class != ErrorCancelled || result.Error.Retryable {
 		tst.Fatalf("expected a definite cancellation: %+v %v", result.Error, err)
 	}
@@ -321,7 +404,7 @@ func TestOnlyADispatchAttemptAffectsTheCooldown(tst *testing.T) {
 	sendStickerID(tst, r, exhausted, "sticker_01") // per-turn cap
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _ = r.sendSticker(ctx, proactiveNow(), json.RawMessage(`{"id":"sticker_01"}`)) // pre-dispatch cancel
+	_, _ = r.sendSticker(ctx, proactiveNow(), json.RawMessage(`{"sticker":"sticker_01"}`)) // pre-dispatch cancel
 	_, _ = r.sendSticker(context.Background(), proactiveNow(), json.RawMessage(`{"bad":1}`))
 	if r.stickerCooldown.cooling(5, r.stickerClock(), testStickerCooldown) {
 		tst.Fatalf("declined, invalid and cancelled calls must not stamp the cooldown")
@@ -433,8 +516,8 @@ func TestStickerToolsAreHiddenWhenTheyCannotSucceed(tst *testing.T) {
 	}
 	lost := stickerCall(5, 0, false)
 	lost.run.stickerMisses = stickerMissLimit
-	if available(send, lost) {
-		tst.Fatalf("send_sticker must be hidden after too many misses")
+	if !available(send, lost) {
+		tst.Fatalf("send_sticker stays offered after misses: an exact id still works")
 	}
 
 	sendStickerID(tst, r, stickerCall(5, 0, true), "sticker_01")
@@ -488,7 +571,7 @@ func stickerRunRequest(proactive bool) ChatRequest {
 }
 
 func sendCall(id, sticker string) llm.ToolCall {
-	args, _ := json.Marshal(map[string]string{"id": sticker})
+	args, _ := json.Marshal(map[string]string{"sticker": sticker})
 
 	return llm.ToolCall{ID: id, Name: sendStickerToolName, Arguments: args}
 }
@@ -626,5 +709,26 @@ func TestStickerToolsAbsentWithoutACatalog(tst *testing.T) {
 		if def.Name == sendStickerToolName || def.Name == listStickersToolName {
 			tst.Fatalf("%s must not exist without an attached catalog", def.Name)
 		}
+	}
+}
+
+// A choice is a definite non-send: the record must not count it as applied or
+// unknown, and the model can finish the send with an exact id.
+func TestStickerChoiceIsNotASideEffect(tst *testing.T) {
+	sender := sentOK()
+	r, m := fullStickerRuntime(tst, sender)
+	m.responses = []llm.Response{
+		toolBatch(sendCall("one", "fox")),
+		toolBatch(sendCall("two", "sticker_02")),
+		{Message: llm.TextMessage(llm.RoleAssistant, "done")},
+	}
+
+	result, err := r.ReplyWithTools(context.Background(), stickerRunRequest(false))
+	if err != nil || len(result.ToolCalls) != 2 {
+		tst.Fatalf("result=%+v err=%v", result, err)
+	}
+	first, second := result.ToolCalls[0], result.ToolCalls[1]
+	if first.ErrorCode != "sticker_choice_needed" || first.SideEffectOutcome != "not_applied" || second.SideEffectOutcome != "confirmed" {
+		tst.Fatalf("unexpected records: %+v / %+v", first, second)
 	}
 }

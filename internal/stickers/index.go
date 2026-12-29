@@ -32,6 +32,7 @@ type indexed struct {
 	idTokens  map[string]struct{}
 	descWords map[string]struct{}
 	tagsFold  map[string]struct{}
+	tagWords  map[string]struct{} // single words of the tags
 	emoji     string
 }
 
@@ -57,6 +58,7 @@ func BuildIndex(s State) *Index {
 			idTokens:  tokenSet(fold.String(e.SemanticID)),
 			descWords: tokenSet(fold.String(e.Description)),
 			tagsFold:  make(map[string]struct{}, len(e.Tags)),
+			tagWords:  tokenSet(fold.String(strings.Join(e.Tags, " "))),
 			emoji:     normalizeEmoji(e.Emoji),
 		}
 		for _, tag := range e.Tags {
@@ -111,7 +113,10 @@ func (x *Index) Resolve(id string) (Entry, bool) {
 //	exact tag               10
 //	emoji equals a field    8   (whitespace-separated query fields)
 //	id token                6
+//	word of a longer tag    5   (only when the token is no whole tag)
 //	description word        3
+//
+// An emoji field also counts without surrounding punctuation.
 //
 // With a non-empty query only entries scoring > 0 match. The tags filter is a
 // hard AND: every filter tag must equal one of the entry's tags
@@ -122,6 +127,7 @@ const (
 	scoreTag     = 10
 	scoreEmoji   = 8
 	scoreIDToken = 6
+	scoreTagWord = 5
 	scoreWord    = 3
 )
 
@@ -138,6 +144,17 @@ func (x *Index) Search(query string, tags []string, limit int) ([]Hit, int) {
 		limit = MaxSearchLimit
 	}
 
+	matches := x.rank(query, tags)
+
+	return x.hits(matches, limit), len(matches)
+}
+
+type scored struct {
+	pos, score int
+}
+
+// rank returns every match, best first.
+func (x *Index) rank(query string, tags []string) []scored {
 	fold := cases.Fold()
 	foldedQuery := strings.TrimSpace(fold.String(query))
 	tokens := uniqueTokens(foldedQuery)
@@ -150,9 +167,6 @@ func (x *Index) Search(query string, tags []string, limit int) ([]Hit, int) {
 	}
 	hasQuery := foldedQuery != ""
 
-	type scored struct {
-		pos, score int
-	}
 	var matches []scored
 	for i, item := range x.items {
 		if !hasAllTags(item, filter) {
@@ -171,7 +185,11 @@ func (x *Index) Search(query string, tags []string, limit int) ([]Hit, int) {
 	// the set/position/id tie-break.
 	sort.SliceStable(matches, func(i, j int) bool { return matches[i].score > matches[j].score })
 
-	total := len(matches)
+	return matches
+}
+
+// hits returns the presentation data of up to limit matches.
+func (x *Index) hits(matches []scored, limit int) []Hit {
 	if len(matches) > limit {
 		matches = matches[:limit]
 	}
@@ -184,7 +202,7 @@ func (x *Index) Search(query string, tags []string, limit int) ([]Hit, int) {
 		})
 	}
 
-	return hits, total
+	return hits
 }
 
 func (it indexed) score(foldedQuery string, tokens, fields []string) int {
@@ -195,6 +213,8 @@ func (it indexed) score(foldedQuery string, tokens, fields []string) int {
 	for _, token := range tokens {
 		if _, ok := it.tagsFold[token]; ok {
 			score += scoreTag
+		} else if _, ok := it.tagWords[token]; ok {
+			score += scoreTagWord
 		}
 		if _, ok := it.idTokens[token]; ok {
 			score += scoreIDToken
@@ -205,7 +225,7 @@ func (it indexed) score(foldedQuery string, tokens, fields []string) int {
 	}
 	if it.emoji != "" {
 		for _, field := range fields {
-			if normalizeEmoji(field) == it.emoji {
+			if emojiEquals(field, it.emoji) {
 				score += scoreEmoji
 
 				break
