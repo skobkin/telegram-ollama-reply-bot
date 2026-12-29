@@ -23,13 +23,22 @@ func TestMetadataAppendedWithCustomAndCapturedPersonas(t *testing.T) {
 				t.Fatal(err)
 			}
 			system := request.Messages[0].Text()
-			for _, want := range []string{"PERSONA without context placeholders", "retained_messages=8", "retained_bounds=unavailable", "conversation_messages_in_context=2", "not complete Telegram history", "SUMMARY"} {
+			for _, want := range []string{"PERSONA without context placeholders", turnContextSentence} {
 				if !strings.Contains(system, want) {
 					t.Fatalf("missing %q: %s", want, system)
 				}
 			}
-			if strings.Count(system, "Conversation metadata") != 1 || request.Model != "pinned-model" {
-				t.Fatal(system, request.Model)
+			if got := request.Messages[1].Text(); got != "[Earlier conversation summary: SUMMARY]" {
+				t.Fatalf("summary message: %s", got)
+			}
+			final := request.Messages[3].Text()
+			for _, want := range []string{turnContextHeader, "retained_messages=8", "retained_bounds=unavailable", "conversation_messages_in_context=2", "not complete Telegram history"} {
+				if !strings.Contains(final, want) {
+					t.Fatalf("missing %q: %s", want, final)
+				}
+			}
+			if strings.Count(final, "Conversation metadata") != 1 || request.Model != "pinned-model" {
+				t.Fatal(final, request.Model)
 			}
 		}
 	}
@@ -45,9 +54,16 @@ func TestMetadataClockAndHistoryAvailability(t *testing.T) {
 		{&ConversationMetadata{}, "retained_messages=0; retained_bounds=empty"},
 		{&ConversationMetadata{RetainedMessages: 1, OldestMessageAt: now, NewestMessageAt: now}, "retained_bounds=2026-11-20T06:00:00Z..2026-11-20T06:00:00Z"},
 	} {
-		text := renderConversationMetadata(ChatReplyContext{RetainedHistory: tc.metadata}, now)
+		text := renderConversationMetadata(ChatReplyContext{RetainedHistory: tc.metadata, Now: now})
 		if !strings.Contains(text, tc.want) || !strings.Contains(text, "now=2026-11-20T10:00:00+04:00") || !strings.Contains(text, "timezone=Test/Zone (UTC+04:00)") || strings.Contains(text, "0001-") {
 			t.Fatal(text)
 		}
+	}
+}
+
+func TestMetadataWithoutAClockIsUnavailable(t *testing.T) {
+	text := renderConversationMetadata(ChatReplyContext{})
+	if !strings.Contains(text, "now=unavailable; timezone=unavailable") || strings.Contains(text, "0001-") {
+		t.Fatal(text)
 	}
 }

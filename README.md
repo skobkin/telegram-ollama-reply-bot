@@ -205,6 +205,8 @@ Stored prompt templates use Go's [`text/template`](https://pkg.go.dev/text/templ
 - `summarize` – `{{.Language}}`, `{{.MaxLength}}`
 - `image_recognition` – `{{.Language}}`
 
+`{{.Context}}` holds the hints that are stable for the chat: chat type, title and description, the topic note and the group reply rule. What changes from turn to turn (the trigger, the requester's profile and the reaction-only and scheduled task notes) is not part of it: the bot puts it in front of the last user message, so the system prompt stays the same and the backend can reuse its prompt cache.
+
 Global fields: `character_name`, `language`, `gender`, `default_interactivity_mode`, `default_auto_summary_enabled`, `show_reply_previews`, `default_preview_mode`, `keep_tool_history`, `web_search_enabled`, `url_fetch_policy`, `image_generation_enabled`, `chat_model`, `summarize_model`, `image_recognition_model`, `image_generation_model`, `systemone_model`, `default_interaction_profile`, `decision_instructions`.
 Per-chat fields: `character_name`, `language`, `gender`, `interactivity_mode`, `auto_summary_enabled`, `preview_mode`, `keep_tool_history`, `web_search_enabled`, `url_fetch_policy`, `image_generation_enabled`, `chat_model`, `systemone_model`, `interaction_profile`, `decision_instructions`.
 
@@ -227,7 +229,7 @@ You can also interact with the bot by:
 - Sending direct messages in private chat when interactivity is enabled for that chat
 - Sending images (the bot will describe what it sees in the image)
 
-Conversation requests automatically include a compact timestamp/timezone and retained-history metadata block, independent of custom persona templates. Retained history is RAM-only and is not complete Telegram history.
+Conversation requests automatically include a compact timestamp/timezone and retained-history metadata block in front of the last user message, independent of custom persona templates. Retained history is RAM-only and is not complete Telegram history.
 
 Ordinary chat replies always use the tool-capable chat workflow. The generation model selected in the admin menu (🤖 Models) must be one the backend serves with OpenAI-compatible tool calls; until one is selected, the bot answers mentions with a hint to select it and stays silent otherwise. The current tool set is:
 

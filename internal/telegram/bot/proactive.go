@@ -536,7 +536,7 @@ func (s snapshotModels) DecisionModel(_ context.Context, _ int64) (string, error
 
 // botDecisionHistory adapts the reply-context builder to the engine's
 // history source: the reply window's bounding and hydration, without a
-// system hint or a current-message slot, capped to the decision history
+// context hints or a current-message slot, capped to the decision history
 // limit. Decisions see far fewer messages than replies: the decision backend
 // fails on long requests. A store error is returned to the engine as is.
 type botDecisionHistory struct {

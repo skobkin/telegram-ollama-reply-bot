@@ -51,6 +51,7 @@ type turnStubLLM struct {
 	buildErrAfter int
 	builds        int
 	lastHint      string
+	lastTurnHint  string
 	// lastTools names the tools advertised on the most recent build.
 	lastTools []string
 	// gate blocks Generate until closed, so tests can observe a turn in
@@ -72,6 +73,7 @@ func (s *turnStubLLM) BuildChatToolRequest(_ context.Context, _ llm.PromptScope,
 	s.mu.Lock()
 	s.builds++
 	s.lastHint = requestContext.SystemHint
+	s.lastTurnHint = requestContext.TurnHint
 	s.lastUser = requestContext.UserMessage
 	s.lastTools = s.lastTools[:0]
 	for _, tool := range tools {
@@ -1027,10 +1029,10 @@ func TestProactiveReactTurnIsReactionOnly(t *testing.T) {
 		t.Fatalf("completion must skip the next generation, got %d builds", got)
 	}
 	// The model must know the run is reaction-only before it writes text:
-	// the system hint carries the restriction, unlike Reply and explicit
+	// the turn hint carries the restriction, unlike Reply and explicit
 	// turns.
 	p.llm.mu.Lock()
-	hint := p.llm.lastHint
+	hint := p.llm.lastTurnHint
 	p.llm.mu.Unlock()
 	if !strings.Contains(hint, "Reaction-only run") {
 		t.Fatalf("react turn hint must state the reaction-only restriction, got %q", hint)
@@ -1070,7 +1072,7 @@ func TestProactiveReplyRunsOrdinaryPath(t *testing.T) {
 		t.Fatalf("proactive reply must be delivered, got %q", text)
 	}
 	p.llm.mu.Lock()
-	hint := p.llm.lastHint
+	hint := p.llm.lastTurnHint
 	p.llm.mu.Unlock()
 	if !strings.Contains(hint, string(llmcontext.TriggerProactive)) {
 		t.Fatalf("reply context must carry the proactive trigger, got hint %q", hint)

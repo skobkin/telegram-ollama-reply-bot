@@ -78,14 +78,17 @@ func TestScheduledTaskInstructionBlockIsTheFinalMessage(t *testing.T) {
 		t.Errorf("the topic history must stay: %+v", reply.History)
 	}
 
-	for _, want := range []string{"Trigger: scheduled.", "scheduled task", "inside a Telegram topic"} {
-		if !strings.Contains(reply.SystemHint, want) {
-			t.Errorf("hint lacks %q:\n%s", want, reply.SystemHint)
+	for _, want := range []string{"Trigger: scheduled.", "scheduled task"} {
+		if !strings.Contains(reply.TurnHint, want) {
+			t.Errorf("turn hint lacks %q:\n%s", want, reply.TurnHint)
 		}
 	}
+	if !strings.Contains(reply.SystemHint, "inside a Telegram topic") {
+		t.Errorf("system hint lacks the topic line:\n%s", reply.SystemHint)
+	}
 	for _, unwanted := range []string{"User profile", "reply only to the addressed user"} {
-		if strings.Contains(reply.SystemHint, unwanted) {
-			t.Errorf("hint must not say %q for a task without a requester:\n%s", unwanted, reply.SystemHint)
+		if strings.Contains(reply.SystemHint+reply.TurnHint, unwanted) {
+			t.Errorf("hint must not say %q for a task without a requester:\n%s\n%s", unwanted, reply.SystemHint, reply.TurnHint)
 		}
 	}
 }
@@ -125,7 +128,7 @@ func TestReplyContextWithoutScheduledTaskKeepsTheCurrentMessage(t *testing.T) {
 	if got := messageText(reply.UserMessage); !strings.Contains(got, "hello there") {
 		t.Fatalf("user message = %q", got)
 	}
-	if !strings.Contains(reply.SystemHint, "User profile") {
-		t.Fatalf("hint = %q", reply.SystemHint)
+	if !strings.Contains(reply.TurnHint, "User profile") {
+		t.Fatalf("turn hint = %q", reply.TurnHint)
 	}
 }

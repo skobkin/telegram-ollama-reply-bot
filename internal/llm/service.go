@@ -359,15 +359,15 @@ func (s *Service) buildConversationMessages(ctx context.Context, scope PromptSco
 		return nil, failure
 	}
 
-	systemPrompt += "\n\n" + renderConversationMetadata(requestContext, time.Now())
-
+	// The system prompt must stay byte-identical between requests of a chat,
+	// so the backend can reuse its prompt cache: nothing that changes per turn
+	// goes in here (#260).
+	messages := []Message{TextMessage(RoleSystem, systemPrompt+"\n\n"+turnContextSentence)}
 	if requestContext.EarlierSummary != "" {
-		systemPrompt += "\n\n[Earlier conversation summary: " + requestContext.EarlierSummary + "]"
+		messages = append(messages, TextMessage(RoleUser, "[Earlier conversation summary: "+requestContext.EarlierSummary+"]"))
 	}
-
-	messages := []Message{TextMessage(RoleSystem, systemPrompt)}
 	messages = append(messages, requestContext.History...)
-	messages = append(messages, requestContext.UserMessage)
+	messages = append(messages, finalUserMessage(requestContext))
 
 	return messages, nil
 }

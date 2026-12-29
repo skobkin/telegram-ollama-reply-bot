@@ -377,7 +377,7 @@ func TestScheduledRunFramesThePromptAndNamesTheCreator(t *testing.T) {
 			}
 
 			s.llm.mu.Lock()
-			final, hint := s.llm.lastUser, s.llm.lastHint
+			final, hint, turnHint := s.llm.lastUser, s.llm.lastHint, s.llm.lastTurnHint
 			s.llm.mu.Unlock()
 			var block string
 			for _, part := range final.Parts {
@@ -399,11 +399,11 @@ func TestScheduledRunFramesThePromptAndNamesTheCreator(t *testing.T) {
 					t.Errorf("instruction block lacks %q:\n%s", want, block)
 				}
 			}
-			if strings.Contains(block+hint, "4242") {
-				t.Errorf("the creator's ID reached the model:\n%s\n%s", block, hint)
+			if strings.Contains(block+hint+turnHint, "4242") {
+				t.Errorf("the creator's ID reached the model:\n%s\n%s\n%s", block, hint, turnHint)
 			}
-			if !strings.Contains(hint, "Trigger: scheduled.") || !strings.Contains(hint, `Chat type: "supergroup"`) {
-				t.Errorf("hint = %s", hint)
+			if !strings.Contains(turnHint, "Trigger: scheduled.") || !strings.Contains(hint, `Chat type: "supergroup"`) {
+				t.Errorf("hint = %s, turn hint = %s", hint, turnHint)
 			}
 			if title := `Chat title: "Team Forum"`; strings.Contains(hint, title) != tc.withCatalog {
 				t.Errorf("chat title in hint, want present = %v: %s", tc.withCatalog, hint)

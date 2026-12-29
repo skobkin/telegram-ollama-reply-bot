@@ -141,11 +141,11 @@ func TestReplyBuilderRendersCompactHistoryAndHydratesImages(t *testing.T) {
 	if got := ctx.UserMessage.Text(); !strings.Contains(got, "[Image: hydrated image]") {
 		t.Fatalf("expected hydrated image marker in user message, got %q", got)
 	}
-	if !strings.Contains(ctx.SystemHint, "Trigger: reply.") {
-		t.Fatalf("expected trigger hint, got %q", ctx.SystemHint)
+	if !strings.Contains(ctx.TurnHint, "Trigger: reply.") {
+		t.Fatalf("expected trigger hint, got %q", ctx.TurnHint)
 	}
-	if !strings.Contains(ctx.SystemHint, "Username: @alice.") {
-		t.Fatalf("expected compact user hint, got %q", ctx.SystemHint)
+	if !strings.Contains(ctx.TurnHint, "Username: @alice.") {
+		t.Fatalf("expected compact user hint, got %q", ctx.TurnHint)
 	}
 }
 

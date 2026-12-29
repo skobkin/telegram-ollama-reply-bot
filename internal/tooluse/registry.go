@@ -223,7 +223,7 @@ func newRegistry(runtime *Runtime) *Registry {
 		},
 		{
 			Name:             "get_current_time",
-			Description:      "Read a fresh current server timestamp, UTC time, timezone and UTC offset. Conversation metadata also contains the request preparation time.",
+			Description:      "Read a fresh current server timestamp, UTC time, timezone and UTC offset. Conversation metadata also contains the time the current turn started.",
 			Parameters:       json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 			InvocationPolicy: InvocationPolicyDiscretionary,
 			Visibility:       VisibilityStandard,

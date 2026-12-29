@@ -54,7 +54,7 @@ type ReplyInput struct {
 	Scheduled *ScheduledTask
 	// ReactionOnly marks the restricted proactive reaction turn: the only
 	// permitted outcome is a set_reaction call on the trigger message or
-	// doing nothing, and the system hint says so. Any text the run produces
+	// doing nothing, and the turn hint says so. Any text the run produces
 	// is discarded by the pipeline.
 	ReactionOnly bool
 	// Window bounds the history of this operation, from its settings
@@ -111,6 +111,8 @@ type UserContext struct {
 type ReplyBuilder struct {
 	history state.ConversationStore
 	hydrate HydrateFunc
+	// now reads the turn's clock; tests replace it.
+	now func() time.Time
 }
 
 func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc) *ReplyBuilder {
@@ -121,7 +123,7 @@ func NewReplyBuilder(history state.ConversationStore, hydrate HydrateFunc) *Repl
 		panic("hydrate function is required")
 	}
 
-	return &ReplyBuilder{history: history, hydrate: hydrate}
+	return &ReplyBuilder{history: history, hydrate: hydrate, now: time.Now}
 }
 
 // BuildReplyContext assembles the reply context from the stored history. A
@@ -139,7 +141,10 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 	}
 
 	result := llm.ChatReplyContext{
-		SystemHint:     renderSystemHint(input),
+		SystemHint: renderSystemHint(input),
+		TurnHint:   renderTurnHint(input),
+		// Read after hydration, which can take long.
+		Now:            b.now(),
 		EarlierSummary: tail.Summary,
 		RetainedHistory: &llm.ConversationMetadata{
 			RetainedMessages: tail.Retained.Count,
@@ -154,7 +159,7 @@ func (b *ReplyBuilder) BuildReplyContext(ctx context.Context, input ReplyInput) 
 }
 
 // DecisionHistory returns the bounded, hydrated history of one conversation:
-// the reply window's tail and hydration, without a system hint or a
+// the reply window's tail and hydration, without context hints or a
 // current-message slot — a proactive decision carries its target separately
 // and excludes it by message ID — then capped to the newest limit messages
 // (0 means no cap), hydrated with the operation's image setting. The second
@@ -219,6 +224,9 @@ func hydrateOne(ctx context.Context, msg state.Message, images ImageRecognition,
 	return hydrated[0]
 }
 
+// renderSystemHint renders the hints for the system prompt. They must be
+// stable for the chat: anything that depends on the turn or its requester
+// belongs in renderTurnHint (#260).
 func renderSystemHint(input ReplyInput) string {
 	var lines []string
 
@@ -233,6 +241,26 @@ func renderSystemHint(input ReplyInput) string {
 		lines = append(lines, "- Chat description: "+quoteValue(input.Chat.Description)+".")
 	}
 
+	if input.Scope.TopicID != 0 {
+		lines = append(lines, "- The current request is inside a Telegram topic. Use only this topic's context.")
+	}
+
+	// A scheduled task has no addressed user.
+	if input.Scheduled == nil {
+		switch input.Chat.Type {
+		case "group", "supergroup":
+			lines = append(lines, "- In group chats, reply only to the addressed user and current topic. Avoid summarizing the whole chat unless asked.")
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// renderTurnHint renders the hints of this turn only: they go into the final
+// user message.
+func renderTurnHint(input ReplyInput) string {
+	var lines []string
+
 	if input.Trigger != "" {
 		lines = append(lines, "- Trigger: "+string(input.Trigger)+".")
 	}
@@ -241,20 +269,11 @@ func renderSystemHint(input ReplyInput) string {
 		lines = append(lines, "- Reaction-only run: the only permitted outcomes are a set_reaction call on the current message or no action at all. Do not write a text reply — any text is discarded and never delivered.")
 	}
 
-	if input.Scope.TopicID != 0 {
-		lines = append(lines, "- The current request is inside a Telegram topic. Use only this topic's context.")
-	}
-
-	// A scheduled task has no addressed user and no requester profile.
+	// A scheduled task has no requester profile.
 	if input.Scheduled != nil {
 		lines = append(lines, "- This is a scheduled task: no chat participant wrote the final message, it is the task's own instruction. Nobody is waiting for an answer, so do not address anyone as the requester.")
 
 		return strings.Join(lines, "\n")
-	}
-
-	switch input.Chat.Type {
-	case "group", "supergroup":
-		lines = append(lines, "- In group chats, reply only to the addressed user and current topic. Avoid summarizing the whole chat unless asked.")
 	}
 
 	lines = append(lines, "- User profile:")

@@ -24,7 +24,8 @@ type turnObservation struct {
 	requests []fakeAPIRequest
 	messages []state.Message
 	builds   int
-	// hint is the system hint of the last request built for the model.
+	// hint is the context hints (system and turn) of the last request built
+	// for the model.
 	hint string
 }
 
@@ -55,7 +56,9 @@ func observeTurn(t *testing.T, p *proactiveTestBot, scope state.ConversationScop
 	}
 
 	p.llm.mu.Lock()
-	hint := p.llm.lastHint
+	// Both hints together: the chat is described in the system prompt, the
+	// sender in the turn context block.
+	hint := p.llm.lastHint + "\n" + p.llm.lastTurnHint
 	p.llm.mu.Unlock()
 
 	return turnObservation{effects: effects, requests: requests, messages: messages, builds: p.llm.buildCount(), hint: hint}
