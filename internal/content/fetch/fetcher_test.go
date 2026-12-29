@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -591,5 +592,62 @@ func TestFetchNoProxyRoutesDirectAndKeepsPolicy(t *testing.T) {
 	_, err = f.Fetch(context.Background(), "http://private.example/page", Limits{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("expected ErrBlocked for private destination on the direct path, got %v", err)
+	}
+}
+
+// The transport accepts a proxy value without a scheme as http://, so the
+// proxy address must be exempted from the IP policy in that form too.
+func TestFetchProxyWithoutScheme(t *testing.T) {
+	// Not parallel: mutates proxy environment variables.
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><body>via proxy</body></html>")
+	}))
+	defer proxy.Close()
+
+	t.Setenv("HTTP_PROXY", strings.TrimPrefix(proxy.URL, "http://"))
+	t.Setenv("NO_PROXY", "")
+
+	// The default policy denies loopback: only the exemption lets the fetch
+	// reach the proxy.
+	f, err := New(Options{}, testLogger())
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	f.resolver = &stubResolver{}
+
+	page, err := f.Fetch(context.Background(), "http://public.example/page", Limits{})
+	if err != nil {
+		t.Fatalf("Fetch through a scheme-less proxy returned error: %v", err)
+	}
+	if !strings.Contains(string(page.Body), "via proxy") {
+		t.Fatalf("unexpected body: %q", page.Body)
+	}
+}
+
+func TestNewNeverLogsProxyCredentials(t *testing.T) {
+	// Not parallel: mutates proxy environment variables.
+
+	for _, raw := range []string{
+		"http://user:hunter2@proxy.example:3128",
+		"user:hunter2@proxy.example:3128",
+		"user:hunter2@%zz",
+		"http://user:hunter2@bad host",
+		"http://user:hunter2@%zz",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("HTTP_PROXY", raw)
+			t.Setenv("HTTPS_PROXY", "")
+
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			if _, err := New(Options{}, logger); err != nil {
+				t.Fatalf("New returned error: %v", err)
+			}
+			if strings.Contains(logs.String(), "hunter2") {
+				t.Fatalf("proxy password logged: %s", logs.String())
+			}
+		})
 	}
 }

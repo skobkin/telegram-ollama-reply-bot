@@ -192,18 +192,20 @@ func New(opts Options, logger *slog.Logger) (*Fetcher, error) {
 			continue
 		}
 
-		proxyURL, parseErr := url.Parse(raw)
+		proxyURL, parseErr := parseProxyURL(raw)
 		if parseErr != nil || proxyURL.Host == "" {
-			logger.Debug("skipping unparseable proxy configuration", "error", parseErr)
+			// The parse error quotes the value, credentials included, so it
+			// stays out of the log.
+			logger.Debug("skipping unparseable proxy configuration")
 
 			continue
 		}
 
 		proxyAddrs[normalizeHostPort(proxyURL)] = struct{}{}
 
-		// Startup diagnostics: the address only, credentials redacted.
-		safe := *proxyURL
-		safe.User = nil
+		// Startup diagnostics: scheme and address only. Credentials stay out,
+		// also when a malformed value left them in the path.
+		safe := url.URL{Scheme: proxyURL.Scheme, Host: proxyURL.Host}
 		logger.Info("content fetch proxy configured", "proxy", safe.String())
 	}
 	if len(proxyAddrs) == 0 {
@@ -670,6 +672,20 @@ func startsLikeHTML(head []byte) bool {
 	lower := bytes.ToLower(head)
 
 	return bytes.HasPrefix(lower, []byte("<!doctype html")) || bytes.HasPrefix(lower, []byte("<html"))
+}
+
+// parseProxyURL reads a proxy setting the way httpproxy does for the
+// transport: a value that is not a full URL, such as "proxy:3128", is taken as
+// an http:// one.
+func parseProxyURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		if withScheme, schemeErr := url.Parse("http://" + raw); schemeErr == nil {
+			return withScheme, nil
+		}
+	}
+
+	return parsed, err
 }
 
 // normalizeHostPort renders a proxy URL as the host:port the transport will
