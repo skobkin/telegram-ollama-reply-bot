@@ -301,6 +301,44 @@ func TestProxiedFetchCancelledDuringLookup(t *testing.T) {
 	}
 }
 
+// A NO_PROXY destination is dialed directly and resolved there only: the
+// proxy-side check must not add a lookup of its own.
+func TestNoProxyDestinationIsLookedUpOnce(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><body>direct</body></html>")
+	}))
+	defer target.Close()
+	_, port, err := net.SplitHostPort(target.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("split target address: %v", err)
+	}
+
+	proxy := &fakeProxy{}
+	proxyServer := httptest.NewServer(proxy)
+	defer proxyServer.Close()
+	t.Setenv("HTTP_PROXY", proxyServer.URL)
+	t.Setenv("NO_PROXY", "direct.example")
+
+	resolver := &countingResolver{lookup: answers("127.0.0.1")}
+	f, err := New(Options{}, testLogger())
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	f.resolver = resolver
+	f.policy = &policy{} // permit loopback; deny nothing
+
+	if _, err := f.Fetch(context.Background(), "http://direct.example:"+port+"/page", Limits{}); err != nil {
+		t.Fatalf("Fetch returned error: %v", err)
+	}
+	if got := resolver.seen(); len(got) != 1 {
+		t.Fatalf("expected exactly one lookup, got %q", got)
+	}
+	if got := proxy.requests(); len(got) != 0 {
+		t.Fatalf("NO_PROXY destination reached the proxy: %q", got)
+	}
+}
+
 func TestProxiedFetchDNSCheckDisabled(t *testing.T) {
 	proxy := &fakeProxy{}
 	resolver := &countingResolver{lookup: answers("10.1.2.3")}
