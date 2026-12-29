@@ -249,7 +249,7 @@ func toolHistoryLines(records []tooluse.ToolCallRecord, durations bool) []string
 // needs no markup and is sanitized as a whole by the caller.
 func toolHistoryLine(record tooluse.ToolCallRecord, rich bool, duration bool) string {
 	mark := "✅"
-	if record.Status != execution.StatusOK {
+	if !execution.Succeeded(record.Status) {
 		mark = "❌"
 	}
 

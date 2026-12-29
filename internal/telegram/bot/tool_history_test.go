@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"telegram-ollama-reply-bot/internal/adminconfig"
+	"telegram-ollama-reply-bot/internal/execution"
 	"telegram-ollama-reply-bot/internal/support/markdown"
 	"telegram-ollama-reply-bot/internal/tooluse"
 
@@ -36,6 +37,26 @@ func TestRichToolHistoryBlockToolsMode(t *testing.T) {
 	}
 	if !strings.Contains(block, "<details><summary>Tool calls (2)</summary>") || !strings.HasSuffix(block, "</details>") {
 		t.Fatalf("block shape unexpected: %q", block)
+	}
+}
+
+// A call that validly found nothing is a success, in the live preview, in the
+// lines rebuilt from the records and in the history block.
+func TestEmptyToolResultIsMarkedAsSuccess(t *testing.T) {
+	calls := []tooluse.ToolCallRecord{{CallID: "1", Name: "list_stickers", Visibility: tooluse.VisibilityStandard, Status: execution.StatusEmpty}}
+
+	block := renderRichToolHistoryBlock(calls, adminconfig.PreviewModeTools, RichMessageCharLimit)
+	if !strings.Contains(block, "✅ `list_stickers()`") {
+		t.Errorf("history block: %q", block)
+	}
+	if lines := recordsToPreviewLines(calls); len(lines) != 1 || !lines[0].ok {
+		t.Errorf("lines from records: %+v", lines)
+	}
+
+	run := &previewRun{}
+	run.applyEvent(execution.ToolCompleted{CallID: "1", ToolName: "list_stickers", Status: execution.StatusEmpty})
+	if len(run.completed) != 1 || !run.completed[0].ok {
+		t.Errorf("live preview: %+v", run.completed)
 	}
 }
 

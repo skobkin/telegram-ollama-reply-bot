@@ -614,7 +614,7 @@ func (r *previewRun) applyEvent(event execution.Event) {
 		r.completed = append(r.completed, previewToolLine{
 			name:     e.ToolName,
 			internal: e.Internal,
-			ok:       e.Status == execution.StatusOK,
+			ok:       execution.Succeeded(e.Status),
 			duration: e.Duration,
 		})
 	case execution.RunCompleted:
@@ -1437,7 +1437,7 @@ func recordsToPreviewLines(calls []tooluse.ToolCallRecord) []previewToolLine {
 		lines = append(lines, previewToolLine{
 			name:     call.Name,
 			internal: call.Visibility == tooluse.VisibilityInternal,
-			ok:       call.Status == execution.StatusOK,
+			ok:       execution.Succeeded(call.Status),
 			duration: call.Duration,
 		})
 	}

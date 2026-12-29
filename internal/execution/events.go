@@ -56,6 +56,11 @@ const (
 	StatusError = "error"
 )
 
+// Succeeded reports whether a completion status is a successful one.
+func Succeeded(status string) bool {
+	return status == StatusOK || status == StatusEmpty
+}
+
 // Run failure reason classifiers. RunFailed never carries raw error strings.
 const (
 	// ReasonPrepare: building the LLM request failed before any generation.
